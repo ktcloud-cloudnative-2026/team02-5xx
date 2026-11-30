@@ -52,7 +52,7 @@
 | D-01 | dev Application 7개 Synced/Healthy, 배포 이미지와 main 일치 | PASS | 7개 모두 Synced/Healthy, 각 Deployment 이미지가 main의 dev overlay 태그와 일치(테스트 환경 표 참고) | `kubectl get applications`, `get deploy` | 11/26 |
 | D-02 | HPA 확대·축소 시 Argo CD가 Pod 수를 되돌리지 않음(ignoreDifferences) | NOT RUN | | CT-07(김민규) 부하 시 함께 관찰 | |
 | D-03 | Auth Pod 재시작·재생성 중 로그인 유지, Probe·정상 종료 | NOT RUN | 11/26 허용 Origin 변경 재시작에서 새 Pod Ready·재시작 0 확인(로그인 유지는 미확인) | | |
-| D-04 | 태그 PR 되돌리기로 이전 이미지 복구(롤백)와 소요 시간 | NOT RUN | | CT-09에서 진행 | |
+| D-04 | 태그 PR 되돌리기로 이전 이미지 복구(롤백)와 소요 시간 | PASS | web-frontend dev로 시험. 롤백(#469, `a989671`→`6219d6b`): 병합 10:33:04 → Argo CD 자동 Sync 10:34:04 → 새 Pod Ready 10:34:05(61초). 복원(#475, `6219d6b`→`a989671`): 병합 11:07:19 → Sync 11:10:07 → Ready 11:10:09(2분 50초). 둘 다 Synced/Healthy·재시작 0. 시험 내내(10:32~11:10, 2,275초) dev 사이트 1초 간격 확인 200 1,626건·실패 0건. 반영 시간 차이는 Argo CD의 Git 확인 주기 때문 | #468·#469·#475, Pod 생성·Ready 시각, Argo CD operationState | 11/30 |
 | D-05 | Auth 지표(`/actuator/prometheus`)·ECS 로그·알림 | PASS | ServiceMonitor `auth-service`(#401) 적용 확인. Prometheus: `up{job="auth-service"}`=1, HTTP 요청 지표 수집, `hikaricp_connections_max`=4, Auth 관련 알림 없음. 로그는 ECS JSON 한 줄 형식(`service.name=auth-service`). Loki 조회는 모니터링 담당 확인 범위 | Prometheus API(dev, API 서버 프록시), `kubectl logs` | 11/27 |
 
 ## 5. 서비스 간 공동 검증
@@ -68,7 +68,7 @@
 | ID | 내용 | 상태 | 비고 |
 |---|---|---|---|
 | CT-02 | 인증·세션·권한·고객 간 정보 격리 | PASS | 11/26 완료: 가입·닉네임·Origin·쿠키 속성(A-01·A-02·A-06), 잘못된·만료 토큰(G-01), 위조 헤더 차단(G-02), 관리자 권한 5개 서비스 경로(G-04). 11/27 완료: 세션 폐기·재사용 탐지(A-04·A-05), 고객 간 격리(G-03, Order 범위), 만료 후 자동 재발급(A-03), 다른 탭 로그아웃 후 새로고침 시 로그아웃. 11/30 완료: 새로고침 없이 Access 만료 후 다음 요청에서 로그아웃 상태로 전환(G-05). 결함 없음. 참고: 탭 간 즉시 로그아웃 동기화는 없음. A·G 항목 결과를 모은다. 공유 환경을 바꾸지 않아 다른 테스트와 병행 가능. 고객 간 격리는 고객 계정 2개로 서로의 주문 조회가 막히는지 확인(김민규 O-03과 근거 공유). 관리자 권한은 각 서비스 담당과 결과 확인 |
-| CT-09 | 순차 배포·롤링 업데이트·롤백 | IN PROGRESS | 순차 재배포는 J-03으로 확인. 롤링·롤백은 11/30 오후 결함 수정·재배포 시간에 맞춰 시작 전 Discord 공지 후 진행. 한 번에 한 서비스만 바꾸고(#186), 롤백도 Git 되돌림 PR → Argo CD로만 한다(`kubectl` 직접 변경 금지). 김민규 CT-07 부하 시간과 겹치지 않게 한다. 끝나면 원래 버전으로 복원 |
+| CT-09 | 순차 배포·롤링 업데이트·롤백 | PASS | 순차 재배포: J-03(11/26). 롤링 업데이트·롤백·복원: 11/30 10:30~11:10 팀 채팅 공지 후 web-frontend dev 한 서비스만 Git PR → Argo CD로 진행(`kubectl` 직접 변경 없음, #186). 롤백 61초·복원 2분 50초(병합 → 새 Pod Ready), 롤링 중 사이트 응답 실패 0건, 끝난 뒤 원래 태그 `a989671` 확인(D-04). 결함 없음. 범위: dev web-frontend 1개 서비스(prod는 수동 Sync라 시험하지 않음) |
 
 ## 7. prod 확인
 
@@ -89,3 +89,4 @@
 - #390·#391·#394 (Menu 태그 반영·관리자 권한 확인), #398·#399 (Order 관리자 API)
 - #401 (ServiceMonitor)
 - #413 (이 문서)
+- #468·#469·#475 (CT-09 롤백·복원)
