@@ -50,7 +50,7 @@
 | ID | 내용 | 상태 | 실제 결과 | 근거 | 일시 |
 |---|---|---|---|---|---|
 | D-01 | dev Application 7개 Synced/Healthy, 배포 이미지와 main 일치 | PASS | 7개 모두 Synced/Healthy, 각 Deployment 이미지가 main의 dev overlay 태그와 일치(테스트 환경 표 참고) | `kubectl get applications`, `get deploy` | 11/26 |
-| D-02 | HPA 확대·축소 시 Argo CD가 Pod 수를 되돌리지 않음(ignoreDifferences) | NOT RUN | | CT-07(김민규) 부하 시 함께 관찰 | |
+| D-02 | HPA 확대·축소 시 Argo CD가 Pod 수를 되돌리지 않음(ignoreDifferences) | PASS(관찰, CT-07 재사용) | 설정: dev 서비스 Application 6개 모두 Deployment `/spec/replicas` `ignoreDifferences` + `RespectIgnoreDifferences=true`(11/30 dev 읽기 확인, #345 등). 관찰: CT-07 부하 시험에서 여섯 서비스 모두 HPA로 1 → 3 확대 후 약 5분 안정화 뒤 HPA가 3 → 1 축소(Order 11/27 재확인: 3 → 2 11:44, → 1 11:47), 그 동안 Application Synced/Healthy(H-01·H-03). 한계: 3 Pod 상태에서 새 태그 Sync가 일어나는 경우는 따로 관찰하지 않음(설정으로 보장) | #411 `order-hpa.md` H-01·H-03, #186 댓글(11/25), dev Application 설정 | 11/25~27 관찰, 11/30 설정 확인 |
 | D-03 | Auth Pod 재시작·재생성 중 로그인 유지, Probe·정상 종료 | NOT RUN | 시험 안 함(11/30 결정). 서명 키는 Secret(`auth-service-jwt`)에서 읽으므로 Pod 재생성 후에도 기존 토큰 유효. 11/26 허용 Origin 변경 재시작에서 새 Pod Ready·재시작 0 확인. 무중단 배포는 CT-09(D-04)로 확인. Auth Pod 1개라 재시작 중 짧은 로그인 불가 가능성은 미확인 | dev overlay `session-patch.yaml`(키 Secret 마운트), 11/26 재시작 기록 | 11/30 |
 | D-04 | 태그 PR 되돌리기로 이전 이미지 복구(롤백)와 소요 시간 | PASS | web-frontend dev로 시험. 롤백(#469, `a989671`→`6219d6b`): 병합 10:33:04 → Argo CD 자동 Sync 10:34:04 → 새 Pod Ready 10:34:05(61초). 복원(#475, `6219d6b`→`a989671`): 병합 11:07:19 → Sync 11:10:07 → Ready 11:10:09(2분 50초). 둘 다 Synced/Healthy·재시작 0. 시험 내내(10:32~11:10, 2,275초) dev 사이트 1초 간격 확인 200 1,626건·실패 0건. 반영 시간 차이는 Argo CD의 Git 확인 주기 때문 | #468·#469·#475, Pod 생성·Ready 시각, Argo CD operationState | 11/30 |
 | D-05 | Auth 지표(`/actuator/prometheus`)·ECS 로그·알림 | PASS | ServiceMonitor `auth-service`(#401) 적용 확인. Prometheus: `up{job="auth-service"}`=1, HTTP 요청 지표 수집, `hikaricp_connections_max`=4, Auth 관련 알림 없음. 로그는 ECS JSON 한 줄 형식(`service.name=auth-service`). Loki 조회는 모니터링 담당 확인 범위 | Prometheus API(dev, API 서버 프록시), `kubectl logs` | 11/27 |
@@ -59,8 +59,8 @@
 
 | ID | 내용 | 상태 | 실제 결과 | 근거 | 일시 |
 |---|---|---|---|---|---|
-| J-01 | 로그인 → 메뉴 → 주문 → 결제 → 조리 완료 전체 흐름의 사용자 연결 | NOT RUN | | CT-01(이은제) | |
-| J-02 | 여러 Pod일 때 로그인·재발급·주문 동작 및 DB 연결 수(Pod당 4) | NOT RUN | | CT-07(김민규) | |
+| J-01 | 로그인 → 메뉴 → 주문 → 결제 → 조리 완료 전체 흐름의 사용자 연결 | PASS(CT-01 재사용) | CT-01(이은제 주관) Frontend 정본 PASS: 실제 화면 정상 주문 2건(주문 32·33)과 11/27 후속 4개 서비스 DB 대조·Loki 기록으로 같은 orderId의 로그인 사용자 → 주문 → 결제 → 조리 완료 연결 확인. 이후 web-frontend 이미지가 바뀌어(`a989671`) 새 화면의 로그인 → 주문은 R-01에서 다시 확인 | #414 `menu-frontend.md` CT-01 행(HEAD `86bc8da`, 미병합) | 11/27 |
+| J-02 | 여러 Pod일 때 로그인·재발급·주문 동작 및 DB 연결 수(Pod당 4) | PASS(CT-07 재사용) | Auth 2 Pod(11/25): 두 Pod JWKS 일치(같은 kid), Pod A 토큰을 Pod B가 검증, 같은 refresh 쿠키를 두 Pod에 동시에 보내면 200 한 개·401 한 개(재사용 감지, 설계된 동작). Auth 로그인 부하: 419건 전부 200, 1 → 3 확대 때 `auth_dev` 연결 6(3 Pod × 최대 4 이내). 주문: Order 2 Pod 동시 결제·취소 각 1건만 처리(H-02, 11/27). DB 연결 Pod당 최대 4: Menu 3 Pod 최대 12, Payment 3 Pod 8 이하. 한계: Auth 2 Pod 상태의 Pod별 DB 연결 수는 따로 세지 않음 | #186 댓글(11/25 김민규), #411 `order-hpa.md` H-02·DB 연결 예산 | 11/25~27 |
 | J-03 | 동시 배포 금지 상태에서의 순차 재배포 | PASS | 묶음 태그 PR(#364)을 서비스별 PR로 나눠 web-frontend(#368) → auth(#369) → cooking(#370) → order(#371) 순서로 하나씩 병합, 각각 Synced/Healthy·새 Pod Ready·재시작 0 확인 후 다음 진행 | #368~#371 댓글, #186 | 11/26 |
 
 ## 6. 공동 테스트 (주관)
