@@ -71,8 +71,8 @@ prod 전용 patch로 추가합니다. **실제 운영 부하를 검증한 최종
   기존 CPU requests 각각 110m/100m, memory requests 544Mi/256Mi, Control Plane `NoSchedule` 유지.
   초기 requests를 추가할 여유의 근거지만 requests 합계는 실제 사용량이나 향후 서비스 전체 예산과
   같지 않습니다. 이번 작업은 노드 배치·taint·replicas·공통 Quota/LimitRange를 변경하지 않습니다.
-- prod 이미지는 여전히 미배포 placeholder입니다. 측정 이미지와 prod 적용 이미지의 동일성을
-  입증할 수 없으므로 dev 숫자는 초기 후보의 근거로만 사용합니다. 배포 준비 시 실제 게시 태그와
+- #417 측정 당시 prod 이미지는 미배포 placeholder였습니다. 이후 #452/#458의 초기 태그를 거쳐
+  #473에서 아래 검증 이미지로 승격합니다. dev 숫자는 초기 후보의 근거로만 사용합니다. 배포 준비 시 실제 게시 태그와
   digest, Nginx worker 수·실행 설정·정적 파일 구성·압축/캐시 및 노드 CPU 인식을 비교하고,
   차이가 있으면 대상 이미지의 격리 검증을 수행합니다. 이미지 선정·교체는 별도 작업입니다.
 - 같은 4 vCPU여도 노드 경쟁·스케줄링·캐시·Gateway/TLS·접속 패턴은 다릅니다.
@@ -98,7 +98,7 @@ Frontend는 Node 24.22.3 / npm 11.19.1에서 `npm ci`, `npm test`, `npm run buil
 prod 실행 환경·버전·일시·관측 구간 및 결과는 후속 배포 검증에서 별도로 남깁니다.
 
 1. 작성자 외 인프라 담당 승인과 CI 통과 후 Git PR → Argo CD로 진행합니다.
-   placeholder 교체·게시 이미지/pull 권한·prod Application·현재 Quota/LimitRange 및 전체 requests 예산은
+   게시 이미지/pull 권한·prod Application·현재 Quota/LimitRange 및 전체 requests 예산은
    배포 전 담당자가 확인합니다. 다른 서비스 롤링·통합 테스트와 시간을 조율합니다.
 2. 실제 image ID와 resources, rollout/Ready, Argo CD Synced/Healthy, probe 및 재시작 수를 확인합니다.
    기동 직후부터 유휴 10분, 합의한 대표 정적 파일 혼합 부하 30분, 정상 트래픽 24시간을
@@ -125,8 +125,9 @@ Sync/Healthy·rollout/Ready·실제 resources·오류율·지연 및 재시작 �
 
 ## 이미지 태그 교체
 
-Base의 이미지 참조는 아래 **미배포 플레이스홀더**입니다. #452에서 prod 최초 환경 구축용 태그를 별도로 지정합니다.
-현재 dev 태그는 #368로 main에 반영된 `sha-6219d6bf419ca733376c317fcbc4bbbd4d38ba5b`입니다.
+Base의 이미지 참조는 아래 **미배포 플레이스홀더**입니다. prod는 #452/#458의 초기 태그를 거쳐
+아래 #473의 검증 이미지로 승격합니다. dev 태그의 정본은 [dev overlay](overlays/dev/kustomization.yaml)이며
+CT-09 롤백·복원은 #468에서 별도로 관리합니다.
 아래 최초 자원 실측은 이전 dev 이미지 `sha-eac2e88c7da2ed894689d4868713467c975ee3f4`와
 당시 main의 로컬 production 빌드를 대상으로 했습니다. 이전 실측의 이미지 SHA와 결과는 보존하며,
 현재 게시 이미지의 확인 결과는 별도 구역에 기록합니다. #372 수정에서는 최신 main의 태그를 유지합니다.
@@ -492,3 +493,64 @@ prod kustomization의 newTag만 현재 dev 검증 이미지 `sha-6219d6bf419ca73
   prod 부하/모니터링은 별도 승인 범위이며 #417 측정값은 역사적 근거로 보존한다.
 - 최초 배포 실패 시 추가 Sync를 중단하고 승인된 GitOps 복구 절차를 따른다.
   배포 불가능한 placeholder로 되돌려 Sync하지 않는다. 실제 prod 배포 및 검증은 미실시다.
+
+## #473 prod 검증 이미지 승격 (2026-11-30)
+
+[#452](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/452) /
+[#458](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/458)의 초기 환경 구축 태그를
+[#473](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/473)에서 아래 이미지로 승격한다.
+기준 main은 `b29dc9f7bb6cf3698c6ac90b816b9c3a4ea54201`, 작업 브랜치는 `infra/473-web-prod-image`다.
+종료 전 fetch한 main `14aa79be567625672d5cedf6e3283f9550b4ea83`은 Inventory 결과 문서1파일만
+추가했으며 Frontend 소스·배포 입력은 동일하다. 미커밋 변경을 보존하고 별도 merge/rebase하지 않았다.
+변경은 prod `newTag` 한 줄과 이 README뿐이다. base/dev, CPU requests/limits 25m/250m,
+memory 32Mi/128Mi, `/index.html` readiness/liveness, 8080, Service/HTTPRoute·헤더 제거 정책,
+replicas 미지정(기본 1 Pod), HPA 미추가를 유지한다.
+
+| 항목 | 확인 값 |
+| --- | --- |
+| 이미지 저장소 | `ghcr.io/ktcloud-cloudnative-2026/team02-5xx/web-frontend` |
+| 이전 태그 | `sha-6219d6bf419ca733376c317fcbc4bbbd4d38ba5b` |
+| 승격 태그 | `sha-a989671a419cf02ec8d806fbc7cd277261aacfb9` |
+| 이전 linux/amd64 manifest digest | `sha256:c04582f1e66a264fa8a5f41a7806c873ca886b749750b88355fa79bfe243b515` |
+| 승격 linux/amd64 manifest digest | `sha256:cd24e9795b513e2f97577e6ee69bddb46c1182fa112a214dafb611fbe54c4d82` |
+
+### 검증 근거와 재사용
+
+- 2026-11-30 10:41 KST GHCR Registry API에서 두 태그의 manifest/config를 다시 조회했다.
+  manifest 응답 바이트의 SHA-256과 registry digest가 일치하고 OCI revision label은 각 태그의
+  전체 커밋 SHA와 일치한다. 승격 digest는 #414의 dev Pod imageID와 동일하다.
+  두 이미지의 Nginx 1.30.6·실행 사용자·Entrypoint/Cmd·환경 변수·포트·StopSignal 및
+  앞의 8개 런타임 layer digest가 동일하다. 실제 prod pull/기동 결과는 아니다.
+- dev 검증 정본은 [#414](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/414)의
+  [Commit 86bc8da](https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/86bc8da29ab7f081ae33441962bde5e46cfb5237/docs/integration-test/menu-frontend.md)의
+  **RUN-20261130-01**이다. 이전 이미지 대비 WebP 5개·출처 README·매핑·정적 시험의 총 8파일 변경을
+  검증했다. 정적 시험 3 PASS/0 FAIL, 빌드 성공, 신규 5개 포함 이미지 13개의 로딩·해시·418×418
+  디코딩과 목록 10개 매핑, 고객 상세·로컬 장바구니·관리자 메뉴 대표 읽기를 확인했다.
+- 이번 기준 main의 `services/web-frontend` 전체 tracked 입력은 승격 커밋 `a989671`과 동일하다.
+  #414 RUN-20261130-01의 정적 시험·빌드·브라우저 결과와 변경되지 않은 영역의 기존 Node 766 /
+  브라우저 28스크립트·438시나리오 및 별도 연속 회귀 근거를 재사용한다.
+  이번 작업에서 앱 빌드·기능 시험·dev 브라우저 시험을 재실행하지 않았으며 새 시험 성공으로 합산하지 않는다.
+- 비회원 초기 refresh 401/콘솔 resource 오류 2건, 화면 이동·종료 중 GET 취소 6건은 관찰 사항이다.
+  이미지 실패·JavaScript 예외·예상 밖 HTTP 오류는 없었으며 신규 확정 제품 결함과 구분한다.
+  개인 집계 **22 PASS / R-01 NOT RUN**과 공동 CT-08/09·prod 검증의 별도 판정을 유지한다.
+- Kustomize v5.8.3으로 base/dev/prod를 변경 전후 총 6회 렌더링했다.
+  base/dev는 바이트·YAML 객체가 동일하고 prod는 Deployment 컨테이너 image 한 줄만 다르다.
+  환경별 Deployment·Service·HTTPRoute 3객체, 자원·Probe·selector·Route·replicas 정책 보존,
+  YAML 파싱 및 `git diff --check`를 확인했다. 결과는 저장소 밖 `C:\M\Peak_Order-473-qa`의
+  `registry.json`, `reuse.json`, `*-before.yaml`, `*-after.yaml`, `validation.json`에 보관한다.
+
+### 운영 조건과 남은 확인
+
+- **Kubernetes/GitOps 필수 리뷰 대상**이다. 작성자 외 GitOps/Gateway 담당 승인과 CI 성공 후
+  Squash merge한다. prod Application은 수동 Sync이며 병합만으로 배포·공개 서비스 개시·E2E 완료를 뜻하지 않는다.
+  이번에는 Commit·Push·PR 생성·실제 Sync·클러스터 변경을 수행하지 않는다.
+- [#455](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/455)의 NetworkPolicy 매니페스트는
+  기준 main에 병합되어 있다. 동기화 완료는 #473의 팀 공유 보고 기준이며 이번에 실환경을 재조회하지 않았다.
+  실제 통신, Menu 및 필요한 백엔드·인증·초기 데이터, 이미지 pull 권한·노드 여유를 담당자가
+  확인한 뒤 다른 서비스와 순차 수동 Sync한다. 배포 후 Pod imageID/Ready·재시작/OOM,
+  루트/정적 자산·인증/API 핵심 Smoke와 #417의 prod 관측을 별도로 기록한다.
+- #452의 기존 이미지 사용권·제품 적합성 조건을 유지한다. 확인 또는 승인된 접근 제한 없이
+  외부 공개 Sync하지 않는다. 신규 이미지 검증 성공만으로 이 조건을 해소하지 않는다.
+- CT-09의 dev 롤백(#469)·복원(#475)은 #468 담당 범위다. 이 작업은 dev 태그를 수정하지 않는다.
+  승격 후 문제가 있으면 추가 Sync를 중단하고 승인된 Git PR로 이전 게시 태그를 복원한 뒤 수동 Sync한다.
+  이전 태그를 prod에서 이미 검증한 버전으로 간주하지 않으며 placeholder 복원·직접 apply는 하지 않는다.
