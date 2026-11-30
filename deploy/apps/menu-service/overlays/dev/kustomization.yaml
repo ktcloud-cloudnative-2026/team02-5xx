@@ -7,7 +7,7 @@ resources:
   - hpa.yaml
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/menu
-    newTag: sha-46d1801215997aa767ab12fa53249acd06b710d1
+    newTag: sha-1b2d7736b2bdfd1c1a1a319d5817dd3d6745923c
 patches:
   - path: hikari-patch.yaml
   - path: admin-enabled-patch.yaml
