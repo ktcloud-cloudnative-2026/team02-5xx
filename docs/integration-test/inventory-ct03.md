@@ -89,6 +89,20 @@
 | `inventory_histories` 이력 미기록 | ERD(3-7)·README는 재고 변동 이력 테이블을 설계·설명하지만(`RESERVE`·`CONFIRM`·`RELEASE`·`RESTORE`·`RESTOCK`·`ADJUST`) main에는 이 테이블에 쓰는 코드가 없고 어떤 API도 읽거나 쓰지 않는다. 요구사항·API 명세에는 포함되지 않은 기능이라 발표 전에는 구현하지 않고 별도 후속 Issue로 관리한다 | 알려진 한계(팀장 확인 11/27), 후속 Issue #461 |
 | Inventory 로그 형식·업무 로그 없음 | dev 로그가 일반 텍스트이고 업무 로그가 없음(I-18). `docs/observability.md` 3절 제안(ECS JSON, `orderId` 키 로그)과 다름. 팀장이 발표 전 반영을 요청해(11/27 16:05) #459·PR #460에서 ECS JSON과 재고 상태 변경 로그를 추가하는 중 | 해결(#460·#470 반영, I-20 PASS) |
 
+## 7-1. 최종 회귀(R-01, 11/30 14:22, Order·Inventory 공통)
+
+변경 영향 확인: Order는 11/27 이후 코드 변경이 없고(dev·prod 모두 `7ba14a6`), Inventory는 #460 로그 코드만 바뀌었다(dev `b4ea137`, 업무 로직 변경 없음). 기존 결과(CT-03 I-01~I-20, Order O-01~08·CT-04·05·07)를 재사용하고, 최종 확인으로 dev에서 주문 2건만 수행했다(쓰기 포함, 시작·종료 공지).
+
+| 항목 | 결과 |
+|---|---|
+| 정상 주문(order 170, 아이스 아메리카노 1개) | 생성 → 결제 `200` → 조리 → `COMPLETED`(조리 `DONE`), 결제 `APPROVED`, 재고 예약 `CONFIRMED` |
+| 대기 중 취소(order 171) | 결제 `200` 뒤 조리 `WAITING` 상태에서 취소 `200` → `CANCELED`, 결제 `REFUNDED`·환불 `COMPLETED`, 재고 예약 `RESTORED`, 복원·환불 반영 |
+| 재고(메뉴 9) | 87 → 86(170 확정 −1, 171은 확정 후 복원으로 순변화 0), `reserved_qty 0` |
+| Order 로그 | 주문 생성·결제 완료 확정·주문 취소 확정·취소 후 재고 복원·환불 완료·조리 완료 반영이 `orderId`와 함께 시간순으로 남음 |
+| Inventory 로그 | 170 `재고 확보`·`재고 확정`, 171 `재고 확보`·`재고 확정`·`재고 복원`, 모두 `orderId`·`holdId` 포함 |
+| 서비스 상태 | Order·Inventory·Cooking·Payment·Menu·RabbitMQ 모두 `1/1 Running` |
+
+
 ## 8. 기타 기록
 
 (시험 중 관찰한 것을 이 절에 추가한다.)
