@@ -7,8 +7,7 @@
 /services/menu-service/      @MyaNiss
 /services/cooking/           @ekimje
 /services/cooking-service/   @ekimje
-/services/inventory/         @namgyuri
-/services/inventory-service/ @namgyuri
+# Inventory: 담당 미정(기존 담당 팀 이탈 11/26, #481). 자동 리뷰어 없이 PR마다 리뷰어를 직접 지정한다.
 /services/payment/           @jjh970830-beep
 /services/payment-service/   @jjh970830-beep
 /services/order/             @kiwoom2002
@@ -23,7 +22,7 @@
 /deploy/apps/auth-service/      @lth1202
 /deploy/apps/menu-service/      @MyaNiss
 /deploy/apps/cooking-service/   @ekimje
-/deploy/apps/inventory-service/ @namgyuri
+# /deploy/apps/inventory-service/ — 담당 미정(#481), PR마다 리뷰어 직접 지정
 /deploy/apps/payment-service/   @jjh970830-beep
 /deploy/apps/order-service/     @kiwoom2002
 /deploy/apps/web-frontend/      @MyaNiss
@@ -35,4 +34,4 @@
 /deploy/cluster/             @jjh970830-beep
 # 공통 인프라의 세부 경로가 정해지기 전에는 역할 담당자를 공동 지정.
 # 클러스터·네트워크·Gateway / DB·Redis·스토리지 / RabbitMQ·관측 / HPA·자원 / GitOps
-/deploy/platform/            @jjh970830-beep @namgyuri @ekimje @kiwoom2002 @lth1202
+/deploy/platform/            @jjh970830-beep @ekimje @kiwoom2002 @lth1202
