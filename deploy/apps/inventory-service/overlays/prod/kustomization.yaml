@@ -2,6 +2,12 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+  # #472: prod 관리자 API(IN-02~06). 팀 결정 11/26 — prod도 Gateway JWT + 서비스 역할 검사로 연다.
+  - admin-httproute.yaml
+  - admin-securitypolicy.yaml
+patches:
+  - path: admin-enabled-patch.yaml
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
-    newTag: sha-da8f058167176d7f472643f13426c678e883fbc1
+    # 팀장 결정(11/30): 현재 dev 검증 이미지(#470, #460 로그 포함)를 prod로 승격한다.
+    newTag: sha-b4ea1375459fd7dd534d8acb5f51d507dfbbe410
