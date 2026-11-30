@@ -51,7 +51,7 @@
 |---|---|---|---|---|---|
 | D-01 | dev Application 7개 Synced/Healthy, 배포 이미지와 main 일치 | PASS | 7개 모두 Synced/Healthy, 각 Deployment 이미지가 main의 dev overlay 태그와 일치(테스트 환경 표 참고) | `kubectl get applications`, `get deploy` | 11/26 |
 | D-02 | HPA 확대·축소 시 Argo CD가 Pod 수를 되돌리지 않음(ignoreDifferences) | NOT RUN | | CT-07(김민규) 부하 시 함께 관찰 | |
-| D-03 | Auth Pod 재시작·재생성 중 로그인 유지, Probe·정상 종료 | NOT RUN | 11/26 허용 Origin 변경 재시작에서 새 Pod Ready·재시작 0 확인(로그인 유지는 미확인) | | |
+| D-03 | Auth Pod 재시작·재생성 중 로그인 유지, Probe·정상 종료 | NOT RUN | 시험 안 함(11/30 결정). 서명 키는 Secret(`auth-service-jwt`)에서 읽으므로 Pod 재생성 후에도 기존 토큰 유효. 11/26 허용 Origin 변경 재시작에서 새 Pod Ready·재시작 0 확인. 무중단 배포는 CT-09(D-04)로 확인. Auth Pod 1개라 재시작 중 짧은 로그인 불가 가능성은 미확인 | dev overlay `session-patch.yaml`(키 Secret 마운트), 11/26 재시작 기록 | 11/30 |
 | D-04 | 태그 PR 되돌리기로 이전 이미지 복구(롤백)와 소요 시간 | PASS | web-frontend dev로 시험. 롤백(#469, `a989671`→`6219d6b`): 병합 10:33:04 → Argo CD 자동 Sync 10:34:04 → 새 Pod Ready 10:34:05(61초). 복원(#475, `6219d6b`→`a989671`): 병합 11:07:19 → Sync 11:10:07 → Ready 11:10:09(2분 50초). 둘 다 Synced/Healthy·재시작 0. 시험 내내(10:32~11:10, 2,275초) dev 사이트 1초 간격 확인 200 1,626건·실패 0건. 반영 시간 차이는 Argo CD의 Git 확인 주기 때문 | #468·#469·#475, Pod 생성·Ready 시각, Argo CD operationState | 11/30 |
 | D-05 | Auth 지표(`/actuator/prometheus`)·ECS 로그·알림 | PASS | ServiceMonitor `auth-service`(#401) 적용 확인. Prometheus: `up{job="auth-service"}`=1, HTTP 요청 지표 수집, `hikaricp_connections_max`=4, Auth 관련 알림 없음. 로그는 ECS JSON 한 줄 형식(`service.name=auth-service`). Loki 조회는 모니터링 담당 확인 범위 | Prometheus API(dev, API 서버 프록시), `kubectl logs` | 11/27 |
 
