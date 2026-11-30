@@ -1196,6 +1196,31 @@ Control Plane 메모리 부족 OBS-01은 독립적인 원인 미확정 운영 �
 - #407 전환과 #401 수집 반영은 서비스/모니터링/GitOps 담당의 별도 승인/순차배포로 해소한다. cp 자원 여유를 확인하기 전 Sync/부하를 권하지 않는다. 이번 작업에서 실행하지 않는다.
 - F-02 재발급 경쟁·로그아웃·계정 변경과 주문/결제/취소는 기존계획에 따라 별도 조율한다. Inventory 내부수정/공통DB운영 인수와 prod 준비/배포는 범위에 넣지 않는다.
 
+#### RUN-20261130-01 — Frontend dev 신규 메뉴 이미지 검증
+
+**승인·범위:** #409/#414 관리 worktree `C:\M\Peak_Order-menu-resource-readiness`, 브랜치 `test/409-menu-frontend-integration`, HEAD `3b5f1500c861d4e3de35f025db522ff7c85c3d33`에서 시작했다. 시작 시 Git 변경0. 사용자가 지정한 6개 항목만 수행했으며 기존 RUN·22 PASS 및 **R-01 NOT RUN**을 유지한다. 신규 worktree·제품 변경·주문·공유 설정 변경·Commit·Push·PR 변경·prod 접근은 없다. 장바구니 담기는 격리 브라우저의 로컬 상태만 변경하며 재고 예약/주문 생성은 하지 않았다.
+
+**시각·환경:** 2026-11-30 09:17~09:21 KST, 실제 `https://peakorder-dev.jpexstudio.com`, Chromium `151.0.7922.34`, 1440×1000. Node `24.22.3` / npm `11.19.1`. 기존 DPAPI `admin-demo`와 익명 stdin 전달 도구 및 기존 Playwright 조회 시험 구조를 재사용했다. 자격 증명·토큰은 보고서에 저장하지 않고 실행 브라우저를 종료했다. 최신 origin/main은 `b4ea1375459fd7dd534d8acb5f51d507dfbbe410`; 작업 브랜치에는 통합하지 않았다. #414 Draft/Open, #462 merged, 요청된 리뷰 #469는 CT-09 롤백용 Open/미병합으로 확인했으며 승인·병합하지 않았다.
+
+| 사용자 검증 항목 | 실제 결과·근거 | 판정 |
+| ---------------- | -------------- | ---- |
+| 1. 배포·실제 이미지 | 시작09:17:01/종료09:20:51 KST 모두 `web-frontend-dev` Synced/Healthy, revision `b4ea137`·진행 중 Sync 없음. Deployment generation/observedGeneration5, updated/ready/available1, Pod `web-frontend-8594fffddb-c9xkz` Running/Ready·재시작0·삭제 중 아님. 아래 태그·digest가 GHCR manifest와 일치 | PASS |
+| 2. 변경 범위 | 이전 검증 이미지 `6219d6bf419ca733376c317fcbc4bbbd4d38ba5b`→목표 `a989671a419cf02ec8d806fbc7cd277261aacfb9`: 메뉴 WebP5개 추가, `public/images/menus/README.md`, `src/menuImages.js`, `tests/staticImages.test.js`만 변경(총8파일). 기존 WebP8개·인증/메뉴 HTTP/상세/Cart/관리자 구현·나머지 시험·package/lock/Vite/Dockerfile 입력 동일. 목표→최신main Frontend 변경0 | PASS |
+| 3. 변경 자동화·빌드 | 목표 커밋의 소스를 저장소 밖 QA 디렉터리에 추출(신규 Git worktree 아님). 기존 `node --test tests/staticImages.test.js` **3 PASS/0 FAIL**, 이름·별칭/API 우선순위/fallback 및 신규5개418×418 WebP 검사. `npm ci --ignore-scripts --no-audit --no-fund` 성공 후 `npm run build` 성공. 전체 기능 시험은 반복하지 않음 | PASS |
+| 4. dev 이미지 매핑·회귀 | 실제 목록10개 이름↔이미지 경로·complete/naturalWidth 일치. 신규 치즈 버거/치킨너겟/아이스 아메리카노/레몬 에이드/바닐라 아이스크림5개 모두 렌더링. 신규5+기존8=13개 모두 HTTP200·image/webp·목표 소스 SHA-256 일치·실제 decode418×418. 화면 캡처로 목록/상세/장바구니도 확인 | PASS |
+| 5. 대표 조회 | 고객 목록 GET200·치즈 버거 상세 이미지418px·로컬 장바구니1개 이미지/옵션/금액 표시. DPAPI 관리자 로그인200/STORE_ADMIN, 관리자 메뉴 API200 및 메뉴 관리 목록16개 표시. 관리자 목록은 현행 구현상 사진 대신 이름 첫 글자를 표시하므로 신규 이미지 렌더링 성공으로 집계하지 않음 | PASS |
+| 6. 콘솔·네트워크 | 이미지 로딩 실패0·JavaScript pageerror0·예상 밖 HTTP오류0. 비회원 컨텍스트2개의 초기 refresh401 및 이에 동반한 콘솔 resource 오류2건을 관찰(아래 구분). 관리자 대시보드→메뉴 이동/컨텍스트 종료 중 GET6건 ERR_ABORTED 별도 보존. 업무 변경 API 전송/차단 시도0 | PASS (관찰 기록 포함) |
+
+**실제 배포 정본:** `ghcr.io/ktcloud-cloudnative-2026/team02-5xx/web-frontend:sha-a989671a419cf02ec8d806fbc7cd277261aacfb9`, Pod imageID 및 GHCR tag manifest digest 모두 `sha256:cd24e9795b513e2f97577e6ee69bddb46c1182fa112a214dafb611fbe54c4d82`. 시작·종료 모두 동일 Pod/태그/digest여서 이번 관찰 중 CT-09 롤백 전환은 없었다. 이후 배포 상태까지 보장하는 결과는 아니다.
+
+**재사용 근거:** 기존 Frontend 자동화 근거 `8c319af4abe5550ead0bf765b06e67a80dec85ac`→기존 게시6219d6b는 RUN-09에서 시험 입력 동일성을 확인했다. 이번에 해당 근거→목표a989671의 Frontend 전체 tracked 경로를 다시 비교해 위8파일 외 변경0을 확인했다. RUN-09 `reuse-inputs.json`의 Node766/브라우저28스크립트438시나리오·별도 연속 회귀 결과는 **변경되지 않은 인증·주문·관리자 등 범위에 한해 재사용**한다. 이미지 매핑/정적 자원은 이번3개 자동화와 실제dev 결과로 보완하며 과거 시험을 신규 실행 수에 더하지 않는다. 기존 RUN의 UI/API/DB·공동CT 및 승인된 제외 근거도 유지한다.
+
+**도구 정정·오류 관찰:** 초기 도구가 카드 이름을 실제 `.menu-name` 대신 h2/h3에서 읽어10개 무효 FAIL을 만들었고 상세 로딩 문구 상태에서 img를 읽어 중단됐다. 실제 DOM 선택자와 img 로딩 대기만 수정해 미확인 목록/상세를 검증했다. 이미 유효한13개 자원 HTTP/hash/decode 결과는 재사용하고 반복하지 않았다. 최초 준비 실행의 잘못된 로컬 import/초기화 오류도 업무 요청 전 도구 오류로 보존한다. 최종 원본의 포괄 단언3개(no-business-writes/no-console-errors/no-http-errors)는 Cloudflare challenge POST와 정상 비회원 refresh401까지 실패로 집계한 기대값 오류다. 원본을 덮지 않고 API 경로·메서드·상태별로 재분류했다. 실제 업무 쓰기0, 신규 이미지 실패0, 예상 밖 HTTP오류0이며 refresh401/콘솔2건을 '콘솔 오류0'으로 보고하지 않는다. GET ERR_ABORTED6건은 화면 이동/종료 시 취소 관찰이며 해당 대시보드 API의 기능 성공 근거로 사용하지 않는다. 관리자 메뉴 조회200·화면은 별도로 확인했다. 제품 결함 신규 확정0이며 도구 무효 FAIL은 그룹 FAIL이나 제품 결함으로 전환하지 않는다.
+
+**결론·근거:** 6개 항목 검증 완료. 유효 기능 단언31개(목록10/자원13/상세·담기 가능·장바구니3/관리자 로그인·역할·API·UI4/HTTPS1), pageerror0은 별도 확인. 전체23개는 **22 PASS / R-01 NOT RUN1**, 그 외0 유지. 전체 프로젝트·CT-08/09·prod·최종 회귀 완료를 선언하지 않는다. 저장소 밖 `C:\M\Peak_Order-409-qa\run-20261130-01`의 `deployment-before.json`, `deployment.json`, `registry-digest.json`, `inputs.json`, `automation-reuse.json`, `browser-initial-results.json`, `browser-results.json`, `classified-results.json`, 화면 캡처와 문서 검증 기록을 연결한다. 이번 저장소 변경은 이 관리 문서1파일뿐이며 Commit/Push하지 않았다.
+
+**결과 확정·Commit 승인:** 사용자가 RUN-20261130-01의 Frontend dev 신규 이미지 검증 결과를 승인했다. 저장된 배포 태그·GHCR/Pod digest, 변경8파일, 정적 시험3 PASS·빌드 성공·브라우저 결과와 관찰 사항을 최종 대조했다. 비회원 refresh401/콘솔2건과 이동·종료 중 GET 취소6건은 확정 제품 결함과 구분한다. **22 PASS / R-01 NOT RUN**을 유지하고 관리 문서1파일만 Commit한다. 추가 시험·제품 수정·Push는 하지 않는다.
+
 ## 10. 진행 일정
 
 다음은 개인 목표이며 미합의 공동 일정/담당을 확정한 표가 아니다. 주말(11/28~29)·수업 시간 외 작업은 전제하지 않는다.
