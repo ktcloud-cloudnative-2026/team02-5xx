@@ -9,6 +9,7 @@
 - Inventory는 별도 전담자 없이 공동 관리한다는 RUN-06 사용자 합의를 적용한다. 변경은 승인된 전용 데이터에 한정하며 CT-03은 별도 공동 시험으로 유지한다. 공통 PostgreSQL·Redis·스토리지 운영 책임을 임의로 인수하거나 DB를 직접 변경하지 않는다.
 - 1차 RUN은 별도 사용자 승인에 따라 실제 dev 조회·Smoke와 일회성 로그인을 수행했고 주문·결제·취소·환경 변경·Commit/Push는 하지 않았다. 2차 RUN의 조회 결과와 당시 쓰기 보류 이력은 보존한다. RUN-20261127-01은 별도 승인된 전용 Menu 데이터의 등록·수정·상태 전환·제한된 동시 요청 및 DB 읽기 대조를 수행했다. 각 RUN에서 기존 데이터·애플리케이션·배포 설정 변경, 전체 빌드·신규 Issue 생성·Commit·Push·PR Merge·배포는 하지 않았다. 이전 결과 확정·배포 기록은 승인된 문서 Commit으로 완료했다. 이번 RUN-20261127-03은 별도 승인된 정상 주문2건을 실행하고 결과만 기록하며 제품 수정·배포·Commit·Push는 하지 않는다.
 - [Issue #409][i409]와 [#403][i403] / [Draft PR #404][pr404]의 상태·일시·실제 결과·근거 관리 방식을 참고한다. #404는 미병합 문서이며 그 결과를 이번 그룹의 PASS로 복사하지 않는다.
+- RUN-20261130-02 당시에는 사용자 수동 prod Seed 성공 후 Menu DB·조회 API·배포 상태를 읽기 전용으로 검증한다. 실행·복구·최종 승인/검토 책임은 Menu 담당 사용자이며, 이 검증에서는 Seed 재실행·DB 추가 변경·제품 수정·Commit·Push를 하지 않는다. prod 영업·접수 false/false와 당시 R-01 NOT RUN을 유지했다. 최신 개인 완료 판정은 RUN-20261130-05의 R-01 PASS·23/23 PASS다.
 - 기준 main에는 `docs/integration-test/`의 기존 문서나 별도 AGENTS.md가 없어 저장소 공통 규칙과 이번 지시의 12절 구성을 따른다.
 
 ## 2. 테스트 기준 버전 및 환경
@@ -59,6 +60,10 @@ Menu·Frontend 및 관련 서비스 소스/테스트·배포·CI 입력은 동�
 | RUN-20261127-08 | 2026-11-27 16:14 KST 인프라/DB 조회·공동 근거 대조 | dev 읽기 전용·공유 DB 설정/집계만 | HEADf58cc3c·origin/main533aeaf, 실행 이미지 RUN-07과 동일 | Inventory2/2·나머지1/1, CT-03 진행 중·추가 부하/변경0 | #186/#411/#412/#457 정본·입력 동일성·DB 예산 검토 | 9절 RUN-08·run-20261127-08 QA |
 | RUN-20261127-09 | 2026-11-27 16:29~16:30 KST 읽기 조회·기존 근거 대조 | dev HTTPS/클러스터 읽기 전용 | HEAD1567bc6·origin/main533aeaf, Frontend6219d6b/Menu46d1801 | 관련5서비스1/1·Gateway/Route/Policy 정상·추가 변경0 | Chromium 경계8 PASS, Python403 관찰 별도·공동/자동화 재사용 | 9절 RUN-09·run-20261127-09 QA |
 | RUN-20261127-10 (11/28 재개) | 11/27 시작 기준 미충족/쓰기0 → 11/28 12:37~12:49 KST 기능·원복 | 실제 dev 격리 Chromium·전용 Menu16/stock14·고객2계정 | HEADd2c9383, 실행 이미지 기존과 동일·최종main6d22f53 미통합 | 현재 충돌 없음/영업·접수 조율 재확인, 각 실제 시험 전cp1GiB 이상 | F-04/F-07/J-01 PASS·원복/API/DB 확인, 제외 승인 반영 | 9절 RUN-10·외부 checkpoint/44 journal event |
+| RUN-20261130-02 | 2026-11-30 Seed12:11 / checks12:13~12:16 KST | prod HTTPS / Chromium151 | HEAD86bc8da / main1b2d773 / Menu46d1801 | Seed4/12/20, store false/false | User manual Seed; read-only postchecks | RUN-02 / menu-prod-seed-run-20261130 |
+| RUN-20261130-03 | 2026-11-30 14:24~14:32 KST | prod HTTPS / Chromium151 / read-only | HEAD86bc8da / main413be2f / Frontend a989671 | store false/false, 7 Pods Ready | Frontend/Inventory/internal GET; CUSTOMER auth pending | RUN-03 / run-20261130-03 QA |
+| RUN-20261130-04 | 2026-11-30 14:50~14:52 KST | prod HTTPS / normal registration UI / Chromium | HEAD86bc8da / main413be2f / Auth6219d6b / Frontend a989671 | CUSTOMER1 created, store false/false | 17 PASS; customer auth block resolved; credential DPAPI | RUN-04 / run-20261130-04 QA |
+| RUN-20261130-05 | 2026-11-30 15:10~15:16 KST | dev HTTPS / 격리 Chromium / 읽기·입력 비교 | HEAD86bc8da / main413be2f / Menu46d1801 / Frontend a989671 | 7 Pods Ready·restart0 / 9 apps Synced/Healthy | 기존 자동화·공동 시험 재사용 + 현재 읽기23 PASS / R-01 PASS | RUN-05 / run-20261130-05 QA |
 
 ## 3. 선행 조건
 
@@ -109,10 +114,10 @@ F-06에서 Order 상태와 Cooking 상태의 표현을 실제 응답·화면 계
 | Frontend F-01~08    | 8       | 0       | 0           | 8     | 0     | 0       | 0      | 0       |
 | 배포·관측성 D-01~04 | 4       | 0       | 0           | 4     | 0     | 0       | 0      | 0       |
 | 공동 J-01~05        | 5       | 0       | 0           | 5     | 0     | 0       | 0      | 0       |
-| 최종 회귀 R-01      | 1       | 1       | 0           | 0     | 0     | 0       | 0      | 0       |
-| **합계**            | **23**  | **1**   | **0**       | **22** | **0** | **0**   | **0**  | **0**   |
+| 최종 회귀 R-01      | 1       | 0       | 0           | 1     | 0     | 0       | 0      | 0       |
+| **합계**            | **23**  | **0**   | **0**       | **23** | **0** | **0**   | **0**  | **0**   |
 
-부분 성공과 미실행을 합쳐 그룹 PASS로 만들지 않는다. 최신 집계는 NOT RUN 1 / IN PROGRESS 0 / PASS 22, 그 외 0이다. 실행 이후 그룹 상태·이 집계·9절 실행 기록을 함께 갱신한다.
+부분 성공과 미실행을 합쳐 그룹 PASS로 만들지 않는다. 최신 집계는 NOT RUN 0 / IN PROGRESS 0 / PASS 23, 그 외 0이다(RUN-20261130-05). 실행 이후 그룹 상태·이 집계·9절 실행 기록을 함께 갱신한다.
 
 ## 5. 테스트 상태 및 우선순위 정의
 
@@ -429,7 +434,7 @@ API 예시의 ID는 전용 테스트 데이터로 바꾼다. 내부 API는 허�
   3. CT-10 결과를 정리하고 prod는 승인한 읽기만 별도 환경 기록으로 남긴다. 미준비/미승인이면 사유·영향을 BLOCKED로 기록한다.
 - **기대 결과·통과 기준:** 대상 최신 버전에서 필수 자동화/핵심E2E 성공, 미해결P0 없음. DB skip을PASS에 합산하지 않음. dev/fixture/prod를 구분하고 미검증을 숨기지 않음.
 - **재사용·관련:** 동일 소스/입력 Menu630 PASS(실DB93)는 반복하지 않음. 옛UI 수치를 현재 합계로 가정하지 않음. CT-10, #409/#403/#407 및 발생 후 Fix PR.
-- **현재 상태:** NOT RUN. **실제 결과·검증 근거:** 최종 회귀 미실행. 11/28 사전 검토는 아래 「R-01 사전 검증」에 기록하며 최종 배포·공동 검증 완료 후 판정한다. **결함·재검증:** Inventory #460 새 이미지/상태 로그, CT-08 요약 정합성 및 CT-09 롤백 근거 대기.
+- **현재 상태:** PASS. **실제 결과·검증 근거:** RUN-20261130-05에서 최신 main/실제 dev 입력 동일성, 기존 자동화·변경 이미지 시험, CT-08 복구·CT-09 롤백/복원·I-20 로그·공동 최종 주문 및 승인된 prod CT-10 결과를 대조했다. 현재 dev 읽기 23 PASS, 필수 미해결 결함/필수 미확인 영향 없음. 신규 공유 쓰기·부하·장애 시험은 하지 않았다. 담당자 보완 기록의 미병합 상태, 타 담당 R-01 전체 미실행 및 프로젝트 최종 승인과 이 Menu·Frontend 판정은 구분한다(9절).
 
 ## 7. 서비스 간 공동 테스트 연계
 
@@ -459,8 +464,8 @@ CT-02·CT-09는 이태훈, CT-04는 정진혁, CT-05·CT-07은 김민규, CT-06�
 | CT-06. 이벤트 중복·지연·FIFO·조리 상태 | M-05, F-03/06/07, J-04/05 | **김지윤 주관 확정**, Order 교차확인 | #412 HEADa26926d CT-06 PASS, #411 O-07 복구·중복 근거. Frontend 증거는 별도 매핑 |
 | CT-07. 다중 Pod·HPA·DB 연결 예산 | M-02, D-01/03/04, J-01/05 | **김민규 주관 확정** | #411 Order 최신 시험 및 #186 기존 HPA/롤링 재사용. RUN-08 현 설정·147 DB 예산 확인. Cooking 동일 구현2 Pod는 J-05에서 재사용, Menu 다중 Pod 쓰기와 확대/종료 겹침 DB 실측 등은 미완료. 전체 PASS 아님 |
 | CT-08. 장애 복구·로그·메트릭·알림 | M-04, F-08, D-02/03/04, J-04 | **김지윤 주관 확정**, 클러스터/각 서비스 담당과 조율 | [#408][i408]/[#412][pr412] [공동 정본][cooking-final], [#401 수집 성공 보고][ev401-success]. RUN-20261127-02 D-04 정상 경로 자체 재확인 PASS |
-| CT-09. 순차 배포·롤링 업데이트·롤백     | D-01/03                            | **이태훈 주관 확정**, 11/30 오후 예정·CT-07과 시간 조율             | [Auth·CI/CD 초안][auth-cicd], Git PR→Argo CD 순차 반영/롤백·원래 버전 복원 |
-| CT-10. 최종 회귀 테스트 및 prod 검증    | M-01/02, F-01/02/04/05/08, R-01    | 개인 회귀는 본인, 팀CT주관/prod 범위 미합의                         | R-01 및 prod 읽기 증거 분리                                                |
+| CT-09. 순차 배포·롤링 업데이트·롤백     | D-01/03                            | **이태훈 주관 확정**, 11/30 dev 롤백·원래 이미지 복원 완료             | RUN-05의 commit 고정 Auth 근거 및 #469/#475: dev Frontend 롤백61초·복원2분50초, prod 롤백 제외 |
+| CT-10. 최종 회귀 테스트 및 prod 검증    | M-01/02, F-01/02/04/05/08, R-01    | RUN-03 prod 읽기·RUN-04 정상 회원가입/고객 인증·관리자403 완료. 승인한 prod 운영 조회·인증 범위 PASS | RUN-05 Menu·Frontend R-01 PASS·23/23 PASS. 프로젝트 전체 prod 예약/주문 E2E·타 담당 최종 회귀/문서 병합은 별도 |
 
 ### 11/26 Auth·GitOps 공동 협의 — 담당자 보고
 
@@ -1221,6 +1226,145 @@ Control Plane 메모리 부족 OBS-01은 독립적인 원인 미확정 운영 �
 
 **결과 확정·Commit 승인:** 사용자가 RUN-20261130-01의 Frontend dev 신규 이미지 검증 결과를 승인했다. 저장된 배포 태그·GHCR/Pod digest, 변경8파일, 정적 시험3 PASS·빌드 성공·브라우저 결과와 관찰 사항을 최종 대조했다. 비회원 refresh401/콘솔2건과 이동·종료 중 GET 취소6건은 확정 제품 결함과 구분한다. **22 PASS / R-01 NOT RUN**을 유지하고 관리 문서1파일만 Commit한다. 추가 시험·제품 수정·Push는 하지 않는다.
 
+#### RUN-20261130-02 — Menu prod 배포·초기 데이터 등록 후 검증
+
+**범위·버전:** 관리 브랜치 `test/409-menu-frontend-integration`, HEAD `86bc8da29ab7f081ae33441962bde5e46cfb5237`에서 시작했으며 미커밋 변경0이었다. 조회한 main/Argo revision은 `1b2d7736b2bdfd1c1a1a319d5817dd3d6745923c`다. #433에서 승인·병합한 prod SQL과 최신 main의 SQL·README·V1은 동일하다. 이번 단계는 사용자 수동 실행 결과의 사후 읽기 검증과 이 관리 문서 갱신만 수행한다. 직접 배포·설정 변경·DB DML·Inventory DB 접근·추가 Seed·제품 수정·Commit·Push는 하지 않는다.
+
+**실행과 검증 시각(KST):** 사전 검사12:06:47에 세 테이블0/0/0·V1 성공·영업/접수false/false·다른 트랜잭션/잠금/준비된 트랜잭션0·이전psql프로세스/세션없음 및 SQL/백업 해시 일치를 확인했다. 사용자 수동 실행은12:11:12~12:11:33, 종료 기록 `manual-execution-exit.json`의 SSH/Seed 종료코드0과 사용자 COMMIT 성공 보고를 근거로 한다. 자동 실행의 성공으로 표현하지 않는다. 이후 DB12:13:18, 실제 Chromium API12:13:48~12:14:17, 배포12:15:36·GHCR12:16:01·컨테이너 loopback health12:16:29에 대조했다. 실제 SQL 데이터 등록은 사용자 수동 성공1회이며 초기 실패한 클라이언트 시도는 아래 별도로 보존한다.
+
+**SQL·백업 정본:** SQL commit `fb474acf48cae3837dcb245f18c89ed886d0f005`, 경로 `/var/tmp/peakorder-menu-prod-seed-20261130/seed-menu-prod.sql`, SHA-256 `ff537f3ee76041eeca13549421eabc3badc85840ec67430813e020007894b01c`. 기존03:00 백업에는 V1 테이블이 없어 사전 단계에서 `/var/backups/postgresql/peakorder/menu_prod_preseed_20261130T024141781962Z.dump`를 별도로 생성했다. SHA-256 `3a040c1b31dafdaab876af39577a07e37f0422934f627cb7cbafe102477bb095`,18967바이트·권한0600. 전체 archive 읽기 및 별도 로컬 PostgreSQL16 복원으로 빈 업무 테이블·V1 성공/checksum612917092를 확인하고 검증 서버를 종료했다. prod 복원은 하지 않았으며 이번에는 이 백업·검증 결과를 재사용했다.
+
+| 검증 항목 | 실제 결과 및 한계 | 판정 |
+| --- | --- | --- |
+| DB 건수·상태·이미지 | `menu_prod`에 BEGIN READ ONLY/ROLLBACK, timeout3~5초로 조회. 카테고리4·메뉴12·옵션20, ON_SALE8/PAUSED2/HIDDEN2, image_url 비NULL0 | PASS |
+| 관계·업무 값 | 메뉴→카테고리 및 옵션→메뉴 orphan0. 카테고리 이름/정렬, 메뉴 이름/설명/가격/조리시간/상태/NULL이미지, 옵션 이름/추가가격·시간/기본값/활성 및 이름 기반 연결이 승인 SQL과 일치. V1 checksum612917092·success=true | PASS |
+| 고객 조회 | 실제 prod HTTPS에서 공개 목록200·카테고리4/메뉴10(ON_SALE8+PAUSED2), 보이는10개 상세200·ID/이름/상태 대조. HIDDEN2개는 목록 제외 | PASS |
+| 관리자 조회 | 제공된 prod 관리자 로그인200·STORE_ADMIN 확인. 관리자 목록200·카테고리4/메뉴12, 상세12개200·ID/이름/상태/카테고리 및 옵션20개 이름/ID/활성 연결 대조. 사후 총51개 유효 단언PASS, 업무 API 변경 요청0 | PASS |
+| 기존 인증 경계 | Seed 전 동일 prod 버전에서 무토큰/위조X-User헤더/잘못된Bearer각401, `/internal/v1/menus/1/existence`·`/actuator/health` 외부404. 정상 관리자 조회200. 실제 CUSTOMER 토큰403은 이번 실행에서 새로 시험하지 않음 | 확인 범위 PASS |
+| 이미지·Pod·Argo | 실제 `sha-46d1801215997aa767ab12fa53249acd06b710d1`, Pod imageID와 재조회 GHCR manifest digest `sha256:de53bf04d895785dcdc2ad18d767af7658ca585b58acdb6922314b8ef46ab417` 일치. Pod `menu-service-69c96c664f-dm5ds` Running/Ready1/1·재시작0·삭제 중 아님, Deployment generation/observed1·updated/available1. Argo Synced/Healthy·진행 중Sync없음 | PASS |
+| HTTP Probe | startup/liveness=`/actuator/health/liveness`, readiness=`/actuator/health/readiness`, named http포트8080. 주기5/20/10초·timeout1초·실패24/3/3. 기존 Menu 컨테이너의 wget loopback 조회 두 경로 모두 UP·exit0. startup 재기동 시험은 하지 않음 | 현 설정/현재 응답 PASS |
+| 영업·접수 | `order_prod.store_operations`의 승인된 읽기 전용 조회에서 is_open=false, accepting_orders=false, updated_at11/27 값 유지. 변경 요청/DB UPDATE 없음 | 닫힘 유지 |
+| Inventory 연동 | 사용자의 미배포 전제와 달리12:15 조회 시 Inventory Deployment/Pod1/1 Ready·Running, Argo Synced/Healthy(revision1b2d773, Healthy 전환11:33:19)를 관찰. 단순 배포 상태이며 Inventory 초기 데이터·Menu ID 연결·수량·예약·주문 연동은 조회/변경/검증하지 않음 | 연동 미검증 |
+
+**관찰·도구 오류와 한계:** 초기 저장 시험 계정의 prod 로그인401로 Seed 전 중단했다가 사용자가 제공한 prod 계정으로 정상 인증을 확인했다. 그 뒤 첫 자동psql시도는 실제 `Password:`를 입력 도구가 인식하지 못해65초 대기 후 중단했으며 비밀번호 전송/COMMIT없음·DB0/0/0을 확인했다. 사용자 재승인 후 사람이 프롬프트에 입력한 수동 실행만 성공했다. 이력을 지우거나 자동 재실행/삭제/복원하지 않았다. 사후 카테고리 비교기의 정규식이 마지막 VALUES 행의 세미콜론을 처리하지 못해3행만 파싱한 무효FAIL은 원본 `database-checks-initial-parser.json`으로 보존하고, 기존 DB snapshot에서4행 전체를 정확히 대조해 정정했다. 검증 도구에만 수정했으며 DB/제품 결함으로 기록하지 않는다. API 서버의 Pod proxy 경유 health 조회는 timeout으로 실패했다. 이를 Probe 실패로 단정하지 않고 기존 컨테이너 loopback 두 경로 UP 및 kubelet Ready/재시작0을 별도로 확보했다. NetworkPolicy 변경·우회용 새 Pod·배포는 하지 않았다. prod Frontend 정적 이미지/장바구니/재고/주문·결제·부하·최종E2E는 이번 범위 밖이다.
+
+**Inventory 인계용 실제 메뉴 ID 정본:** 아래는 `menu_prod`에서 실제 읽은 생성 ID다. dev ID와 같아 보여도 dev ID를 복사하거나 강제 지정한 결과로 간주하지 않는다. 옵션은 실제 menu_id FK로 연결되어 있으며 재고 ID/수량은 정하지 않는다. 인계표를 작성·보관했으며 담당자에게 메시지를 전송하거나 Inventory DB를 변경하지 않았다.
+
+| 실제 메뉴 ID | 이름 | 판매 상태 | 카테고리 ID/이름 |
+| --- | --- | --- | --- |
+| 1 | 더블 버거 | PAUSED | 1 / 버거 |
+| 2 | 스파이시 치킨 버거 | HIDDEN | 1 / 버거 |
+| 3 | 치즈 버거 | ON_SALE | 1 / 버거 |
+| 4 | 클래식 버거 | ON_SALE | 1 / 버거 |
+| 5 | 어니언링 | ON_SALE | 2 / 사이드 |
+| 6 | 치킨너겟 | PAUSED | 2 / 사이드 |
+| 7 | 프렌치프라이 | ON_SALE | 2 / 사이드 |
+| 8 | 레몬 에이드 | ON_SALE | 3 / 음료 |
+| 9 | 아이스 아메리카노 | ON_SALE | 3 / 음료 |
+| 10 | 콜라 | ON_SALE | 3 / 음료 |
+| 11 | 바닐라 아이스크림 | ON_SALE | 4 / 디저트 |
+| 12 | 초코 브라우니 | HIDDEN | 4 / 디저트 |
+
+**결론·근거:** Menu prod 정상 배포 상태와 초기 데이터·조회 정합성은 위 범위에서 확인했다. 신규 확정 제품 결함0. 개인23그룹 **22 PASS / R-01 NOT RUN1** 및 기존 dev/공동CT 근거를 유지하며 prod E2E/Inventory 연동/전체 최종검증 PASS로 확대하지 않는다. 저장소 밖 `C:\M\Peak_Order-menu-prod-seed-run-20261130`의 `manual-execution-started.json`, `manual-execution-exit.json`, `manual-retry-precheck.json`, `database-after.json`, `database-checks.json`, `api-results.json`(Seed 전), `api-post-results.json`(사후51PASS), `deployment-after.json`, `menu-registry-after.json`, `probe-loopback-after.json`, `inventory-menu-id-handoff.json`, `post-seed-summary.json`을 근거로 보관한다. Seed 전 백업/격리 복원 근거는 `C:\M\Peak_Order-menu-prod-preflight-20261130`에 유지한다. 이번 저장소 변경은 이 관리 문서1파일뿐이며 Commit·Push하지 않는다.
+
+#### RUN-20261130-03 — CT-10 Frontend prod 읽기 검증
+
+**범위·기준:** 사용자가13:51 Frontend 승격 보고를 기준으로 실제 prod 신규 이미지·메뉴/재고/인증/서비스 간 조회 경계 확인을 승인했다. 기존 #414 관리 worktree `C:\M\Peak_Order-menu-resource-readiness`, 브랜치 `test/409-menu-frontend-integration`, HEAD `86bc8da29ab7f081ae33441962bde5e46cfb5237`를 유지한다. 시작 시 RUN-02를 반영한 이 문서1파일의 기존 미커밋 변경을 외부 `document-before.md`로 보존했다. fetch한 main은 `413be2fe7947d59d3360d03525550601757feecf`이며 작업 브랜치에 merge/rebase하지 않았다. prod `https://peakorder.jpexstudio.com`, Chromium151.0.7922.34·1440×1000,14:24~14:31 KST의 대표 읽기 결과다. 업무 API는 GET/HEAD/OPTIONS만 허용하고 Auth login/refresh만 별도로 허용하는 브라우저 가드를 사용했다. 주문·결제·취소·Seed·재고/운영 상태 변경·제품 수정·배포·Commit·Push는 수행하지 않았다.
+
+**실제 버전·배포:** Frontend `sha-a989671a419cf02ec8d806fbc7cd277261aacfb9`, GHCR manifest와 실제 Pod imageID 모두 `sha256:cd24e9795b513e2f97577e6ee69bddb46c1182fa112a214dafb611fbe54c4d82`로 일치한다. 업무7개 Deployment는 모두 Ready1/1이며 업무 Pod7개는 모두 Ready·재시작0이다. prod Application9개(Auth/Menu/Inventory/Order/Payment/Cooking/Frontend/NetworkPolicy/RabbitMQ)는 Synced/Healthy였다. Git/Argo revision은 실행 시각별 `environment-before.json`·`environment-after.json`에 보관하고 전후 Pod/이미지·재시작 동일성을 대조했다. 서비스별 태그는 다음과 같으며 Frontend 이외 이미지를 이번에 교체한 결과가 아니다.
+
+| 서비스 | 실제 prod 이미지 태그 |
+| --- | --- |
+| Auth / Cooking | `sha-6219d6bf419ca733376c317fcbc4bbbd4d38ba5b` |
+| Menu | `sha-46d1801215997aa767ab12fa53249acd06b710d1` |
+| Inventory | `sha-b4ea1375459fd7dd534d8acb5f51d507dfbbe410` |
+| Order | `sha-7ba14a6f2b4dcb929cfdccfbd360556f6741d8c3` |
+| Payment | `sha-aebac79b88052341a85d11fca0b51997c9512aef` |
+| Frontend | `sha-a989671a419cf02ec8d806fbc7cd277261aacfb9` |
+
+| 검증 항목 | 실제 결과·근거 | 판정 |
+| --- | --- | --- |
+| 이미지·고객 메뉴 | 실제 HTTPS200, 목록10개 이름/이미지 경로·complete·폭418px 일치. 신규WebP5개 각각HTTP200·목표 소스SHA-256 일치. 치즈 버거 상세·로컬 장바구니1개 이미지418px·세트 옵션/금액9700원 표시. 비회원 로컬 담기만 수행하고 주문 버튼은 실행하지 않음 | PASS |
+| 재고 API·DB | 공개 availability12개200, 관리자 재고10개200. `inventory_prod`에 BEGIN READ ONLY/ROLLBACK·timeout3초로 현재행10개·Menu 연결10개를 조회했다. stockItemId/menuId·실제/예약/가용/기준/부족 여부 모두 관리자API와 일치. 가용=실제-예약, 예약 전부0, Menu ID는 RUN-02 실제ID 정본에 존재 | PASS |
+| 재고 표시·판매 상태 | 관리자 표10행의 실제/예약/가용/부족 기준 숫자가 API와 일치. 재고6→메뉴7 가용3/기준5는 부족, 재고7→메뉴8 가용0/기준3은 품절. 고객 메뉴8 품절, 메뉴1/6은 재고가 있어도 Menu PAUSED로 판매 중지 표시. HIDDEN2/12는 고객 목록에 없음 | PASS |
+| 관리자 대표 읽기 | 실제 prod 로그인200·STORE_ADMIN. 대시보드/메뉴/재고/주문/조리5화면 제목·라우팅과 운영 상태/Menu/Inventory/Cooking overview/queue/공개혼잡도 GET200을 확인. Menu12행은 DOM12행 렌더 완료 대기와 화면으로 확인. 재고10행은 숫자 단언10개 및 품절/부족 표식 대조. 등록/수정/입고/연결/삭제/운영 switch는 조작하지 않음 | PASS |
+| 인증·외부 경계 | 무토큰 관리자 Menu/Inventory/Order/Cooking GET각401. 외부 `/internal/v1/menus/3/existence`·`/actuator/health`404. 정상 관리자 조회200. RUN-02의 동일 Menu 이미지에서 확인한 위조헤더/잘못된Bearer401 근거는 재사용 | 확인 범위 PASS |
+| 서비스 간 GET | 기존 Order·Cooking·Inventory Pod에서 Menu MI-02 존재조회 GET이 모두 성공(`menuId3/exists=true/ON_SALE`). Frontend Pod의 같은 직접 내부 GET은3초 timeout(curl28), 실효 NetworkPolicy의 Menu ingress 허용 주체와 대조. 새 Pod·정책 변경 없이 확인. MI-01 POST·실제 주문/예약 흐름은 미실행 | 확인 범위 PASS |
+| 콘솔·네트워크 | JavaScript pageerror0·이미지 로딩 실패0·업무 변경 API 전송/차단 시도0. 비회원 초기화에 따른 refresh401·콘솔2건, 관리자 화면 이동 중 GET2건 ERR_ABORTED를 별도 관찰로 보존. 예상하지 않은 HTTP오류는 없음 | 관찰 포함 정상 |
+| 영업·접수 | 실제 관리자 GET과 `order_prod` 읽기 전용 조회 모두 isOpen=false/acceptingOrders=false. updated_at은 기존11/27 값 유지. 영업/접수·재고·예약을 변경하지 않음 | 닫힘 유지 |
+| CUSTOMER 인증 | 이 실행에 사용할 prod CUSTOMER 계정의 승인된 인증 경로를 요청했으나 미확보. 기존 STORE_ADMIN만으로 고객 로그인을 성공으로 간주하지 않는다. CUSTOMER 로그인·실제 CUSTOMER 토큰의 관리자403·개인 주문 이력/고객 격리는 이번 prod에서 미검증 | BLOCKED(하위 범위) |
+
+**조회한 Inventory 인계 대응:** 재고ID→Menu ID(가용/부족기준)는 `1→1(20/5), 2→3(50/5), 3→4(50/5), 4→5(30/5), 5→6(20/5), 6→7(3/5), 7→8(0/3), 8→9(100/10), 9→10(100/10), 10→11(20/5)`이다. Menu 실제ID/이름/판매 상태는 RUN-02의12행 정본을 그대로 재사용한다. 이번 조회에서 Inventory 배포·기존 초기 데이터·연결·표시의 일부 정합성을 새로 확인했으며, RUN-02 당시의 미검증 이력을 소급해 성공으로 바꾸지 않는다. 예약·주문·결제·재고 차감/복원은 이번에도 미검증이며 외부 담당자의 작업 시각·실행 자체를 우리가 수행한 것으로 기록하지 않는다.
+
+**재사용·도구 이력:** 목표 Frontend `a989671`↔최신main의 `services/web-frontend` tracked 입력 변경0을 확인해 RUN-01의 정적 시험3 PASS·빌드, 변경되지 않은 영역의 기존 Node766/브라우저28스크립트438시나리오·별도 연속 회귀를 재사용했다. Menu의 Seed/관계/옵션·상세12개API51 PASS와 HTTP Probe UP은 RUN-02를 재사용하고 전체 DB/기능 시험을 반복하지 않았다. 최초 QA의 Windows ESM 경로 표현 오류는 HTTP 실행 전 도구 오류로 보존했다. 최초 관리자 Menu 행 수 확인은 hash 변경 직후 로딩 완료 전에0을 읽은 무효FAIL이었다. 보완 실행은 `.am-menu-row`12행이 될 때까지 대기해 정상 화면을 확보했지만 이름을 h3에서 읽으려는 선택자도 잘못돼 무효FAIL1개를 남겼다. 실제 이름은 `.am-menu-name`이며 DOM12행 대기 성공·정상12행 화면/API로 확인했다. 두 원본 FAIL을 지우거나 제품 결함으로 바꾸지 않으며, 자동 이름 비교 PASS로 집계하지 않는다. 유효 브라우저 단언은 초기42개+보완14개이며 로그인 등 중복 접점을 포함하므로56개의 독립 사례를 뜻하지 않는다. 관리자 재고의 초기 로딩 중 화면 대신 완료된 `admin-inventory-ready.png`를 검토했다.
+
+**결론·미완료:** 승인한 CT-10 Frontend prod 읽기 대표 경계는 위 범위에서 확인했으나 CUSTOMER 인증 하위 범위는 BLOCKED이며 CT-10 전체/프로젝트 최종 PASS를 선언하지 않는다. 개인23그룹은 **22 PASS / R-01 NOT RUN1**을 유지한다. 신규 확정 제품 결함0. 기존 RUN-02 미커밋 문서·실행 결과와 다른 worktree를 보존한다. 근거는 저장소 밖 `C:\M\Peak_Order-409-qa\run-20261130-03`의 `environment-before.json`, `environment-after.json`, `environment-comparison.json`, `frontend-registry.json`, `source-reuse.json`, `browser-results.json`, `admin-finish-results.json`, `inventory-db.json`, `inventory-api-db-comparison.json`, `internal-network.json`, 최종 요약·문서 검증 및 준비 완료 화면 캡처다. 이번 변경은 이 관리 문서1파일의 추가 기록이며 DB/공유 설정/제품 변경·Seed·Commit·Push는 하지 않는다.
+
+#### RUN-20261130-04 — prod CUSTOMER 정상 가입·인증 및 운영 검증 최종 판정
+
+**승인·범위:** Auth 담당자의 prod 회원가입 개방 확인 후 사용자가 정상 Frontend 절차로 검증용 CUSTOMER1개 생성과 고객 로그인/조회·관리자403 검증을 승인했다. 기존 RUN-02/03 PASS와 관리 문서 미커밋 변경을 보존하고 부족했던 고객 인증만 수행했다. prod14:50:01~14:50:12 KST, 동일 Frontend `a989671`·Auth `6219d6b`, 관리 HEAD `86bc8da`·최신 fetch main `413be2f` 기준이다. 계정 생성·약관 동의와 인증 외 업무 API 변경은 가드로 차단했다. 새 주문·결제·취소·재고/운영 상태 변경·Seed·제품 수정·Commit·Push는 없다.
+
+| 추가 검증 | 실제 결과 | 판정 |
+| --- | --- | --- |
+| 정상 Frontend 회원가입 | 실제 prod 화면의 회원가입 이동→이메일 중복 확인200→가입 비밀번호/확인 입력→필수 이용약관·개인정보 동의→회원가입 요청201. 등록 POST는 정확히1회, 생성 userId6. 합성 로그인·DB 직접 생성·관리자 역할 강제 지정 없음 | PASS |
+| 가입 후 로그인 | 가입 완료 후 자동 로그인하지 않고 로그인 화면으로 복귀. 같은 계정으로 정상 로그인200·역할CUSTOMER·userId6 일치 | PASS |
+| 내 정보·고객 조회 | 실제 CUSTOMER 토큰으로 `/api/v1/auth/me`200·CUSTOMER/userId6 일치. 자기 주문 목록200·totalElements0, 실제 고객 주문 내역 화면의 빈 목록 확인. 주문을 생성해서 검증하지 않음 | PASS |
+| 관리자 API 권한 | CUSTOMER 토큰으로 관리자 Menu·Inventory·Order·Cooking overview·store operations GET각403/FORBIDDEN, 총5개. STORE_ADMIN의 정상200·무토큰401은 RUN-02/03 근거 재사용 | PASS |
+| 관리자 직접 URL | 로그인한 CUSTOMER가 `#admin/menus`로 직접 진입하면 `#home`으로 복귀하며 관리자 App 미노출 | PASS |
+| 변경 제한·브라우저 | 등록1회, 업무 API 변경 전송/차단 시도0, JavaScript pageerror0. 유효 단언17개PASS/0FAIL. 로그인/조회 중복 단언을 독립 시나리오 수로 해석하지 않음 | PASS |
+| 계정 보존·인증정보 | 별칭 `prod-customer-demo`·CUSTOMER/userId6을 후속 검증·시연용으로 유지. Windows DPAPI CurrentUser 암호화, 현재 사용자만의 ACL·복호화 왕복 확인. 검토한 QA/관리 문서에 실제 이메일·비밀번호 평문 없음, 토큰/쿠키 저장 없음 | PASS |
+| 종료 상태 | 14:52:09 KST prod Application9개Synced/Healthy, 업무Pod7개+RabbitMQ1개 모두Ready·재시작0. Frontend/Auth의 이미지 동일성 확인. `order_prod` 읽기 전용 조회에서 영업/접수false/false 유지 | 정상 유지 |
+
+**인증정보 관리·재사용:** 계정 이메일·무작위 비밀번호는 생성 시 메모리에서 만들고 브라우저 자식 stdin으로만 전달했다. 등록 전 `registration-pending` 암호문을 먼저 보관해 실패 시 새 계정을 반복 생성하지 않도록 했으며, 등록/인증 성공 후 같은 기록을 `verified`로 갱신했다. 계정1개를 삭제하거나 기존 dev 계정·prod 관리자 계정/비밀번호를 변경하지 않았다. 암호문은 저장소/worktree/QA 밖 `%LOCALAPPDATA%\PeakOrder\TestCredentials\prod-customer-demo.dpapi`에 있고, 기존 dev 인증 기록과 별도 별칭이다. Windows 사용자/장치에 묶인 DPAPI이므로 다른 사용자에게 전달 가능한 비밀번호 문서가 아니다. .NET/JS 문자열의 물리적 완전 소거를 보장한다고 주장하지 않으며 바이트 버퍼·참조 정리와 실행 브라우저 종료를 확인했다.
+
+후속 검증은 `%LOCALAPPDATA%\PeakOrder\TestTools\Use-ProdCustomerCredential.ps1`의 `Status` 또는 검토된 기존 QA `.cjs`에 대한 `Run -ScriptPath`로 재사용한다. Status는 별칭·역할·환경·ID·상태만 출력하고, Run은 이메일/비밀번호를 자식 stdin에 전달하며 출력은 폐기한다. prod origin/역할·경로 검사를 유지하고 CLI 인수·환경 변수·콘솔·Git에 비밀번호를 넣지 않는다. 기존 `Manage-TestCredentials.ps1` 및 dev 별칭은 수정하지 않았다. 생성용 `Create-ProdCustomer.ps1`은 기록이 이미 있으면 중단하므로 시연을 위해 다시 실행하지 않는다.
+
+**prod 운영 검증 최종 판정:** **승인한 Menu 초기 데이터·Frontend/Inventory 운영 조회·정상 회원가입/인증·역할 경계 범위 PASS**다. RUN-03 당시 CUSTOMER 인증 BLOCKED는 RUN-04로 해소했다. Menu4/12/20·FK·옵션·NULL이미지·실제ID, Frontend 게시digest/이미지·상세·로컬장바구니, Inventory DB/API/UI·가용0/부족 표시, 관리자5화면·내부GET 허용/차단·운영닫힘 및 무토큰/STORE_ADMIN 결과는 기존 PASS를 재사용한다. 현재 정상 운영 조회·시연 계정 준비 완료라는 판정이며 **영업·주문 접수를 열거나 실주문 운영/E2E를 승인한 결과가 아니다.** 실제 주문/결제/예약·차감/취소/복원, 다중 고객 주문 격리, 자연 토큰 만료/Refresh 실패 조합·부하·최종 회귀 및 공개 사용 조건은 기존 별도 범위를 유지한다. 개인23그룹은 **22 PASS / R-01 NOT RUN1**로 유지하고 CT-10 전체 최종 회귀나 프로젝트 완료로 확대하지 않는다. 신규 확정 제품 결함0, 미해결 필수 고객 인증 하위 항목0이다.
+
+**근거:** 저장소 밖 `C:\M\Peak_Order-409-qa\run-20261130-04`의 `results.json`, `registration-requested.json`, `credential-status.json`, `final-runtime.json`, `store-closed-final.json`, `summary.json`, 문서 검증과 RUN-02/03 원본 기록을 연결한다. 가입201·CUSTOMER 역할/ID·정상조회·403 응답은 실제 prod 결과이며 fixture를 성공으로 복사한 것이 아니다. 이번 저장소 변경은 기존 관리 문서1파일에 대한 추가 기록뿐이며 Commit·Push하지 않는다.
+
+
+#### RUN-20261130-05 — R-01 Menu·Frontend 최종 회귀
+
+**범위·최종 판정:** 2026-11-30 15:10~15:16 KST, 사용자 승인 RUN-02~04 prod 결과를 보존하고 dev 읽기와 입력 비교로 **R-01 PASS, 개인23그룹 23 PASS / FAIL·BLOCKED·NOT RUN0**로 판정한다. 업무 쓰기/새 주문/결제/취소, 공유 설정·배포·부하·장애 시험, DB 변경·제품 수정·Commit·Push는 하지 않았다. 로컬 자동화는 아래 동일성 근거로 재사용했으며 변경 없는 시험을 다시 실행하지 않았다. 이 판정은 Menu·Frontend 담당 범위이며 프로젝트 전체 prod 주문 E2E 완료나 타 담당 R-01 완료를 대신하지 않는다.
+
+**소스·배포 입력:** 기존 worktree/브랜치/HEAD86bc8da를 유지하고 `origin/main=413be2fe7947d59d3360d03525550601757feecf`를 fetch해 비교했다. merge/rebase하지 않았다. 15:10:12 및15:16:22 실제 dev 스냅샷에서 아래 이미지가 동일하고 업무 Deployment7개 desired/updated/ready1, Pod Ready·재시작0, Application9개 Synced/Healthy·진행operation 없음이었다. Menu·Frontend startup/readiness/liveness HTTP Probe를 확인했다. 전체 imageID·Argo revision·자원/Probe 원문은 외부 QA `dev-before.json`, `dev-after.json`에 보관한다.
+
+| dev 서비스 | 실제 태그(sha- 접두사 생략) | main 대비 모듈 차이 |
+|---|---|---|
+| Auth / Cooking | `6219d6bf419ca733376c317fcbc4bbbd4d38ba5b` | 없음 |
+| Menu | `46d1801215997aa767ab12fa53249acd06b710d1` | prod 수동 Seed README·SQL만 다름; runtime/시험 입력 동일 |
+| Inventory | `b4ea1375459fd7dd534d8acb5f51d507dfbbe410` | 없음 |
+| Order | `7ba14a6f2b4dcb929cfdccfbd360556f6741d8c3` | 없음 |
+| Payment | `aebac79b88052341a85d11fca0b51997c9512aef` | 없음 |
+| Frontend | `a989671a419cf02ec8d806fbc7cd277261aacfb9` | 없음 |
+
+Menu 실제 digest는 `sha256:de53bf04d895785dcdc2ad18d767af7658ca585b58acdb6922314b8ef46ab417`, Frontend는 `sha256:cd24e9795b513e2f97577e6ee69bddb46c1182fa112a214dafb611fbe54c4d82`로 RUN-01~03 게시/실배포 검증과 일치한다. CP MemAvailable은 시작1013304KiB(약989.6MiB), 종료1077636KiB였다. 시작 시 기존 영향 시험1GiB 기준 미달이었으며 읽기만 수행했다. 이 결과를 새 부하·장애 시험 승인/준비 충족으로 해석하지 않는다.
+
+**자동화·빌드 재사용 및 변경 영향:**
+
+- Menu630 PASS(실DB93, failure/error/skip0)의 기준 `c864533850f8cc880268f0f5be9a12187247b8ac`에서 실제46d1801 및 최신main까지 `src`(시험/설정 포함), Gradle build/settings·wrapper 입력 차이0이다. `Peak_Order-402-qa/regression-results.json`과 `final-audit.json`을 재사용한다. prod 수동 SQL은 RUN-02 실제 결과로 별도 검증됐으며 runtime 회귀를 유발하는 변경은 없다.
+- Frontend 기준 `8c319af4abe5550ead0bf765b06e67a80dec85ac`의 Node766 PASS, Chromium28스크립트/명시438시나리오·연속 계정 여정1 및 build를 재사용한다(`Peak_Order-340-merge-qa` 원본). 최종a989671까지 변경은 메뉴이미지 README·WebP5개·`menuImages.js`·`staticImages.test.js`의8경로다. 이 차이는 RUN-01 staticImages3 PASS·build exit0·dev 신규/기존 이미지 로딩으로 이미 검증했다. 최종a989671→최신main Frontend 전체 차이0. 과거 시험 수와 추가 시험 수를 새 전체 합계로 합산하지 않는다.
+- Inventory #460의 AfterCommit 로깅 변경은 #470 b4ea137 실제 dev 반영 및 아래 I-20/최종 공동 주문으로 영향 검증됐다. Auth·Cooking·Order·Payment runtime/시험 소스는 현재main과 동일하다. 새 필수 Fix 변경/미검증 입력은 확인되지 않았다. Cooking 문서의 포괄적인 ‘CT-08 이후 배포 변경 없음’은 Cooking/Order 동일 이미지 범위로만 재사용한다. Inventory/Frontend 승격은 위와 같이 별도 비교했다.
+
+**공동 근거 대조(담당 원문/commit 고정):**
+
+| 범위 | 재사용한 실제 결과·최종 정합성 | 근거와 상태 |
+|---|---|---|
+| CT-08 장애 복구 | 11/27 17:40~18:12 Cooking 중단 중 큐3 유지, 복구112→113→114, 취소503 후113 취소/환불/복원,115 동일eventId Outbox 회복, DLQ·Pod·Outbox 경보 firing/resolved 및 원본 복원. 이전 요약 불일치는 최신 요약 PASS로 해소 | [#412 병합본 Cooking](https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/413be2fe7947d59d3360d03525550601757feecf/docs/integration-test/cooking-mq-obs.md) |
+| CT-09 롤백·복원 | dev Frontend a989→6219 #469 후61초 Ready, #475 원래a989 복원2분50초 Ready. 관찰1626 HTTP200/실패0, 최종restart0. 현재 실제a989/digest 일치. prod 롤백 시험은 아님 | [#415 담당 최신 기록](https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/2112cb628c352004330965d813749f0a2bb74638/docs/integration-test/auth-cicd.md), Draft/Open. 실제 GitOps #469·#475 병합 완료 |
+| Inventory I-20 | 11/30 10:08~10:40 b4ea137, order930001/hold224 reserve→confirm→restore INFO3줄·재호출 중복 로그0·Loki API 동일order/hold 연결. 종료reserved0, own hold RESTORED; 기존 stock19의 시작baseline 미기록 한계 유지 | [Inventory 최신 보완](https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/a44dbf50ff0732379b73ef931d54912eecddd2a9/docs/integration-test/inventory-ct03.md), #457 병합 후 담당 브랜치 보완이며 main 미병합 |
+| 변경 후 핵심 E2E | Cooking 11/30 14:00~14:09 order168 완료·169 대기취소·168 시작후취소409, 등록/완료 eventId 연결. Inventory 14:22 order170 완료(Payment APPROVED/hold CONFIRMED),171 취소(REFUNDED/refund COMPLETED/hold RESTORED), menu9 stock87→86·reserved0 | 위 Cooking 병합본과 Inventory 보완본. 현재 관리자 GET으로168/170 COMPLETED,169/171 CANCELED 모두200 대조; 새 주문 없음 |
+| CT-10 prod | RUN-02 Menu4/12/20·FK/옵션/NULL이미지·ID/배포, RUN-03 Frontend·Inventory DB/API/UI·NetworkPolicy 이후 내부 GET 및 관리자 경계, RUN-04 CUSTOMER 정상 가입/인증·관리자5경로403의 승인 결과 유지 | 본 문서 RUN-02~04 및 외부 원본. dev와 prod 결과/재고 입력을 합치지 않음 |
+
+Auth 담당 문서의 자체 R-01은 여전히 NOT RUN(12/1 예정)이며 위에서 재사용한 CT-02/CT-09 완료와 구분한다. Inventory 최신 보완·Auth #415가 main에 병합됐다고 표시하지 않는다. 기술 근거는 commit 고정 원문과 현재 읽기 대조로 유효하지만, 전체 팀 문서 병합·각 담당 최종 회귀/승인은 별도 마감 항목이다.
+
+**현재 dev 직접 실행:** guest8 + authenticated15 = **23 PASS**. HTTPS200, 메뉴 카드 실제 이미지 complete/naturalWidth, 공개 Menu/혼잡도/Inventory200, 무토큰 관리자401, 외부 internal/actuator404. 기존 DPAPI dev CUSTOMER/STORE_ADMIN 인증·role/me200, 고객 본인 주문200/관리자403, 관리자 Menu200(16건)·운영조회200, 위 공동 주문4건 상태 일치. dev 영업/접수true/true(11/28 복원값)를 읽었고 변경하지 않았다. prod false/false는 승인 RUN-02~04 결과를 보존하며 이번에 prod에 재접속하지 않았다. 허용 auth login/refresh 외 비GET 업무 요청0, 가드 차단0. 로컬 스크립트가 browser Fetch의 `status`를 Playwright `status()`처럼 호출한 도구 오류로 인증 단계가 멈춘 이력은 수정 후 남은 인증/조회만 실행했고 제품 결함/FAIL에 포함하지 않는다. 셸 실행정책 오류도 실행 전 로컬 도구 오류다. 비회원 refresh401·이동 중 GET취소는 기존 관찰로 유지하고 확정 제품 결함으로 승격하지 않는다.
+
+**완료 기준·잔여 한계:** Menu·Frontend 필수23그룹의 증거·실제버전·필수 변경 영향 대조가 충족됐고 신규 확정 제품 결함0, 확인된 미해결 필수P0/필수 공동 근거 누락0이다. Inventory 이력 테이블 미구현 [#461](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/461)은 팀 합의 후속 기능이며 I-20 로그와 구분한다. 기존 승인 제외(M-02 다중Pod 추가 쓰기, J-04 동시UI/큐/Outbox 장애), CT-08 취소/복구/시작 경합·RabbitMQ 장애시 Cooking DOWN으로 Order503·5xx경보 미구현, fixture와 실제 fault 구분, 탭 즉시 로그아웃 동기화 부재·기존 이미지 권리/상품 적합성 확인, prod 실주문/결제/취소 및 다중고객 격리·부하 미실행은 그대로 남긴다. 이를 전체 prod E2E PASS로 확대하지 않는다. 현재 범위 완료에 추가 공유 쓰기·장애·부하 시험은 필요하지 않다. 향후 범위를 확대하면 필요성/영향/메모리·공동 창을 먼저 보고해야 한다. #414 문서 최종 사용자 검토·Ready/리뷰·병합은 미실시이며 이번에 Git 작업은 하지 않는다.
+
+**보관:** `C:\M\Peak_Order-409-qa\run-20261130-05`에 기존 RUN-02~04 포함 `document-before.md`, `sources.json`, 담당 문서 원본, `input-comparison.json`, `dev-before.json`/`dev-after.json`, `dev-http-results.json`/`dev-auth-results.json`, 요약/문서 대조를 보관한다. 인증정보/토큰은 기록하지 않았다. 이전 prod RUN-02~04 본문은 그대로 보존한다.
+
 ## 10. 진행 일정
 
 다음은 개인 목표이며 미합의 공동 일정/담당을 확정한 표가 아니다. 주말(11/28~29)·수업 시간 외 작업은 전제하지 않는다.
@@ -1239,31 +1383,34 @@ CT-09는 이태훈 주관으로 11/30 오후 예정이며 CT-07 부하와 중첩
 
 ## 11. 최종 완료 기준
 
-- [ ] 필수P0와 핵심E2E 성공, 그룹 상태·집계·실행 기록 일치.
-- [ ] 인증/보안·고객격리·가격/재고/주문/취소/환불 정합성을 증거와 함께 확인.
-- [ ] 담당 배포/복구/Probe·지표/로그 확인. #407 실dev와 #389 Loki 부족 근거 보완.
-- [ ] 주요 결함을 별도Issue/Fix PR로 수정·dev반영·재검증, 미해결 필수 결함 없음.
-- [ ] CT-01 정본과 다른CT의 담당 증거 연결. 미배정·미합의는 확정으로 기록하지 않음.
-- [ ] prod는 합의한 읽기 범위/담당/승인·실제 결과를 별도 기록. 미확인이면 완료 처리하지 않음.
-- [ ] P1 제외의 사유/영향/승인, 공유 설정 복원·데이터 정리·비밀값 비기록 확인.
-- [ ] 일시·환경·실제 이미지/commit·실제 결과·결함/수정PR 기록.
+- [x] 필수P0와 핵심E2E 성공, 그룹 상태·집계·실행 기록 일치.
+- [x] 인증/보안·고객격리·가격/재고/주문/취소/환불 정합성을 증거와 함께 확인.
+- [x] 담당 배포/복구/Probe·지표/로그 확인. #407 실dev와 #389 Loki 부족 근거 보완.
+- [x] 주요 결함을 별도Issue/Fix PR로 수정·dev반영·재검증, 미해결 필수 결함 없음.
+- [x] CT-01 정본과 다른CT의 담당 증거 연결. 미배정·미합의는 확정으로 기록하지 않음.
+- [x] prod는 합의한 읽기 범위/담당/승인·실제 결과를 별도 기록. 미확인이면 완료 처리하지 않음.
+- [x] P1 제외의 사유/영향/승인, 공유 설정 복원·데이터 정리·비밀값 비기록 확인.
+- [x] 일시·환경·실제 이미지/commit·실제 결과·결함/수정PR 기록.
 - [ ] 사용자 문서 검토 뒤 별도 승인된 Draft PR 관리→Ready for review→최종 리뷰·병합 완료.
 
 12/1 오전에 전제가 충족되지 않으면 남은P0·영향·확인 담당·필요 판단을 명시한다. 기한 도달만으로 PASS/무승인SKIPPED로 바꾸지 않는다.
 
+
+위 체크는 승인된 Menu·Frontend 범위와 재사용 근거에 대한 R-01 판정이다. 전체 팀 담당자 회귀/문서 병합 및 prod 실주문 E2E는 RUN-05의 한계대로 별도 남긴다.
+
 ## 12. 최종 검증 결과 및 변경 이력
 
-### 최종 결과 — 실행 후 작성
+### 최종 결과 — 사용자 승인 확정
 
 | 항목                                | 결과                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------ |
-| 최종 판정                           | 최종미판정. RUN-10 승인된 제외/최소 시험·원복 완료, NOT RUN1 / IN PROGRESS0 / PASS22 |
-| 최종 일시·dev/prod 대상 버전        | R-01 최종판정 대기. 11/28 RUN-10 기존 dev 이미지·전용 데이터 원복, prod 미접근 |
-| 필수/권장 PASS·FAIL·BLOCKED·SKIPPED | M-01~05·F-01~08·D-01~04·J-01~05 PASS. R-01 NOT RUN. CT-08/09 공동 범위는 별도 유지 |
-| 핵심E2E/공동CT 근거                 | RUN-03 정상UI2건+기존32/33 4서비스 DB20 PASS·Loki8건 대조로 F-03/CT-01 Frontend 정본 PASS |
+| 최종 판정                           | Menu·Frontend R-01 PASS(RUN-05), 개인23그룹 23 PASS. 승인 prod 운영 조회·가입/역할 경계 PASS(RUN-02~04) 보존. 프로젝트 전체 prod E2E/문서 병합은 별도 |
+| 최종 일시·dev/prod 대상 버전        | 11/30 RUN-01 dev Frontend a989671, RUN-02 prod Menu46d1801·Seed4/12/20, RUN-03 prod Frontend a989671·Inventory 조회, RUN-04 prod Auth6219d6b·CUSTOMER1개/인증·403. prod 실주문 E2E는 미실행. RUN-05 15:10~15:16 KST dev 입력/배포·공동 근거 최종 대조 완료 |
+| 필수/권장 PASS·FAIL·BLOCKED·SKIPPED | M-01~05·F-01~08·D-01~04·J-01~05·R-01 PASS. CT-08/09·I-20 근거 대조 완료, 승인 제외/잔여 한계 유지 |
+| 핵심E2E/공동CT 근거                 | RUN-03 정상UI2건+기존32/33 4서비스 DB20 PASS·Loki8건 대조로 F-03/CT-01 Frontend 정본 PASS. RUN-05 CT-08/09·I-20·공동168~171 및 prod CT-10 연결 완료 |
 | 미해결 결함/제외 승인/잔여 위험     | 신규제품결함0. OBS-03 공동 확인 완료·즉시 탭 동기화 없음은 현행 한계. 미실행 범위는9절                   |
-| 공유 설정 복원/데이터 정리          | 메뉴14/15/16 HIDDEN. 재고11/14 연결 해제·논리 삭제. RUN-10 주문116/119 FAILED·117/118 CANCELED·예약173~175 RELEASED, 영업/접수 true/true 원복 |
-| 최종 리뷰/Ready for review/병합     | 미실시                                                                   |
+| 공유 설정 복원/데이터 정리          | 기존 dev: 메뉴14/15/16 HIDDEN·재고11/14 연결 해제·논리 삭제·RUN-10 주문116/119 FAILED·117/118 CANCELED·예약173~175 RELEASED·영업/접수true/true 원복. prod: 승인 Seed 보존·영업/접수false/false 유지·Inventory 변경0 |
+| 최종 리뷰/Ready for review/병합     | 사용자 RUN-05·23/23 PASS 승인 및 문서 최종 검토 완료. Ready 전환·외부 리뷰·병합 미실시                                                                   |
 
 | 일자(KST)  | 변경 내용                                                                                            | 근거/결과                                                                    |
 | ---------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -1285,6 +1432,11 @@ CT-09는 이태훈 주관으로 11/30 오후 예정이며 CT-07 부하와 중첩
 | 2026-11-27 | RUN-20261127-09 읽기 경계·기존 정상 롤링/동일 Frontend 오류 자동화·CT-02/08/09 대조 | Chromium8 PASS·Python403 미확정 관찰 구분·#457 최종19 PASS/원복 반영. D-02/03·F-08 PASS, J-02 PASS·J-01 잔여 및 집계1/7/15 유지. 종료 승인 후 문서만 Commit·Push 안함 |
 | 2026-11-27 | 잔여 종료 재검토·RUN-03 주문32/33 4서비스 DB/로그 읽기 보강·F-02 동일 구현 근거 재사용 | F-02/03 PASS·집계1/5/17. M-02/J-04 하위 조건 제외는 승인 대기. 추가 실제 시험은 F-04/07/J-01 대표 접점만·제품/환경 변경/Commit/Push 없음 |
 | 2026-11-28 | RUN-10 재개·M-02/J-04 제외 승인 확정·F-04/F-07/J-01 최소 대표 시험 및 API/DB 원복 | 22 PASS/1 NOT RUN(R-01). F-04 실제 실패 후 새 주문과 동일 주문 복구 자동화 구분·시작 메모리 충족/미달·정리 시각 미측정 명시. 공유 설정/전용 데이터 원복·CT-08 범위 유지. 종료 승인 후 문서만 Commit·Push 없음 |
+| 2026-11-30 | RUN-20261130-02 Menu prod Seed and postchecks | User COMMIT/exit0; DB4/12/20, API51 PASS, Ready1/1 and healthUP. Inventory linkage unverified; 22 PASS/R-01 NOT RUN, no DB DML/Commit/Push |
+| 2026-11-30 | RUN-20261130-03 CT-10 prod Frontend read-only verification | Frontend digest/images/cart, stock DB/API/UI, admin routes and internal GET verified. CUSTOMER auth blocked; 22 PASS/R-01 NOT RUN, no business writes/Commit/Push |
+| 2026-11-30 | RUN-20261130-04 prod CUSTOMER normal signup/authentication and final scoped verdict | One retained CUSTOMER; login/me/own orders and 5 admin403 PASS; 17 assertions. Prior PASS reused, customer block resolved, 22 PASS/R-01 NOT RUN; no business mutations/Commit/Push |
+| 2026-11-30 | RUN-20261130-05 R-01 final scoped regression | Input equality/automation/build/shared CT-08/09/I-20/CT-10 reuse; dev23 reads PASS, 23 groups PASS. Prior prod records preserved; no business writes/Commit/Push |
+| 2026-11-30 | 사용자 RUN-05·R-01 PASS·개인23/23 PASS 승인 후 문서 최종 확정 | 집계/근거/재사용/제외/팀 잔여 범위·민감정보·Markdown/링크/diff·기존 기록 보존 확인. 승인된 관리 문서1파일만 Commit, 추가 시험·제품 수정·Push 없음 |
 
 <!-- 공통 링크. 실행 전 대상SHA와 소스 차이를 다시 확인한다. -->
 
