@@ -74,7 +74,7 @@
 
 | ID | 내용 | 상태 | 실제 결과 | 근거 | 일시 |
 |---|---|---|---|---|---|
-| P-01 | prod 배포 준비 상태(Argo CD 설치·Secret·SecurityPolicy) 점검 | IN PROGRESS | 11/26 prod 시연 확정. Argo CD v3.6.1 설치(강사 예외 승인), AppProject·Application 7개 등록(#419, 수동 동기화). 11/27 prod Secret 8개 생성(Auth 3개, 서비스별 DB 5개 — 6개 DB 계정 실제 로그인 확인, 값은 기록 안 함). Auth prod 동기화: Synced/Healthy, Flyway V1·V2 적용, `https://peakorder.jpexstudio.com`에서 JWKS 200·로그인 Origin 검사(prod 401·dev 403)·회원가입 켜짐 확인. 남음: `rabbitmq-secret`·prod SecurityPolicy(정진혁), 서비스별 prod 태그 PR, 순차 동기화(11/30) | `kubectl` (prod), Argo CD Application 상태, t2-db 로그인 확인 | 11/27 |
+| P-01 | prod 배포 준비 상태(Argo CD 설치·Secret·SecurityPolicy) 점검 | PASS | **11/30 완료**: Application 9개(서비스 7개·RabbitMQ·NetworkPolicy) 모두 Synced/Healthy. 순차 수동 Sync — NetworkPolicy 09:58(README 순서상 마지막이었으나 먼저 적용, 직후 JWKS 200·주문 401·재시작 0·RabbitMQ 연결 확인), Order 11:14, Menu 11:15, Inventory 11:32(`b4ea137`, #474), web-frontend 13:51(`6219d6b`→`a989671`, #478, 새 Pod Ready·재시작 0). 13:50경 공개 주소 읽기 확인: 메인 200, JWKS 200, 메뉴 조회 200, 토큰 없이 주문·관리자 주문 401. Auth Pod Ready·재시작 0(`6219d6b`). prod DB: 메뉴 12개·재고 10개, 서비스별 DB 연결 각 1개. 전체 주문 흐름은 12/1 E2E(J-01·R-01)에서 확인. 이전 기록: 11/26 prod 시연 확정. Argo CD v3.6.1 설치(강사 예외 승인), AppProject·Application 7개 등록(#419, 수동 동기화). 11/27 prod Secret 8개 생성(Auth 3개, 서비스별 DB 5개 — 6개 DB 계정 실제 로그인 확인, 값은 기록 안 함). Auth prod 동기화: Synced/Healthy, Flyway V1·V2 적용, `https://peakorder.jpexstudio.com`에서 JWKS 200·로그인 Origin 검사(prod 401·dev 403)·회원가입 켜짐 확인. 당시 남은 항목(`rabbitmq-secret`·prod SecurityPolicy, 서비스별 prod 태그 PR, 순차 동기화)은 11/30까지 모두 반영 | `kubectl` (prod), Argo CD Application 상태·operationState, 공개 주소 curl, t2-db 조회(읽기 전용) | 11/27, 11/30 |
 
 ## 8. 최종 회귀 테스트
 
