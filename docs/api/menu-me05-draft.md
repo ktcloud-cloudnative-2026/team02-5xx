@@ -1,4 +1,27 @@
-# ME-05 메뉴 등록 — 제안 계약 및 로컬 검증
+# ME-05 관리자 메뉴 등록 — 현행 계약 및 검토 이력
+
+## 현행 인증·배포·검증 (2026-12-01)
+
+기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`. ME-03~07 공통의 기본 비활성·신원/역할 검사(403/401/403), Gateway 신뢰 경계와 현재 Dev/Prod 활성화는 [공통 인증 계약](menu-admin-auth-integration.md)을 따른다. 모든 Controller는 ID·본문 파싱 전에 권한을 확인한다.
+
+업무 API #251·인증 #360·Prod 구성 #451은 병합됐다. 실제 검증·승인 제외 범위는 [최종 테스트 #414](../integration-test/menu-frontend.md)를 따른다. Prod 전체 주문 E2E는 미검증이다.
+
+## 현행 등록 계약
+
+- POST `/api/v1/admin/menus`, Content-Type application/json.
+- categoryId 양의 JSON Long·기존 카테고리 필수. name 필수·blank 불가·최대255 Unicode code point. basePrice/cookTimeSec 필수 JSON 정수 0~Integer.MAX_VALUE, status 필수 ON_SALE/PAUSED/HIDDEN.
+- description은 생략/null 허용, imageUrl은 생략/null/빈 문자열·최대255자. options 생략/null/[]은 0개다. 옵션 name·extraPrice·extraCookTimeSec 필수, isDefault 생략/null=false, active 생략/null=true다.
+- NUL·숫자 문자열·소수·변환형 boolean·알 수 없는 필드·중복 키·후행 JSON을 거절한다. 이름 유일·단일 기본 옵션 제약·자동 기본 옵션 생성은 없다.
+- 성공 **201**, data `{"menuId":123}`. 잘못된 요청 400 INVALID_REQUEST, 없는 카테고리 404 CATEGORY_NOT_FOUND, 내부 실패 500 INTERNAL_ERROR. 오류의 null data는 생략한다.
+- 메뉴·옵션 저장은 동일 트랜잭션이며 실패 시 함께 롤백. Inventory 자동 생성/연결·이벤트 발행은 없다.
+- [Controller](../../services/menu-service/src/main/java/com/peakorder/menu/controller/AdminMenuCreateController.java)·AdminMenuCreateRequest·AdminMenuCreateService가 구현 기준이다.
+
+## 역사적 제안·로컬 검증 기록
+
+아래는 통합·인증 활성화 **이전 작성 당시의 원문**이다. “항상403·활성화 경로 없음·인증 미구현·Draft·미병합”은 당시 상태이며 현재 상태에 적용하지 않는다. 현행 계약은 위 절과 연결 문서, 기존 시험 수치는 해당 날짜/환경 범위로 읽는다. 파일명의 draft는 기존 참조 경로 보존을 위한 것이다.
+
+<details>
+<summary>통합 전 제안·검증 원문 펼치기</summary>
 
 > #245 integration: endpoint/DTO semantics below are preserved from the original Draft.
 > Authentication and old validation counts below are historical; see [current shared policy](menu-admin-auth-integration.md) and [integrated verification](menu-admin-postgresql-validation.md).
@@ -239,3 +262,5 @@ MenuCreateAuthorization과 #117의 관리자 조회 인증 경계, 각 Controlle
 실행 로그·DB 확인·XML 사본은 TEMP의
 `peak119-main-validation-5e59e3ef9ab64fb0b0b150efc125c7bb`에 보존했습니다.
 이번 단계는 로컬 병합·충돌/의존성 검토·검증까지이며 Commit·Push·PR 상태 변경은 하지 않습니다.
+
+</details>

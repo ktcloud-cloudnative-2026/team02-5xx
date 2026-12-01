@@ -1,4 +1,27 @@
-# ME-07 관리자 메뉴 판매 상태 변경 — 제안 계약
+# ME-07 관리자 메뉴 상태 변경 — 현행 계약 및 검토 이력
+
+## 현행 인증·배포·검증 (2026-12-01)
+
+기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`. ME-03~07 공통의 기본 비활성·신원/역할 검사(403/401/403), Gateway 신뢰 경계와 현재 Dev/Prod 활성화는 [공통 인증 계약](menu-admin-auth-integration.md)을 따른다. 모든 Controller는 ID·본문 파싱 전에 권한을 확인한다.
+
+업무 API #251·인증 #360·Prod 구성 #451은 병합됐다. 실제 검증·승인 제외 범위는 [최종 테스트 #414](../integration-test/menu-frontend.md)를 따른다. Prod 전체 주문 E2E는 미검증이다.
+
+## 현행 상태 변경 계약
+
+- PATCH `/api/v1/admin/menus/{menuId}/status`, application/json, `{"status":"PAUSED"}`. /sales-status·물리 DELETE는 현행 경로가 아니다.
+- 양의 Long ID와 정확한 ON_SALE/PAUSED/HIDDEN 문자열 필수. null·빈 값·다른 타입·추가 필드·중복 키·후행 JSON은 400 INVALID_REQUEST다.
+- 세 상태 간 전환·HIDDEN 복귀를 허용하고 메뉴/옵션 ID를 보존한다. 같은 상태 재요청은 무변경200이며 updatedAt도 유지한다.
+- 좁은 원자 UPDATE로 status·updated_at만 변경한다. 실제 전환 때 greatest(clock_timestamp(),updated_at) 사용, 정보 수정 경로와 무관한 필드를 보존한다.
+- 성공 200 data `{"menuId":123,"status":"PAUSED"}`. 미존재404 MENU_NOT_FOUND, 내부 실패500 INTERNAL_ERROR. 응답 status는 해당 요청이 적용한 상태이며 뒤따른 변경을 고정하는 버전 토큰이 아니다.
+- ON_SALE은 재고/품절 해소를 보장하지 않고 Inventory를 자동 생성/연결하지 않는다.
+- [Controller](../../services/menu-service/src/main/java/com/peakorder/menu/controller/MenuStatusController.java)·MenuStatusRequest·MenuStatusService·MenuStatusRepository가 구현 기준이다.
+
+## 역사적 제안·로컬 검증 기록
+
+아래는 통합·인증 활성화 **이전 작성 당시의 원문**이다. “항상403·활성화 경로 없음·인증 미구현·Draft·미병합”은 당시 상태이며 현재 상태에 적용하지 않는다. 현행 계약은 위 절과 연결 문서, 기존 시험 수치는 해당 날짜/환경 범위로 읽는다. 파일명의 draft는 기존 참조 경로 보존을 위한 것이다.
+
+<details>
+<summary>통합 전 제안·검증 원문 펼치기</summary>
 
 > #245 integration: endpoint/DTO semantics below are preserved from the original Draft.
 > Authentication and old validation counts below are historical; see [current shared policy](menu-admin-auth-integration.md) and [integrated verification](menu-admin-postgresql-validation.md).
@@ -252,3 +275,5 @@ Spotless·Java 컴파일·test·build·diff 검사 통과이며 기존 제안 �
 로그·DB 확인·XML 사본은 TEMP의
 `peak127-main-validation-47529cafa99d463084fd34f60d564572`에 보존했습니다.
 이번 단계는 로컬 통합·검증까지이며 Commit·Push·PR 상태 변경은 수행하지 않습니다.
+
+</details>
