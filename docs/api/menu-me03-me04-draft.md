@@ -1,4 +1,26 @@
-# ME-03·ME-04 관리자 조회 — 기본 차단 상태의 HTTP 구현
+# ME-03·ME-04 관리자 메뉴 조회 — 현행 계약 및 검토 이력
+
+## 현행 인증·배포·검증 (2026-12-01)
+
+기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`. ME-03~07 공통의 기본 비활성·신원/역할 검사(403/401/403), Gateway 신뢰 경계와 현재 Dev/Prod 활성화는 [공통 인증 계약](menu-admin-auth-integration.md)을 따른다. 모든 Controller는 ID·본문 파싱 전에 권한을 확인한다.
+
+업무 API #251·인증 #360·Prod 구성 #451은 병합됐다. 실제 검증·승인 제외 범위는 [최종 테스트 #414](../integration-test/menu-frontend.md)를 따른다. Prod 전체 주문 E2E는 미검증이다.
+
+## 현행 조회 계약
+
+- ME-03 GET `/api/v1/admin/menus`, ME-04 GET `/api/v1/admin/menus/{menuId}`.
+- 목록: categoryId 선택적 양의 Long, query 메뉴명 부분 검색(앞뒤 공백 제거·대소문자 무시), status 생략은 세 상태 전체·정확한 ON_SALE/PAUSED/HIDDEN, sort=default/priceAsc/priceDesc. 기본은 카테고리 sort_order·id·메뉴 id 오름차순, 가격 동률은 메뉴 id 오름차순이다.
+- 반복 query key·빈 categoryId·잘못된 ID/상태/정렬은 400 INVALID_REQUEST. 페이지네이션 없이 전체 목록을 반환한다.
+- 목록 data: categories[{id,name}], menus[{id,categoryId,name,imageUrl,basePrice,cookTimeSec,status}]. 카테고리는 필터와 무관하게 전체, 메뉴 빈 결과는 []다.
+- 상세 data: id,categoryId,name,description,imageUrl,basePrice,cookTimeSec,status,createdAt,updatedAt,options[]. 옵션은 id,name,extraPrice,extraCookTimeSec,isDefault,active·ID순이며 비활성도 포함한다. HIDDEN도 조회되고 실제 미존재만 404 MENU_NOT_FOUND다.
+- 성공 200, DB 등 내부 실패 500 INTERNAL_ERROR. 응답 봉투의 null data는 생략하지만 목록 imageUrl·상세 description/imageUrl은 DTO Include.ALWAYS로 명시적 null을 반환한다. [AdminMenuController](../../services/menu-service/src/main/java/com/peakorder/menu/controller/AdminMenuController.java)·AdminMenuQueryService와 DTO가 구현 기준이다.
+
+## 역사적 제안·로컬 검증 기록
+
+아래는 통합·인증 활성화 **이전 작성 당시의 원문**이다. “항상403·활성화 경로 없음·인증 미구현·Draft·미병합”은 당시 상태이며 현재 상태에 적용하지 않는다. 현행 계약은 위 절과 연결 문서, 기존 시험 수치는 해당 날짜/환경 범위로 읽는다. 파일명의 draft는 기존 참조 경로 보존을 위한 것이다.
+
+<details>
+<summary>통합 전 제안·검증 원문 펼치기</summary>
 
 > #245 integration: endpoint/DTO semantics below are preserved from the original Draft.
 > Authentication and old validation counts below are historical; see [current shared policy](menu-admin-auth-integration.md) and [integrated verification](menu-admin-postgresql-validation.md).
@@ -137,3 +159,5 @@ ME-05 이후 쓰기 기능, React·Inventory·Gateway 실제 연동은 이번 �
 
 Auth 코드·Gateway 선언·미확정 팀 제안을 대조한 근거, 담당자별 결정 요청 및 실제 연동 구현 순서는
 [실제 관리자 인증 연동 점검](menu-admin-auth-integration.md)을 확인합니다.
+
+</details>

@@ -1,4 +1,27 @@
-# ME-06 메뉴 정보·옵션 수정 — 제안 계약
+# ME-06 관리자 메뉴 정보·옵션 수정 — 현행 계약 및 검토 이력
+
+## 현행 인증·배포·검증 (2026-12-01)
+
+기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`. ME-03~07 공통의 기본 비활성·신원/역할 검사(403/401/403), Gateway 신뢰 경계와 현재 Dev/Prod 활성화는 [공통 인증 계약](menu-admin-auth-integration.md)을 따른다. 모든 Controller는 ID·본문 파싱 전에 권한을 확인한다.
+
+업무 API #251·인증 #360·Prod 구성 #451은 병합됐다. 실제 검증·승인 제외 범위는 [최종 테스트 #414](../integration-test/menu-frontend.md)를 따른다. Prod 전체 주문 E2E는 미검증이다.
+
+## 현행 부분 수정 계약
+
+- PATCH `/api/v1/admin/menus/{menuId}`, application/json. 필드 생략은 유지. 빈 객체·수정 필드 없이 optionId만 보낸 항목·options 빈 배열만 있는 요청은 400이다. 유효한 필드에 기존 값과 같은 값을 다시 보내는 요청은 허용하며 updatedAt을 갱신한다. status 변경은 ME-07로 분리한다.
+- name·categoryId·basePrice·cookTimeSec 명시적 null은 400. description/imageUrl의 null은 값 제거다. 이름255자·NUL·정수 범위·알 수 없는 필드·중복 키·후행 JSON을 검증한다.
+- options는 **항목별 명령**으로 미포함 기존 옵션을 유지한다. []만 단독이면 400. optionId가 있으면 해당 메뉴 소유 옵션 수정, 생략이면 신규 추가, 명시적 null/중복 ID는 400이다.
+- 기존 옵션에는 하나 이상 수정 필드가 필요하다. 다른 메뉴/없는 옵션은 404 OPTION_NOT_FOUND. 신규 옵션 name·extraPrice·extraCookTimeSec 필수, isDefault=false·active=true 기본값이다. active=false로 비활성화하고 ID를 유지한다.
+- MenuUpdateService는 부모 메뉴를 PESSIMISTIC_WRITE로 잠근다. 옵션 저장·메뉴 flush를 같은 트랜잭션으로 처리한다. ME-07은 좁은 원자 UPDATE를 사용해 정보/상태 변경의 무관 필드를 보존한다. 같은 필드는 나중 요청 값이 적용된다.
+- 성공 200 data `{"menuId":123}`. 요청 오류400, 메뉴/카테고리/옵션 미존재404, DB/잠금 오류500 INTERNAL_ERROR. ETag/If-Match·낙관적 충돌·쓰기 자동 재시도·신규 옵션 추가 멱등키는 없다.
+- [Controller](../../services/menu-service/src/main/java/com/peakorder/menu/controller/MenuUpdateController.java)·MenuUpdateRequest·MenuUpdateService가 구현 기준이다. 다중 Pod 관리자 쓰기 경쟁 실환경 시험은 #414 승인 제외 범위다.
+
+## 역사적 제안·로컬 검증 기록
+
+아래는 통합·인증 활성화 **이전 작성 당시의 원문**이다. “항상403·활성화 경로 없음·인증 미구현·Draft·미병합”은 당시 상태이며 현재 상태에 적용하지 않는다. 현행 계약은 위 절과 연결 문서, 기존 시험 수치는 해당 날짜/환경 범위로 읽는다. 파일명의 draft는 기존 참조 경로 보존을 위한 것이다.
+
+<details>
+<summary>통합 전 제안·검증 원문 펼치기</summary>
 
 > #245 integration: endpoint/DTO semantics below are preserved from the original Draft.
 > Authentication and old validation counts below are historical; see [current shared policy](menu-admin-auth-integration.md) and [integrated verification](menu-admin-postgresql-validation.md).
@@ -244,3 +267,5 @@ Spotless·컴파일·test·build는 성공했고 PATCH 제안 계약을 확정 �
 로그·DB 확인·XML 사본은 TEMP의
 `peak123-main-validation-a99a46bc89d042f285a81bca77583929`에 보존했습니다.
 이번 단계는 로컬 통합·검증까지이며 Commit·Push·PR 상태 변경은 수행하지 않습니다.
+
+</details>

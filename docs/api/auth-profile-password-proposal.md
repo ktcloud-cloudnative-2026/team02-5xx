@@ -1,4 +1,24 @@
-# Auth 회원정보·비밀번호 변경 설계 및 구현 현황 — AU-05·06
+# Auth AU-05·06 — 최종 계약과 설계·검증 이력
+
+## 최종 상태 (2026-12-01)
+
+main `b14b0fc91842d406fe1a684a06d706c948aa7e27` 기준, #221(24d4fc8)로 병합됐고 Dev/Prod Auth 고정 이미지는 6219d6b다. [현행 Auth 계약](auth-session-contract.md)을 따른다.
+
+| API                            | 요청·권한                                                      | 결과                                      |
+| ------------------------------ | -------------------------------------------------------------- | ----------------------------------------- |
+| PATCH /api/v1/auth/me          | Bearer·ACTIVE CUSTOMER, nickname 비공백1~50 Unicode code point | 200 id/email/nickname/role                |
+| PATCH /api/v1/auth/me/password | Bearer·ACTIVE CUSTOMER, currentPassword/newPassword            | 204·본인 모든 활성 Refresh 폐기·쿠키 삭제 |
+
+현재 비밀번호 불일치400 CURRENT_PASSWORD_MISMATCH, 입력400 INVALID_REQUEST, 무효 인증401 UNAUTHORIZED, 역할403 FORBIDDEN이다. 비밀번호 정책은 [가입 설계](auth-registration-design.md)와 공통 설정을 재사용한다. 비밀번호 해시 변경·Refresh 폐기는 같은 사용자 잠금/트랜잭션으로 처리하며 이미 발급한 Access는 남은 만료시간 동안 유효할 수 있다.
+
+Dev 실제 닉네임·비밀번호·세션 폐기/회전 경쟁은 [#415 A-02·04·05](../integration-test/auth-cicd.md), Frontend 계정 전환·복구는 [#414](../integration-test/menu-frontend.md) 근거다. Prod 합의 범위 인증/권한 확인을 비밀번호 변경 쓰기 시험 또는 주문 E2E 성공으로 확대하지 않는다. AU-07·08 복구는 미구현이다.
+
+## 당시 제안·검토·로컬 검증 원문
+
+아래는 11/23 작성 당시 제안·프론트 리뷰·로컬 검증을 보존한 기록이다. 제안/미병합/실환경 미검증 문구를 현재 상태로 읽지 않는다.
+
+<details>
+<summary>AU-05·06 설계·검증 원문 펼치기</summary>
 
 > 상태: **프론트 설계 의견 반영 / 로컬 구현·162개 테스트 통과 / 최종 코드 리뷰 대기**
 > [Issue #215](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/215) · 기준 main `dfb6271` · 2026-11-23
@@ -140,3 +160,5 @@ MyaNiss가 HEAD 498759b의 요청 필드·200/204·오류 구분·전체 Refresh
 - 로컬 DB URL은 localhost/127.0.0.1의 전용 auth_registration_test로 제한했다. 일회용 DB 컨테이너·데이터와 테스트 키는 정리했다. 실제 dev/prod DB·서버·키는 사용하지 않았다.
 
 이 결과는 프론트 실제 화면·HTTPS·Gateway 통합 성공이 아니다. 로컬 구현 검증과 최종 코드 승인·GitHub CI·배포를 구분한다.
+
+</details>
