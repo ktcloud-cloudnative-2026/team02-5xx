@@ -2,9 +2,7 @@
 
 ## 확정 계약과 구현 상태
 
-최초 구현 기준 main `843c95162daed7484f5bb54977c0a5ff8f92c211` (#356 병합 포함).
-현재 통합 기준 main `ca7c82b727c32677f5a11894bc844f3ee5fcaa0a`는 #357의 Menu 자원·JVM·
-dev Hikari 4/1·종료 보호를 포함한다. 기존 관리자 인증 설계/Java 코드는 바꾸지 않는다.
+최종 기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`, 2026-12-01. 최초 #356·#357 통합 당시 근거와 로컬 검증은 아래 이력에 보존한다. 현행 구성은 #360 관리자 신원 검사·#407 HTTP Probe·#451 Prod 승격을 포함한다.
 [#112](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/112)의 A안은
 Gateway JWT 검증 → 신원 헤더 전달 → 서비스의 신원 형식/역할 검사다.
 [갱신된 #280](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/280),
@@ -49,18 +47,26 @@ Menu 자체 검증 완료 여부는 구분한다.
 
 ## dev/prod 배포 구성
 
-- base Deployment는 `MENU_ADMIN_ENABLED=false`; prod도 false를 유지하며 관리자 Route/Policy가 없다.
-- dev만 `admin-enabled-patch.yaml` true, `menu-service-admin` HTTPRoute,
-  `menu-service-admin-jwt` SecurityPolicy를 정의한다. 이 파일을 실제 적용한 것은 아니다.
-- Controller와 동일한 5개 operation만 공개한다: GET/POST `/api/v1/admin/menus`,
-  GET/PATCH `/api/v1/admin/menus/{menuId}`, PATCH `/api/v1/admin/menus/{menuId}/status`.
-  단일 세그먼트 regex로 ID의 기존 400 계약을 유지하며 추가 하위 경로와 다른 메서드는 열지 않는다.
-- JWT provider는 최신 Order dev SecurityPolicy와 같은 issuer/audience/remoteJWKS와
-  sub→X-User-Id, role→X-User-Role을 쓴다. 환경 도메인이 바뀌면 관련 서비스와 함께 검토해야 한다.
-- 공개 ME-01/02 Route, Service, 포트, NetworkPolicy, 내부 MI-01/02 관계는 변경하지 않았다.
-  현재 통합 결과는 병합된 #357의 자원·JVM·dev Hikari 4/1·종료 보호를 보존한다.
-  Menu HPA·Application replicas 비교 제외·#365 Actuator/Prometheus는 추가하지 않았다.
-  미병합 자동 태그 PR은 가져오지 않고 최신 main의 Menu 태그를 유지한다.
+- base는 MENU_ADMIN_ENABLED=false, **현재 Dev/Prod overlay는 true**·전용 관리자 HTTPRoute·JWT SecurityPolicy를 함께 둔다(#360·#451).
+- GET/POST /api/v1/admin/menus, GET/PATCH /api/v1/admin/menus/{menuId}, PATCH /api/v1/admin/menus/{menuId}/status의 5 operation만 공개한다. 임의 하위 경로·메서드를 추가하지 않는다.
+- Dev issuer는 `http://10.10.22.100`·audience peakorder-api-dev, Prod issuer는 `https://peakorder.jpexstudio.com`·audience peakorder-api-prod다. remoteJWKS는 Auth 내부 Service의 /api/v1/auth/jwks를 사용한다.
+- 공개 Route는 신원 헤더 remove, JWT Route는 remove 없이 claimToHeaders 덮어쓰기를 사용한다. 8080·기존 NetworkPolicy 허용 목록을 유지한다.
+- Menu Dev/Prod 이미지46d1801·Hikari4/1·자원/종료 보호·HTTP Probe를 사용한다. HPA·replicas 비교 제외는 Dev만 적용한다. [배포 README](../../deploy/apps/menu-service/README.md)를 따른다.
+- 실제 Dev CRUD·무토큰/위조 헤더401·CUSTOMER403·STORE_ADMIN 업무 성공, Prod 합의 조회/권한/Seed 결과는 [#414](../integration-test/menu-frontend.md)의 RUN별 기록이다. 이번 문서 작업에서 재배포·환경 시험은 하지 않았다.
+
+## 변경 시 적용·복구 절차 — 자동 Sync에 주의
+
+현행 Dev/Prod 관리자 노출은 위 구성과 최종 검증 기록을 따른다. 이후 새 이미지·정책 변경을 하는 경우의 절차이며, 이번 문서 수정에서 재적용하지 않았다.
+
+1. 서비스/Auth/Gateway/인프라 담당 리뷰·CI·게시 이미지·적용 환경을 확인한다. Dev 자동 Sync와 Prod 수동 Sync를 구분한다.
+2. Kustomize/Argo Sync만으로 Route·Policy·Deployment의 원자적 적용을 보장하지 않는다. 새 경로/신뢰 정책이면 담당 합의에 따라 명시적 off·기존 차단 이미지·단계 Sync 등으로 노출을 막고 선행 보호를 확인한다.
+3. HTTPRoute Accepted/ResolvedRefs·SecurityPolicy Accepted와 실제 JWT/claimToHeaders·허용 호출 관계를 확인한다. 정책 객체 존재만을 검증 성공으로 기록하지 않는다.
+4. 승인된 범위에서 무토큰·잘못된 JWT·위조 헤더401, CUSTOMER403·STORE_ADMIN 업무, 공개/내부 API 보존을 확인하고 이미지·revision·실행 시각과 함께 기록한다.
+5. 실패 시 Git PR로 MENU_ADMIN_ENABLED=false·안전한 경로/이전 태그를 복구하고 해당 환경의 승인된 Sync 절차를 따른다. 기본 off의403·Controller 미존재/404를 Gateway401과 구분한다.
+6. 검증만을 위한 추가 배포·공유 쓰기·장애 주입은 하지 않는다. 요청별 Gateway 출처 증명·키 회전 장애 시험 등 실제 미검증 범위는 성공으로 확대하지 않는다.
+
+<details>
+<summary>11/25~26 로컬·통합 검증 이력 (당시 상태)</summary>
 
 ## 실제 적용 순서 — 자동 Sync에 주의
 
@@ -105,7 +111,7 @@ Menu 403 차단과 진행 중 롤링의 완료를 확인한다. 긴급 조치는
 **활성 서비스와 공개 Route를 남긴 채 JWT Policy부터 제거하지 않는다.**
 공개/내부 경로·Secret·포트·NetworkPolicy 및 prod 차단은 유지한다.
 
-## 로컬 검증과 한계
+## 역사적 로컬 검증과 한계 (구현 당시)
 
 검증 명령은 Menu 디렉터리에서 별도 폐기 가능한 PostgreSQL 테스트 환경 변수를 지정해 실행한다.
 
@@ -142,7 +148,7 @@ Order와 JWT provider 완전 일치, 환경 변수 중복 없음 및 Secret/prob
 담당 APPROVED 리뷰를 확인했다. 이번 미커밋 통합의 원격 CI는 아직 실행되지 않았다.
 실제 dev E2E·배포는 수행하지 않았고 #280 종료 조건은 아직 충족되지 않았다.
 
-## #357 병합 후 #360 통합 검증 (2026-11-26)
+## #357 병합 후 #360 통합 검증 이력 (2026-11-26)
 
 통합 main은 `ca7c82b727c32677f5a11894bc844f3ee5fcaa0a`, 기존 HEAD는
 `a87d73e8026c0602c6697be2dc6019d4aa7b10a6`이다. 로컬 `merge --no-commit --no-ff` 상태에서
@@ -222,3 +228,5 @@ registry manifest가 보관한 값과 같고, layer digest 및 `/app/app.jar` SH
 실제 JWT·JWKS·Gateway E2E 및 dev DB 연결 수는 이번에 직접 검증하지 않았다.
 새 관리자 이미지 게시와 단계 적용/복구 절차는 위 게이트를 따른다.
 Commit·Push·PR 병합·배포·클러스터 변경은 수행하지 않고 병합 해결 상태만 남긴다.
+
+</details>

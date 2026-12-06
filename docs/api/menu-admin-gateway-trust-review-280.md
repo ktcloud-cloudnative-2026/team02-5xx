@@ -1,5 +1,16 @@
 # #280 사전 검토 이력과 A안 확정
 
+## 최종 상태 (2026-12-01)
+
+main `b14b0fc91842d406fe1a684a06d706c948aa7e27` 기준, #112 A안 수용 합의 후 #360으로 상시 false GatewayTrust를 기본 false AdminMenuActivation으로 대체했다. #451은 Prod 관리자 Route·JWT Policy·활성화를 반영했다. [현행 인증 계약](menu-admin-auth-integration.md)과 [실제 검증 #414](../integration-test/menu-frontend.md)를 따른다.
+
+Auth·Gateway·Order의 당시 [Auth 동의](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/280#issuecomment-7156615824)·[Gateway 동의](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/280#issuecomment-7156749640)·[Order 의견](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/280#issuecomment-7156668619)은 보존한다. 요청별 별도 출처 증명·전용 포트 대안은 채택하지 않았다. 토글은 배포 정책이며 허용된 내부 호출자/노드의 사칭 위험을 차단했다는 뜻이 아니다.
+
+아래 원문은 합의 전 보류 사유와 검토 대안의 **역사적 기록**이다. “변경 보류·기본 차단·실Gateway 미검증·Prod false”는 당시 상태이며 현행 적용 지시가 아니다. 당시 타 서비스 보고를 Menu 검증 근거로 소급 변경하지 않는다.
+
+<details>
+<summary>11/25~26 합의 후 구현 상태 원문 (당시 기준)</summary>
+
 ## 현재 상태 (2026-11-25 합의 후 구현)
 
 아래 원문은 **담당 합의 전 더 엄격한 요청별 Gateway 증명을 요구하던 시점**의 보류 기록이다.
@@ -22,6 +33,8 @@
 - 원문에서 제안한 관리자 전용 진입점 대안은 이번에는 채택하지 않았다.
 - 현재 구현·테스트 구분·실제 활성화 전 게이트·실패 시 복구는
   [최신 인증 연동 문서](menu-admin-auth-integration.md)를 따른다. 실제 Gateway E2E와 배포는 미수행이다.
+
+</details>
 
 ## 사전 검토 원문 — 이후 합의로 대체된 조건 포함
 

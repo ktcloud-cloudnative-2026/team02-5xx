@@ -1,14 +1,14 @@
 # Argo CD GitOps
 
-[팀 규칙](../../CLAUDE.md)과 [역할표](../../docs/roles.md)에 따라 승인된 Git 배포 설정을 Argo CD로 동기화한다. 첫 대상은 Auth 초기본의 dev 배포다.
+[팀 규칙](../../CLAUDE.md)과 [역할표](../../docs/roles.md)에 따라 승인된 Git 배포 설정을 Argo CD로 동기화한다. 현재 Dev 서비스 7개는 자동 Sync, Prod는 순차 수동 Sync다. 아래 최초 등록 절차·11/18 점검은 역사적 기록이며 [최종 배포·검증 상태](#최종-배포검증-상태-2026-12-01)와 구분한다.
 
-## 확인한 환경
+## 최초 확인한 환경 (2026-11-18)
 
 2026-11-18 점검에서 dev `t2-dev-cp`의 Argo CD `v3.6.1` 구성요소가 Running이고 `argocd`, `peakorder` namespace가 Active임을 확인했다. 저장소는 공개되어 있어 읽기 전용 Git 접근에 별도 토큰이 필요하지 않으며, repo-server에서 Git main 조회가 성공했다.
 
 `dev/project.yaml`은 이 저장소와 현재 dev 클러스터의 `peakorder` namespace를 허용한다. 최초 Auth 구성에 필요한 Deployment·Service를 허용하며, 서비스 종류가 늘어나면 필요한 리소스를 리뷰로 추가한다.
 
-`dev/auth-service.yaml`은 main의 `deploy/apps/auth-service/overlays/dev`를 읽는다. Argo CD 관리 리소스의 namespace는 설치 위치인 `argocd`다. 최초 연결은 수동 동기화로 검증했다. Issue #209에서는 현재 등록된 Auth·Cooking·Order·Payment dev Application에 자동 동기화를 설정한다. 실제 활성화는 PR 승인·병합 후 Application 관리 객체를 갱신한 시점부터이며, prod·모니터링은 변경하지 않는다.
+`dev/auth-service.yaml`은 main의 `deploy/apps/auth-service/overlays/dev`를 읽는다. Argo CD 관리 리소스의 namespace는 설치 위치인 `argocd`다. 최초 연결은 수동 동기화로 검증했다. Issue #209에서는 당시 등록된 Auth·Cooking·Order·Payment dev Application에 자동 동기화를 설정했다. 실제 활성화는 PR 승인·병합 후 Application 관리 객체를 갱신한 시점부터이며, prod·모니터링은 변경하지 않는다.
 
 ## 최초 등록과 리뷰
 
@@ -69,9 +69,9 @@ curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}\n
 ## 후속 결정
 
 - dev 자동 삭제·selfHeal의 추가 활성화 여부(이번에는 모두 비활성)
-- prod Application, 별도 클러스터 연결과 배포 승인 절차
+- Prod AppProject/Application·수동 Sync는 아래 최종 상태대로 반영. 추가 운영 정책 변경은 별도 승인
 - 운영 복제본·자원·노출 경로·TLS 및 서비스별 Secret 전달 방식
-- Git 이미지 태그 갱신의 자동화 여부
+- Dev 태그 PR 생성은 #282 구현, 일부 실증·입력 판정 개선은 #281 후속
 
 복구는 [Auth 배포 문서](../apps/auth-service/README.md)의 이전 SHA 변경 PR 절차를 따른다.
 
@@ -102,7 +102,7 @@ spec:
 
 GHCR에 새 이미지가 생기는 것만으로 실행 버전이 바뀌지 않는다. 해당 서비스 dev Overlay의 이미지 태그도 Git에서 갱신해야 한다. Issue #281부터는 main CI가 소스가 바뀐 서비스의 dev 태그 갱신 PR을 자동으로 만든다([CI 문서](../../docs/ci.md#dev-이미지-태그-갱신-pr-자동-생성--issue-281)). 자동 PR도 승인 후 병합해야 배포되며, 자동 Sync가 아닌 Application은 병합 후 수동 Sync가 필요하다.
 
-Inventory #208, 향후 Menu·프론트 배포 등록 시에는 위 설정을 Application에 넣고 해당 서비스의 준비 상태를 검증한다. 기존 syncOptions·ignoreDifferences가 있다면 같은 syncPolicy에 보존한다. Order #205의 RespectIgnoreDifferences=true 및 Deployment /spec/replicas 예외와 함께 사용할 수 있으며, HPA 예외를 지우거나 다른 팀원 PR을 직접 수정하지 않는다.
+Inventory·Menu·Frontend도 #291로 자동 Sync 정책이 반영됐다. 기존 syncOptions·ignoreDifferences가 있다면 같은 syncPolicy에 보존한다. Order #205의 RespectIgnoreDifferences=true 및 Deployment /spec/replicas 예외와 함께 사용할 수 있으며, HPA 예외를 지우거나 다른 팀원 PR을 직접 수정하지 않는다.
 
 ### 최초 정책 활성화
 
@@ -127,20 +127,20 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
 - `prod/rabbitmq.yaml`, `prod/network-policies.yaml`: 공통 인프라 Application. 매니페스트는 `deploy/platform/prod/rabbitmq`·`deploy/platform/prod/network-policies`(Gateway·플랫폼 담당).
 - 반영 순서: dev 검증 → prod overlay PR → 리뷰·승인·병합 → GitOps 담당이 Application을 하나씩 수동 Sync → 각 서비스 담당이 기능 확인. 병합만으로는 prod가 바뀌지 않는다.
 
-### 현재 상태 (2026-11-27)
+### 초기 Prod 준비 기록 (2026-11-27)
 
-| 항목 | 상태 | 담당 |
-| --- | --- | --- |
-| Argo CD | v3.6.1 설치(11/26 15:21 KST, `install.yaml` `--server-side`). AppProject·서비스 Application 7개 등록(11/26) | CI/CD |
-| Gateway·도메인 | `peakorder-gateway`(`10.10.22.200`) Programmed, `https://peakorder.jpexstudio.com` 인증서 정상. Gateway 자체는 보존한다 | 플랫폼(Gateway) |
-| Secret | 9개 준비. Auth 3개·서비스별 DB 5개(DB 담당, 6개 DB 계정 실제 로그인 확인), `rabbitmq-secret`(플랫폼 담당). 값은 Git·문서·채팅에 남기지 않는다 | DB·Auth·플랫폼 |
-| Auth | 11/27 동기화 완료(Synced/Healthy, Flyway V1·V2, JWKS 200) | Auth |
-| JWT 값 | issuer `https://peakorder.jpexstudio.com`(끝 슬래시 없음), audience `peakorder-api-prod`, JWKS `http://auth-service.peakorder.svc.cluster.local:8080/api/v1/auth/jwks`. 각 서비스 prod SecurityPolicy는 이 값과 글자까지 같아야 한다(다르면 전부 401) | Auth·각 서비스 |
-| 관리자 API | prod에서도 연다(팀 결정 11/26). dev와 같이 Gateway JWT(SecurityPolicy)와 서비스 역할 검사를 함께 둔다. Order는 SecurityPolicy가 적용되기 전에는 Sync하지 않는다(고객 경로가 신원 헤더를 지우지 않음) | 각 서비스·Gateway 리뷰 |
-| 회원가입 | 연다(팀 결정 11/26). 시연용 약관 버전 `demo-v1` | Auth |
-| 연결 풀 | prod 6개 서비스 Hikari 4/1(t2-db `max_connections` 150, 보수적 합계 dev 120 + prod 24 = 144) | 각 서비스·DB |
+| 항목           | 상태                                                                                                                                                                                                                                                  | 담당                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Argo CD        | v3.6.1 설치(11/26 15:21 KST, `install.yaml` `--server-side`). AppProject·서비스 Application 7개 등록(11/26)                                                                                                                                           | CI/CD                  |
+| Gateway·도메인 | `peakorder-gateway`(`10.10.22.200`) Programmed, `https://peakorder.jpexstudio.com` 인증서 정상. Gateway 자체는 보존한다                                                                                                                               | 플랫폼(Gateway)        |
+| Secret         | 9개 준비. Auth 3개·서비스별 DB 5개(DB 담당, 6개 DB 계정 실제 로그인 확인), `rabbitmq-secret`(플랫폼 담당). 값은 Git·문서·채팅에 남기지 않는다                                                                                                         | DB·Auth·플랫폼         |
+| Auth           | 11/27 동기화 완료(Synced/Healthy, Flyway V1·V2, JWKS 200)                                                                                                                                                                                             | Auth                   |
+| JWT 값         | issuer `https://peakorder.jpexstudio.com`(끝 슬래시 없음), audience `peakorder-api-prod`, JWKS `http://auth-service.peakorder.svc.cluster.local:8080/api/v1/auth/jwks`. 각 서비스 prod SecurityPolicy는 이 값과 글자까지 같아야 한다(다르면 전부 401) | Auth·각 서비스         |
+| 관리자 API     | prod에서도 연다(팀 결정 11/26). dev와 같이 Gateway JWT(SecurityPolicy)와 서비스 역할 검사를 함께 둔다. Order는 SecurityPolicy가 적용되기 전에는 Sync하지 않는다(고객 경로가 신원 헤더를 지우지 않음)                                                  | 각 서비스·Gateway 리뷰 |
+| 회원가입       | 연다(팀 결정 11/26). 시연용 약관 버전 `demo-v1`                                                                                                                                                                                                       | Auth                   |
+| 연결 풀        | prod 6개 서비스 Hikari 4/1(t2-db `max_connections` 150, 보수적 합계 dev 120 + prod 24 = 144)                                                                                                                                                          | 각 서비스·DB           |
 
-### 동기화 순서 (11/30 예정)
+### 당시 동기화 계획 (11/30 실행 전)
 
 1. Auth(완료) → Menu → Inventory
 2. RabbitMQ(`rabbitmq-prod`) → Payment → Cooking → Order(SecurityPolicy 포함)
@@ -151,13 +151,25 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
 
 ### prod Secret 계약 (이름·키만, 값은 Git 밖)
 
-| Secret | 키 | 읽는 서비스 |
-| --- | --- | --- |
-| `auth-service-db` | `DB_URL`, `DB_USER`, `DB_PASSWORD` | Auth |
-| `auth-service-runtime` | `issuer`, `audience`, `key-id`, `allowed-origins` | Auth |
-| `auth-service-jwt` | `private-key.pem`, `public-key.pem` (prod 전용 RSA 2048, dev 키 복사 금지) | Auth |
-| `menu-service-db` | `MENU_DB_URL`, `MENU_DB_USERNAME`, `MENU_DB_PASSWORD` | Menu |
-| `inventory-service-db`, `order-service-db`, `payment-service-db`, `cooking-service-db` | `DB_URL`, `DB_USER`, `DB_PASSWORD` | 각 서비스 |
-| `rabbitmq-secret` | `username`, `password` (RabbitMQ 첫 기동 때만 계정에 반영) | RabbitMQ·Order·Payment·Cooking |
+| Secret                                                                                 | 키                                                                         | 읽는 서비스                    |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------ |
+| `auth-service-db`                                                                      | `DB_URL`, `DB_USER`, `DB_PASSWORD`                                         | Auth                           |
+| `auth-service-runtime`                                                                 | `issuer`, `audience`, `key-id`, `allowed-origins`                          | Auth                           |
+| `auth-service-jwt`                                                                     | `private-key.pem`, `public-key.pem` (prod 전용 RSA 2048, dev 키 복사 금지) | Auth                           |
+| `menu-service-db`                                                                      | `MENU_DB_URL`, `MENU_DB_USERNAME`, `MENU_DB_PASSWORD`                      | Menu                           |
+| `inventory-service-db`, `order-service-db`, `payment-service-db`, `cooking-service-db` | `DB_URL`, `DB_USER`, `DB_PASSWORD`                                         | 각 서비스                      |
+| `rabbitmq-secret`                                                                      | `username`, `password` (RabbitMQ 첫 기동 때만 계정에 반영)                 | RabbitMQ·Order·Payment·Cooking |
 
 - `DB_URL`은 `jdbc:postgresql://10.10.22.10:5432/<서비스>_prod`, `DB_USER`는 `<서비스>_prod_user`. t2-db는 prod 노드(`10.10.22.21~23`)에서만 prod DB 접속을 허용한다.
+
+## 최종 배포·검증 상태 (2026-12-01)
+
+기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`. 위 11/27 준비 상태·계획은 역사 기록이며 현재 미완료 작업 목록이 아니다.
+
+- Dev 서비스 Application 7개 자동 Sync(prune/selfHeal 끔), 백엔드6개 replicas 비교 제외·RespectIgnoreDifferences=true. monitoring-dev·logging-dev는 수동 Sync다.
+- Prod는 서비스7개+RabbitMQ+NetworkPolicy의 Application9개가 11/30 Synced/Healthy로 확인됐다([#415 P-01](../../docs/integration-test/auth-cicd.md)). Prod HPA·모니터링은 미적용·시연 범위 제외다.
+- **실제 순서:** NetworkPolicy 11/30 09:58 선적용 후 JWKS200·주문401·재시작/브로커 연결 확인, Order11:14·Menu11:15·Inventory11:32·Frontend13:51 순차 수동 Sync 기록이다. 위 계획의 “NetworkPolicy 마지막”과 실제를 구분한다.
+- 최종 고정 이미지는 [종합 표](../../docs/development-changes.md#4-1-git-설정과-실행게시-근거)를 따른다. main 병합·GHCR 게시·실제 Sync·기능 PASS를 서로 대체하지 않는다.
+- CT-09는 **Dev Frontend 한 서비스**의 Git PR 롤백(#469)·복원(#475), 각각 병합→Ready61초/2분50초·시험 응답 실패0이다. Prod 롤백 시험·DB 역마이그레이션 결과가 아니다.
+- CT-10 완료·Dev 영업/접수 false/false 복원은 [최종 보고](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/193#issuecomment-7302543482)를 따른다. Prod 합의 범위 검증 완료와 Prod 실제 주문·결제·조리 E2E 미검증을 함께 유지한다.
+- #186은 종료됐고 LimitRange·ResourceQuota·PDB·topologySpreadConstraints·Prod HPA·추가 쓰기 부하는 후속이다. 연결 예산144/147은 보수적 가정이며 동시 최악 상황 실측이 아니다.

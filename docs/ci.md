@@ -383,7 +383,7 @@ PR 게시 조건, 정상·비정상 생략, CI Final 실패 전파를 재현합�
 
 로컬 PC에 Docker 엔진이 없으면 실제 이미지 검증은 미실행으로 기록합니다.
 actionlint 1.7.12와 Prettier 3.10.1을 사용하며 ShellCheck는 별도로 실행하지 않았습니다.
-React 등록은 기존 PR #64, 아직 main에 없는 Inventory는 기존 PR #70의 진행 상태를 따릅니다.
+현재 7개 서비스가 등록되어 있다. Inventory #70은 main에 포함됐으며 위 최초 CI 검증 수치와 당시 준비 상태는 역사적 기록으로 구분한다.
 
 ## dev 이미지 태그 갱신 PR 자동 생성 — Issue #281
 
@@ -398,7 +398,7 @@ main push에서 `Image build and GHCR`가 성공하면 `Dev image tag PR` 작업
 5. PR 본문에 서비스별 이전·새 태그와 Argo CD 자동 Sync 여부를 적고 `Refs #281`로 추적 Issue를 연결합니다.
 
 자동 PR도 일반 배포 PR과 같이 작성자 외 팀원 1명의 승인 후 Squash and merge합니다. 자동 병합은 하지 않습니다.
-inventory·menu·web-frontend처럼 Argo CD 자동 Sync가 아닌 서비스는 PR 본문에 "수동 Sync 필요"로 표시합니다.
+현재 Dev 서비스 Application 7개는 자동 Sync다(#291). 자동 생성 본문은 Application 설정을 읽어 Sync 방식을 표시하며 플랫폼/Prod는 수동 정책을 유지한다. 생성 PR도 사람 승인·병합이 필요하다.
 
 ### 토큰
 
@@ -446,4 +446,19 @@ Maven Central `429 Too Many Requests`와 Gradle 배포본 다운로드 timeout�
 
 ### 다음 단계 후보
 
-Java CI에서 만든 jar를 이미지 빌드에서 재사용하는 방식, Gradle 의존성 캐시, Java·React 서비스 CI의 변경 범위 실행은 새 Action 추가나 구조 변경이 따르므로 별도 제안·승인 후 진행합니다.
+Gradle 의존성·Wrapper 캐시는 #329로 적용됐다(잠금 파일·gc.properties 제외). Java CI jar의 이미지 빌드 재사용과 Java·React 코드 CI의 변경 범위 실행은 후속 후보다.
+
+## 최종 동작·검증·잔여 범위 (2026-12-01)
+
+기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`의 workflow·스크립트를 대조했다. 기존 테스트 개수는 해당 PR의 실행 기록이며 이번 문서 작업에서 제품/CI 테스트를 다시 실행하지 않는다.
+
+| 단계      | 실제 동작·근거                                                                                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR        | Java·React 코드 검사는 등록 서비스 전체. 이미지 빌드는 변경 서비스만, 공통 빌드 입력 변경/판정 불가면 전체. 문서/배포만 변경한 PR의 이미지 빌드 생략은 정상 분기 |
+| main      | 코드 검사 뒤 등록된 7개 이미지를 전체 빌드·GHCR 게시. 고정 sha 태그, 일부 게시 후 실패 가능성을 결과 Summary와 구분                                              |
+| Auth DB   | #334의 runner PostgreSQL 16 서비스에서 Auth 통합 테스트 실행. 다른 서비스 DB 시험이 자동으로 같은 범위 실행되는 뜻은 아님                                        |
+| 자동 태그 | 게시 성공 이미지·현재 태그부터 services/<서비스>/ 경로 변경을 보고 Dev newTag PR 생성. 토큰 없으면 계획만 남김, CI Final 판정 대상 아님                          |
+| 배포      | 자동 PR도 외부 승인·병합 후 Dev Argo 자동 Sync. 이미지 게시만으로 배포되지 않음. Prod는 검증 이미지 승격 PR·순차 수동 Sync                                       |
+| 실증      | [#415](integration-test/auth-cicd.md): 순차 배포·자동 태그 PR·GHCR 확인·CT-09 Frontend Dev 롤백61초/복원2분50초. 기존 결과 재사용 범위 보존                      |
+
+[#281 최종 요청](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/281#issuecomment-7302526747)은 Open이다. #282 구현·자동 PR/CI·실제 Dev Sync(#427 등) 사례와, 변경 없음 시 미생성·대체 브랜치 삭제의 실제 증거를 분리한다. 현재 판정은 런타임 입력만이 아니라 services 경로 전체여서 Menu Seed SQL/README로 #486~488이 반복 생성됐다. 런타임 빌드 입력 판정 개선·불필요 PR 방지는 후속이며 검증된 Dev 태그를 유지한다. 이번 문서 변경으로 자동화·토큰·배포를 변경하지 않는다.
