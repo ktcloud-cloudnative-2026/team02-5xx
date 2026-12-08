@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -29,6 +30,7 @@ export const sharedImageFiles = [
   ".github/ci/image-ci.mjs",
   ".github/ci/service-config.mjs",
   ".github/ci/services.json",
+  ".github/ci/trivyignore.yaml",
   ".github/workflows/pr-ci.yml",
 ];
 
@@ -125,6 +127,97 @@ function inspectImage(execute, image) {
   return id;
 }
 
+// Issue #512: 빌드한 이미지마다 Trivy로 취약점을 검사한다.
+// - 차단 기준: 수정 버전이 있는 CRITICAL 1건 이상이면 실패(main에서는 GHCR 게시·dev 태그 PR이 실행되지 않음).
+// - HIGH 이하와 수정 버전이 없는 CRITICAL은 건수만 보고한다.
+// - 워크플로가 CI_IMAGE_SCAN=required를 주면 검사 설정이 빠졌을 때 통과가 아니라 실패한다.
+export function scanRequired(env) {
+  return env.CI_IMAGE_SCAN === "required";
+}
+
+export function countVulnerabilities(trivyReport) {
+  if (!trivyReport || typeof trivyReport !== "object")
+    throw new Error("Trivy 결과 형식 오류");
+  const results = trivyReport.Results ?? [];
+  if (!Array.isArray(results)) throw new Error("Trivy 결과 형식 오류");
+  const counts = {
+    CRITICAL: 0,
+    HIGH: 0,
+    MEDIUM: 0,
+    LOW: 0,
+    UNKNOWN: 0,
+    criticalFixable: 0,
+    highFixable: 0,
+  };
+  for (const target of results) {
+    for (const vulnerability of target?.Vulnerabilities ?? []) {
+      const severity = ["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(
+        vulnerability.Severity,
+      )
+        ? vulnerability.Severity
+        : "UNKNOWN";
+      counts[severity] += 1;
+      if (vulnerability.FixedVersion) {
+        if (severity === "CRITICAL") counts.criticalFixable += 1;
+        if (severity === "HIGH") counts.highFixable += 1;
+      }
+    }
+  }
+  return counts;
+}
+
+function scanImage(root, env, execute, image) {
+  if (!env.CI_TRIVY_IMAGE || !env.CI_TRIVY_CACHE)
+    throw new Error("취약점 검사 설정 누락(CI_TRIVY_IMAGE·CI_TRIVY_CACHE)");
+  // 예외(CVE·사유·만료일)는 저장소의 trivyignore.yaml로만 관리한다.
+  const ignoreFile = join(root, ".github/ci/trivyignore.yaml");
+  const hasIgnore = existsSync(ignoreFile);
+  const args = [
+    "run",
+    "--rm",
+    "-v",
+    "/var/run/docker.sock:/var/run/docker.sock",
+    "-v",
+    env.CI_TRIVY_CACHE + ":/root/.cache/trivy",
+  ];
+  if (hasIgnore) args.push("-v", ignoreFile + ":/trivyignore.yaml:ro");
+  args.push(
+    env.CI_TRIVY_IMAGE,
+    "image",
+    "--image-src",
+    "docker",
+    "--scanners",
+    "vuln",
+    "--format",
+    "json",
+    "--quiet",
+    "--timeout",
+    "20m",
+  );
+  if (hasIgnore) args.push("--ignorefile", "/trivyignore.yaml");
+  args.push(image);
+  const output = requireSuccess(
+    execute("docker", args, { quietStdout: true }),
+    "취약점 검사",
+  );
+  let parsed;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    throw new Error("Trivy 결과 해석 불가");
+  }
+  return countVulnerabilities(parsed);
+}
+
+// Issue #520: java_ci가 저장한 Gradle 의존성 캐시(복원만 함)를 Java 이미지 빌드에 읽기 전용으로 넘긴다.
+// 캐시가 없으면 인자를 붙이지 않아 Dockerfile의 빈 단계로 지금처럼 내려받는다.
+export function gradleCacheArgs(env, kind) {
+  const caches = env.CI_GRADLE_RO_CACHE;
+  if (kind !== "java" || !caches || !existsSync(join(caches, "modules-2")))
+    return [];
+  return ["--build-context", "gradle-ro-cache=" + caches];
+}
+
 export function prepareContext(root, service, destination, execute) {
   const tracked = requireSuccess(
     execute("git", ["ls-files", "-z", "--", service.path + "/"], {
@@ -181,10 +274,12 @@ export function checkImages(
 ) {
   root = realpathSync(root);
   const plan = imagePlan(root, env, listChanged);
+  const scan = scanRequired(env);
   const results = plan.map((service) => ({
     ...service,
     imageId: "",
     build: step("not_run", "검사 시작 전"),
+    ...(scan ? { scan: step("not_run", "이미지 빌드 미완료") } : {}),
     publish: step("not_run", "PR 검사 또는 main 게시 단계 전"),
   }));
   const report = { results, error: "", failed: false };
@@ -221,6 +316,7 @@ export function checkImages(
             `org.opencontainers.image.revision=${env.GITHUB_SHA}`,
             "--tag",
             result.image,
+            ...gradleCacheArgs(env, result.kind),
             context,
           ]),
           "이미지 빌드",
@@ -229,6 +325,17 @@ export function checkImages(
         result.build = step("success", "이미지 빌드 및 ID 확인 완료");
       } catch (cause) {
         result.build = step("failure", cause.message);
+        continue;
+      }
+      if (!scan) continue;
+      try {
+        result.vulnerabilities = scanImage(root, env, execute, result.image);
+        const blocked = result.vulnerabilities.criticalFixable;
+        result.scan = blocked
+          ? step("failure", `수정 가능한 CRITICAL ${blocked}건 — 게시 차단`)
+          : step("success", "차단 기준 통과");
+      } catch (cause) {
+        result.scan = step("failure", cause.message);
       }
     }
   } catch (cause) {
@@ -239,11 +346,20 @@ export function checkImages(
   }
   report.failed =
     Boolean(report.error) ||
-    results.some((result) => result.build.status !== "success");
+    results.some(
+      (result) =>
+        result.build.status !== "success" ||
+        (result.scan && result.scan.status !== "success"),
+    );
   return report;
 }
 
-export function validateImageResults(plan, results, published) {
+export function validateImageResults(
+  plan,
+  results,
+  published,
+  requireScan = false,
+) {
   if (!Array.isArray(results) || results.length !== plan.length)
     throw new Error("서비스별 이미지 결과 개수 불일치");
   const seen = new Set();
@@ -270,6 +386,14 @@ export function validateImageResults(plan, results, published) {
     ) {
       throw new Error("이미지 빌드 미완료");
     }
+    // #512: 검사를 실행한 결과(검사 필수 설정이면 모든 결과)는 차단 기준을 통과해야 게시·최종 통과로 본다.
+    if (
+      (requireScan || result.scan !== undefined) &&
+      (typeof result.scan?.reason !== "string" ||
+        result.scan.status !== "success")
+    ) {
+      throw new Error("이미지 취약점 검사 미통과");
+    }
     if (
       published
         ? result.publish?.status !== "success"
@@ -289,7 +413,7 @@ export function publishImages(root, env, report, execute = executeCommand) {
       throw new Error("GHCR 게시는 main push에서만 허용합니다.");
     if (report.failed || report.error) throw new Error("선행 이미지 빌드 실패");
     const plan = imagePlan(root, env);
-    validateImageResults(plan, report.results, false);
+    validateImageResults(plan, report.results, false, scanRequired(env));
     if (plan.length === 0) return report;
     if (
       !env.GHCR_TOKEN ||
@@ -364,7 +488,12 @@ export function evaluateImageJobs(needs, plan, mode, options = {}) {
   if (plan.length === 0 && !(options.scoped && mode === "pr"))
     throw new Error("이미지 대상 0개인데 작업이 실행됨");
   const results = JSON.parse(needs[active].outputs?.image_results ?? "");
-  validateImageResults(plan, results, mode === "main");
+  validateImageResults(
+    plan,
+    results,
+    mode === "main",
+    options.scanRequired === true,
+  );
   return { normalSkips, results };
 }
 
@@ -386,26 +515,34 @@ export function imageSummary(report) {
           : "대상 없음·미실행 — 등록된 서비스 0개",
     );
   else {
+    const scanned = report.results.some((result) => result.scan);
+    const steps = scanned ? ["build", "scan", "publish"] : ["build", "publish"];
     lines.push(
-      "| 서비스 | 이미지 빌드 | GHCR 게시 | 이미지 태그 | 사유 |",
-      "| --- | --- | --- | --- | --- |",
+      scanned
+        ? "| 서비스 | 이미지 빌드 | 취약점 검사 | GHCR 게시 | CRITICAL / HIGH (수정 가능) | 이미지 태그 | 사유 |"
+        : "| 서비스 | 이미지 빌드 | GHCR 게시 | 이미지 태그 | 사유 |",
+      scanned
+        ? "| --- | --- | --- | --- | --- | --- | --- |"
+        : "| --- | --- | --- | --- | --- |",
     );
+    const counts = (v) =>
+      v
+        ? `${v.CRITICAL} (${v.criticalFixable}) / ${v.HIGH} (${v.highFixable})`
+        : "-";
     for (const result of report.results) {
-      lines.push(
-        "| " +
-          [
-            result.id,
-            ...["build", "publish"].map((name) => labels[result[name].status]),
-            result.image,
-            ["build", "publish"]
-              .filter((name) => result[name].status !== "success")
-              .map((name) => result[name].reason)
-              .join(" / ") || "필수 단계 완료",
-          ]
-            .map(cell)
-            .join(" | ") +
-          " |",
-      );
+      const cells = [
+        result.id,
+        labels[result.build.status],
+        ...(scanned ? [labels[result.scan?.status ?? "not_run"]] : []),
+        labels[result.publish.status],
+        ...(scanned ? [counts(result.vulnerabilities)] : []),
+        result.image,
+        steps
+          .filter((name) => result[name] && result[name].status !== "success")
+          .map((name) => result[name].reason)
+          .join(" / ") || "필수 단계 완료",
+      ];
+      lines.push("| " + cells.map(cell).join(" | ") + " |");
     }
   }
   if (skipped.length)

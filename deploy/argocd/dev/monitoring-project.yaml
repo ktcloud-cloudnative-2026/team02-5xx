@@ -52,3 +52,6 @@ spec:
       kind: PrometheusRule
     - group: monitoring.coreos.com
       kind: ServiceMonitor
+    # 메시(#510) 적용 시 sidecar가 붙은 Pod는 ServiceMonitor로 수집이 끊겨 Pod 15020 포트를 PodMonitor로 수집한다(#521).
+    - group: monitoring.coreos.com
+      kind: PodMonitor

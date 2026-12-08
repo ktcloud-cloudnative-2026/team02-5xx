@@ -7,4 +7,4 @@ components:
   - ../../../../components/jwt-dev
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
-    newTag: sha-b4ea1375459fd7dd534d8acb5f51d507dfbbe410
+    newTag: sha-844abbeaf2d9bcb4149e0acf8a6549a5487ec2bb

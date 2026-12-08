@@ -8,6 +8,8 @@
 
 `dev/project.yaml`은 이 저장소와 현재 dev 클러스터의 `peakorder` namespace를 허용한다. 최초 Auth 구성에 필요한 Deployment·Service를 허용하며, 서비스 종류가 늘어나면 필요한 리소스를 리뷰로 추가한다.
 
+dev·prod 서비스 AppProject(`peakorder-dev`·`peakorder-prod`)는 서비스별 ServiceAccount와 Istio 메시 설정(PeerAuthentication·AuthorizationPolicy·DestinationRule·VirtualService)도 허용한다(#510). Istio 설치(`istio-system`·CRD·webhook)는 별도 platform AppProject로 둔다. dev 모니터링 AppProject(`monitoring-dev`)는 메시 적용 후 sidecar Pod의 15020 포트를 수집하는 PodMonitor도 허용한다(#521). AppProject는 Argo CD가 관리하지 않으므로 병합 후 위 절차대로 수동 적용해야 반영된다.
+
 `dev/auth-service.yaml`은 main의 `deploy/apps/auth-service/overlays/dev`를 읽는다. Argo CD 관리 리소스의 namespace는 설치 위치인 `argocd`다. 최초 연결은 수동 동기화로 검증했다. Issue #209에서는 당시 등록된 Auth·Cooking·Order·Payment dev Application에 자동 동기화를 설정했다. 실제 활성화는 PR 승인·병합 후 Application 관리 객체를 갱신한 시점부터이며, prod·모니터링은 변경하지 않는다.
 
 ## 최초 등록과 리뷰
@@ -122,8 +124,10 @@ Application 자체는 이 서비스 Application의 관리 대상에 포함되지
 
 prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`로 서비스 리소스를 만들지 않는다(CLAUDE.md 8절). 강사님 예외 승인(11/26)은 Argo CD 설치와 Secret 생성까지만이다.
 
-- `prod/project.yaml`: AppProject `peakorder-prod`. 허용 종류는 Deployment·Service·HTTPRoute·SecurityPolicy(서비스), StatefulSet·NetworkPolicy(공통 인프라). HPA는 prod 범위에서 제외(팀 결정 11/26: 서비스당 Pod 1개, metrics-server 없음).
+- `prod/project.yaml`: AppProject `peakorder-prod`. 허용 종류는 Deployment·Service·HTTPRoute·SecurityPolicy(서비스), StatefulSet·NetworkPolicy(공통 인프라). PodDisruptionBudget(#507)과 HorizontalPodAutoscaler(#508, 이중화 작업의 prod HPA용)도 허용한다. HPA는 처음에 prod 범위에서 제외했다가(11/26) 12/8 이중화 협의로 바뀌었다.
 - `prod/*-service.yaml`, `prod/web-frontend.yaml`: 서비스 Application 7개.
+- `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`, metrics-server에 필요한 종류만)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
+- 서비스 prod Application 6개(백엔드)는 dev처럼 `/spec/replicas` ignoreDifferences와 `RespectIgnoreDifferences=true`를 둔다(#508). HPA가 정한 Pod 수를 Sync가 되돌리지 않게 하기 위함이다.
 - `prod/rabbitmq.yaml`, `prod/network-policies.yaml`: 공통 인프라 Application. 매니페스트는 `deploy/platform/prod/rabbitmq`·`deploy/platform/prod/network-policies`(Gateway·플랫폼 담당).
 - 반영 순서: dev 검증 → prod overlay PR → 리뷰·승인·병합 → GitOps 담당이 Application을 하나씩 수동 Sync → 각 서비스 담당이 기능 확인. 병합만으로는 prod가 바뀌지 않는다.
 

@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../apps/auth-service/overlays/local
+  - ../../apps/menu-service/overlays/local
+  - ../../apps/inventory-service/overlays/local
+  - ../../apps/order-service/overlays/local
+  - ../../apps/payment-service/overlays/local
+  - ../../apps/cooking-service/overlays/local
+  - ../../apps/web-frontend/overlays/local

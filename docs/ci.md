@@ -444,9 +444,43 @@ Maven Central `429 Too Many Requests`와 Gradle 배포본 다운로드 timeout�
 
 이미지 빌드 컨텍스트를 만들 때 `git ls-files` 결과(서비스 파일 목록)를 로그에 그대로 출력하지 않고, 복사한 파일 개수만 남깁니다. 파일 목록은 전체 로그의 약 11~20%를 차지했고, 파일 이름(`ErrorCode.java` 등) 때문에 로그에서 `error`를 검색하면 실제 오류보다 먼저 걸렸습니다.
 
+### Java 이미지 빌드의 Gradle 캐시 재사용 — Issue #520
+
+이미지 빌드는 Docker 안에서 서비스마다 Gradle 의존성을 새로 내려받아, main push(7개 전체 빌드)나 공통 파일 변경 PR에서 Maven Central 429로 실패했다(2026-12-08 main 게시 실패, PR #515 3회 실패).
+
+- 이미지 작업(`image_ci`·`image_publish`)이 `java_ci`와 같은 경로·키로 Gradle 캐시를 **복원만** 한다(`actions/cache/restore`, 저장 안 함).
+- 복원한 `~/.gradle/caches`를 `docker build --build-context gradle-ro-cache=...`로 넘기고, Dockerfile이 Gradle 기본 기능 `GRADLE_RO_DEP_CACHE`로 읽기 전용 사용한다.
+- 캐시가 없으면(첫 실행·로컬 빌드) 인자를 붙이지 않는다. Dockerfile의 빈 `gradle-ro-cache` 단계가 쓰여 지금처럼 내려받는다.
+- 로컬 확인: Maven Central·Gradle 플러그인 포털 주소를 막은 상태에서 캐시를 넘긴 빌드는 성공, 캐시 없는 빌드는 다운로드를 시도했다.
+
 ### 다음 단계 후보
 
-Gradle 의존성·Wrapper 캐시는 #329로 적용됐다(잠금 파일·gc.properties 제외). Java CI jar의 이미지 빌드 재사용과 Java·React 코드 CI의 변경 범위 실행은 후속 후보다.
+Gradle 의존성·Wrapper 캐시는 #329로 적용됐다(잠금 파일·gc.properties 제외). 이미지 빌드의 의존성 캐시 재사용은 #520으로 적용됐다. Java CI jar의 이미지 빌드 재사용과 Java·React 코드 CI의 변경 범위 실행은 후속 후보다.
+
+## 이미지 취약점 검사(Trivy) — Issue #512
+
+PR(`image_ci`)과 main(`image_publish`)에서 이미지를 빌드한 직후, 같은 작업 안에서 Trivy로 이미지마다 취약점을 검사한다. 검사를 통과하지 못하면 작업이 실패하므로 main에서는 GHCR 게시와 dev 태그 PR이 실행되지 않는다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 도구 | `aquasec/trivy:0.77.0`, digest 고정(`CI_TRIVY_IMAGE`). 빌드된 로컬 이미지를 Docker 소켓으로 검사(`--image-src docker --scanners vuln`) |
+| 차단 | **수정 버전이 있는 CRITICAL 1건 이상** → 이미지 작업 실패, 게시 차단 |
+| 보고 | HIGH 이하, 수정 버전이 없는 CRITICAL → 건수만 Summary에 표시(`CRITICAL / HIGH (수정 가능)`) |
+| 누락 시 | 워크플로가 `CI_IMAGE_SCAN=required`를 주므로 Trivy 설정이 빠지거나 결과가 없으면 통과가 아니라 실패. GHCR 게시와 CI Final도 검사 결과가 없는 보고서를 거부 |
+| DB | `$RUNNER_TEMP/trivy-cache`를 날짜 키(`trivy-db-YYYYMMDD`)로 캐시. 같은 날 재실행은 DB 내려받기 생략 |
+| 이력 | 실행별 결과는 GitHub Actions Summary와 `image_results` 출력에 남는다. 예외 추가·해제 이력은 `trivyignore.yaml`의 Git 이력(PR)으로 남는다 |
+
+### 예외 절차
+
+1. 차단된 CVE를 당장 고칠 수 없으면(수정판 미배포 등) Issue를 만든다.
+2. `.github/ci/trivyignore.yaml`에 `id`(CVE), `statement`(사유·대응 계획·Issue 번호), `expired_at`(만료일)을 적어 PR로 올린다. 이 파일 변경은 필수 리뷰 대상이다.
+3. 만료일이 지나면 예외가 자동으로 풀려 다시 차단된다. 연장하려면 다시 PR로 사유를 남긴다.
+
+### 도입 시 조치
+
+- web-frontend 베이스를 `nginx:1.30.6-alpine` → `1.30.8-alpine`으로 올려 수정 가능한 CRITICAL 4건(nginx)을 없앴다. 1.30.8 기반 이미지 실측 결과 CRITICAL 0건.
+- 도입 시점 7개 서비스 모두 차단 기준을 통과하므로 예외 목록은 비어 있다.
+- HIGH(베이스 OS 패키지, order·payment `amqp-client`)는 차단하지 않고 보고만 한다. 차단 기준 상향은 후속으로 판단한다.
 
 ## 최종 동작·검증·잔여 범위 (2026-12-01)
 

@@ -153,3 +153,304 @@ Docker 노드 컨테이너 메모리 합계와 가상화 전체 메모리 사용
 - 현재 Calico 구성 유지. 전체 환경 구축 이후 경량화 필요성 재검토.
 - MetalLB IP Pool은 개인 Docker 네트워크에 따라 변경해야 한다.
 - ARM64 실제 구동 및 애플리케이션 JWT·서비스 간 통신은 별도 검증 대상이다.
+
+## 3. 스토리지 및 데이터 인프라 구축 (#498)
+
+검증일: 2026-12-08
+
+### 적용 구성
+
+| 항목 | 실제 적용값 |
+| --- | --- |
+| Local Path Provisioner | v0.0.37 |
+| Helper Image | busybox:1.37.0 |
+| StorageClass | local-path (default) |
+| ReclaimPolicy | Delete |
+| VolumeBindingMode | WaitForFirstConsumer |
+| Node Storage Path | /opt/local-path-provisioner |
+| PostgreSQL | 16.16-alpine |
+| PostgreSQL Container | peakorder-local-postgres |
+| PostgreSQL Volume | peakorder-local-postgres-data |
+| PostgreSQL Network | kind |
+| PostgreSQL Container IP | 172.18.0.5 |
+| PostgreSQL Service | postgresql:5432 |
+| PostgreSQL EndpointSlice | postgresql-external |
+| PostgreSQL DB / User | 각각 6개 |
+| PostgreSQL Password Encryption | SCRAM-SHA-256 |
+| RabbitMQ | 4.3.7-management |
+| RabbitMQ Replicas | 1 |
+| RabbitMQ PVC | 2Gi / ReadWriteOnce |
+| Redis | 미설치 |
+
+### 이미지 아키텍처 검증
+
+| 이미지 | AMD64 | ARM64 |
+| --- | --- | --- |
+| rancher/local-path-provisioner:v0.0.37 | PASS | PASS |
+| busybox:1.37.0 | PASS | PASS |
+| postgres:16.16-alpine | PASS | PASS |
+| rabbitmq:4.3.7-management | PASS | PASS |
+
+이미지 manifest 기준으로 확인했다.
+실제 구축 및 기능 검증은 Windows 11 / WSL2 / AMD64 환경에서 수행했다.
+
+### Local Path Provisioner 검증
+
+| 검증 항목 | 결과 |
+| --- | --- |
+| 기존 PV·PVC 미사용 확인 | PASS |
+| 기존 kind Provisioner 중지 및 교체 | PASS |
+| Provisioner v0.0.37 기동 | PASS |
+| 기존 standard StorageClass 제거 | PASS |
+| local-path 기본 StorageClass 지정 | PASS |
+| Helper 이미지 버전 고정 | PASS |
+| 128Mi PVC 동적 프로비저닝 | PASS |
+| PV·PVC Bound 및 Pod 볼륨 마운트 | PASS |
+| Pod 재생성 후 동일 PV 연결 | PASS |
+| Pod 재생성 후 기존 데이터 읽기 | PASS |
+| PVC 삭제 후 PV 자동 삭제 | PASS |
+| 노드 내부 테스트 저장 디렉터리 삭제 | PASS |
+
+테스트 Pod는 Worker 2에 배치됐으며 재생성 후에도
+동일한 PV와 저장 데이터가 유지됐다.
+
+### PostgreSQL 검증
+
+| 검증 항목 | 결과 |
+| --- | --- |
+| PostgreSQL 16.16 컨테이너 기동 | PASS |
+| Docker Named Volume 연결 | PASS |
+| 서비스별 DB 생성 | 6/6 PASS |
+| 서비스별 로그인 사용자 생성 | 6/6 PASS |
+| DB별 Owner 일치 | 6/6 PASS |
+| 서비스별 SCRAM-SHA-256 비밀번호 설정 | 6/6 PASS |
+| Kubernetes Service 및 EndpointSlice 생성 | PASS |
+| Pod에서 Service DNS를 통한 접속 | PASS |
+| 서비스별 실제 DB 인증 | 6/6 PASS |
+| 자기 DB CONNECT 권한 | 6/6 허용 |
+| 다른 서비스 DB CONNECT 권한 | 30/30 차단 |
+| Menu 사용자로 Order DB 실제 접속 | 차단 확인 |
+| 기본 DB PUBLIC CONNECT 권한 제거 | 적용 완료 |
+| public 스키마 USAGE·CREATE 권한 | 6/6 PASS |
+| 기존 Base와 Secret 이름·Key 일치 | PASS |
+| DB Secret 생성 | 6/6 PASS |
+| Secret 기반 실제 DB 인증 | 6/6 PASS |
+| 컨테이너 재시작 후 기존 데이터 유지 | PASS |
+| 컨테이너 재시작 후 Service 연결 복구 | PASS |
+| 테스트 테이블 및 Pod 삭제 | PASS |
+
+서비스 간 DB 접근 권한은 전체 36개 조합을 확인했다.
+Secret 기반 인증은 6개의 Init Container에서 각각 실행했다.
+
+컨테이너 재시작 전후 Docker IP는 172.18.0.5로 유지됐다.
+컨테이너 IP가 변경되는 경우 EndpointSlice 갱신이 필요하다.
+
+### RabbitMQ 검증
+
+| 검증 항목 | 결과 |
+| --- | --- |
+| Local Kustomize 렌더링 | PASS |
+| Server Dry-run | PASS |
+| Local Secret 생성 | PASS |
+| StatefulSet 1/1 Ready | PASS |
+| 2Gi PVC 자동 생성 및 Bound | PASS |
+| AMQP Service DNS 연결 | PASS |
+| Secret 기반 AMQP 인증 | PASS |
+| Publisher Confirm | PASS |
+| 메시지 발행 및 소비 | PASS |
+| Consumer ACK | PASS |
+| 소비 이후 Queue 잔여 메시지 0개 | PASS |
+| Durable Queue 및 영속 메시지 발행 | PASS |
+| RabbitMQ Pod 삭제 및 재생성 | PASS |
+| Pod 재생성 후 기존 PVC 연결 유지 | PASS |
+| Pod 재생성 후 Queue 유지 | PASS |
+| Pod 재생성 후 영속 메시지 유지 | PASS |
+| 복구 후 메시지 소비 및 ACK | PASS |
+| 테스트 Queue 및 Client Pod 삭제 | PASS |
+
+AMQP 검증은 임시 Python Client Pod와 Pika 1.3.2를 사용했다.
+Client Pod에는 기존 NetworkPolicy의 RabbitMQ 접근 허용 조건과
+일치하는 Order Service 라벨을 적용했다.
+
+Python 및 Pika는 검증 전용이며 운영 기술 스택에 포함하지 않는다.
+
+### 단계별 리소스 측정
+
+측정 환경은 #496 및 #497과 동일한 4 vCPU / 7.76GiB 환경이다.
+
+| 측정 항목 | 전체 네트워크 | 스토리지 | PostgreSQL | RabbitMQ |
+| --- | ---: | ---: | ---: | ---: |
+| 가상화 메모리 사용량 추정(GiB) | 2.85 | 2.80 | 2.87 | 3.00 |
+| 가용 메모리(GiB) | 4.91 | 4.96 | 4.89 | 4.76 |
+| 컨테이너 CPU 합계(%) | 34.79 | 35.03 | 29.29 | 48.34 |
+| 전체 4 vCPU 대비 CPU(%) | 8.70 | 8.76 | 7.32 | 12.09 |
+| 컨테이너 메모리 합계(GiB) | 4.35 | 4.29 | 4.38 | 4.61 |
+| Docker 이미지(GB) | 1.350 | 1.350 | 1.785 | 1.785 |
+| Docker 컨테이너(GB) | 1.787 | 1.787 | 1.787 | 1.787 |
+| Docker 볼륨(GB) | 5.573 | 5.679 | 6.091 | 6.383 |
+| Swap 사용량(KiB) | 232 | 236 | 1,396 | 1,600 |
+
+PostgreSQL 구축 이후 컨테이너 합계에는 PostgreSQL 컨테이너가 포함된다.
+
+각 측정값은 단계별 테스트 리소스 정리 이후의 단일 시점 측정값이다.
+캐시, 이미지 다운로드 및 백그라운드 작업의 영향을 포함하므로
+구성 요소별 순수 리소스 사용량으로 해석하지 않는다.
+
+실제 애플리케이션 및 관측성 인프라가 추가된 이후
+최소·권장 시스템 요구사항을 확정한다.
+
+### 트러블슈팅
+
+| 현상 | 원인 | 해결 |
+| --- | --- | --- |
+| 기존 kind StorageClass 및 이미지 불일치 | kind 기본 Provisioner 구성과 프로젝트 적용 기준의 차이 | 기존 Provisioner 중지 후 공식 v0.0.37 구성 적용 |
+| 공식 local-path가 기본 StorageClass로 지정되지 않음 | 공식 매니페스트에 기본 클래스 Annotation 없음 | standard 제거 및 local-path 기본 지정 |
+| Helper 이미지 태그 미지정 | 공식 ConfigMap에서 BusyBox 버전 생략 | busybox:1.37.0으로 고정 |
+| PostgreSQL 초기화 SQL 재실행 실패 | 기존 auth_local_user 존재 | ON_ERROR_STOP으로 즉시 중단, 기존 DB 및 사용자 유지 |
+
+PostgreSQL 초기화 SQL은 신규 환경에서 한 번만 실행한다.
+재실행 가능한 마이그레이션 스크립트가 아니다.
+
+### 최종 결과
+
+- Kubernetes 노드 3대 Ready.
+- 모든 실행 중인 Pod Ready 및 현재 재시작 횟수 0회.
+- PostgreSQL 및 RabbitMQ 정상 동작.
+- 임시 테스트 Pod·PVC·테이블·Queue 정리 완료.
+- RabbitMQ 운영용 PVC 및 PostgreSQL Named Volume 유지.
+- 가상화 가용 메모리 약 4.76GiB.
+- 기존 공통 RabbitMQ Base 및 NetworkPolicy 재사용.
+- Dev·Prod 배포 설정 변경 없음.
+- 실제 인증 정보 Git 저장 없음.
+
+### 검증 범위 및 한계
+
+- ARM64 실제 구동은 미검증 상태다.
+- macOS/Linux Bash 구축 절차 및 통합 Secret 생성 명령은 별도 실행 검증이 필요하다.
+- 공통 초기화 SQL 파일의 신규 환경 일괄 실행은 미검증 상태이며, 동일 SQL 명령의 개별 실행은 검증했다.
+- PostgreSQL 컨테이너 삭제·재생성 및 kind 클러스터 전체 재구축 이후의 데이터 유지 여부는 직접 검증하지 않았다.
+- Local Path의 노드 장애 대응 및 PostgreSQL·RabbitMQ 이중화는 검증 범위에 포함하지 않는다.
+- 실제 애플리케이션 기동, Flyway 마이그레이션 및 초기 업무 데이터는 #499에서 검증한다.
+
+## 4. 애플리케이션 배포 (#499)
+
+검증일: 2026-12-08. 환경은 #496과 동일한 Windows 11 / Docker Desktop WSL2 / AMD64, 4 vCPU / 7.76GiB이다. 초기 검증 기준 `96bf359`, 최신 Base 호환성 확인 기준 `83bd0e4`.
+
+### 배포 및 데이터 검증
+
+| 항목 | 결과 |
+| --- | --- |
+| GHCR 인증 및 이미지 pull | 7/7 PASS |
+| GHCR 이미지 아키텍처 | 7/7 linux/amd64 단일 이미지 |
+| 이미지 kind 노드 로드 | 21/21 PASS |
+| 개별 및 통합 Kustomize 렌더링 | 7/7 및 통합 PASS |
+| Server Dry-run | 29개 리소스 PASS |
+| Deployment | 7/7 Available, 초기 각 1개 |
+| Secret | 기존 7개 재사용, Auth 2개 추가 |
+| 독립 DB 연결 | 6/6 PASS |
+| Flyway | Auth 2, Menu 1, Inventory 2, Order 6, Payment 1, Cooking 3 (총 15) |
+| Menu Seed | 카테고리 4, 메뉴 12, 옵션 20, ON_SALE/PAUSED/HIDDEN 8/2/2 |
+| Inventory Seed | 10개, 품절 1, 저재고 2(품절 포함), Menu ID 일치 |
+
+Service 7, Deployment 7, HTTPRoute 10, SecurityPolicy 5를 배포했다. 애플리케이션 Request 합계 CPU 625m / Memory 2336Mi, Limit 합계 CPU 6250m / Memory 4736Mi.
+
+### Gateway 및 인증·인가
+
+| 항목 | 결과 |
+| --- | --- |
+| Gateway Accepted / Programmed | True / True |
+| HTTPRoute Accepted / ResolvedRefs | 10/10 True |
+| SecurityPolicy Accepted | 5/5 True |
+| Frontend 및 index.html, JWKS, 공개 메뉴·재고 API | HTTP 200 |
+| 고객·관리자 계정 생성, 로그인 및 내 정보 조회 | PASS |
+| JWT 미제공, 비정상 JWT, 비인증 헤더 위조 | HTTP 401 |
+| 고객 주문 조회 | HTTP 200 |
+
+| 관리자 API | 비인증 | CUSTOMER | STORE_ADMIN | 고객 헤더 위조 |
+| --- | ---: | ---: | ---: | ---: |
+| Menu | 401 | 403 | 200 | 403 |
+| Inventory | 401 | 403 | 200 | 403 |
+| Order | 401 | 403 | 200 | 403 |
+| Cooking | 401 | 403 | 200 | 403 |
+
+관리자 권한 16개 조합 및 SecurityPolicy 5개 실제 동작을 확인했다. Windows `localhost:8080` 포트포워딩 HTTP 200, Windows MetalLB IP 직접 접근 Timeout, kind Worker MetalLB IP 직접 접근 HTTP 200. Windows 호스트 직접 접근 제약을 기록하고 공통 포트포워딩 방식을 유지한다.
+
+### 핵심 서비스 연동
+
+| 항목 | 결과 |
+| --- | --- |
+| 매장 영업·주문 접수 | 활성화 |
+| 주문 ID / 번호 / 금액 | 1 / 261208-0001 / 6500원 |
+| 재고 임시 확보 | 0 → 1 |
+| 결제 | PAID, payment_id 1 |
+| OrderConfirmed | SENT, Cooking processed_events ID 일치 |
+| Cooking | COOKING → DONE |
+| CookingCompleted | SENT, Order processed_events ID 일치 |
+| 최종 주문 | COMPLETED |
+| 재고 차감 / 예약 해소 | 50 → 49 / 1 → 0 |
+| RabbitMQ ready / unacknowledged / DLQ | 0 / 0 / 0 |
+| 정상 이벤트 큐 소비자 | 각 1개 |
+| 전체 Pod | 8/8 Ready, Restart 0 |
+
+실제 조리 시간 약 180.8초(설정 180초), 주문 생성부터 완료까지 약 184초. 업무 로직의 전수 재검증은 하지 않았다.
+
+### 로컬 이미지 검증
+
+| 항목 | Menu | Web Frontend |
+| --- | --- | --- |
+| 빌드 아키텍처 | linux/amd64 | linux/amd64 |
+| 빌드 시간 | 62.5초 | 8.6초 |
+| 이미지 크기 | 약 417MB | 약 94.9MB |
+| 노드 로드 / 롤아웃 | 3/3 / PASS | 3/3 / PASS |
+| Gateway HTTP | 200 | 200 |
+| GHCR 이미지 복원 | HTTP 200 | 롤아웃 성공 |
+
+초기 기준의 CI Dockerfile을 사용했다. Frontend는 CI의 컨텍스트 준비 규칙을 수동 적용했다. 최신 main의 Java 캐시 개선 및 Nginx 버전 변경을 포함한 재빌드는 수행하지 않았다. ARM64 실제 구동 및 나머지 Java 서비스의 개별 빌드는 미검증이다.
+
+### inotify 사전 점검 (#510)
+
+| 설정 | 권장값 | kind Worker 실측 |
+| --- | ---: | ---: |
+| fs.inotify.max_user_instances | 512 이상 | 8192 |
+| fs.inotify.max_user_watches | 524288 이상 | 1048576 |
+
+두 항목 충족. 상향 및 재시작 불필요. 영구 적용 실험은 수행하지 않았다. 근거: [#510 사전 검증 보고](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/510#issuecomment-7508389715).
+
+### 단계별 리소스 측정
+
+핵심 서비스 연동 이후, 로컬 이미지 빌드 및 #516 반영 전 단일 시점 측정값이다.
+
+| 측정 항목 | 데이터 인프라 완료 | 애플리케이션 완료 |
+| --- | ---: | ---: |
+| 가상화 메모리 사용량 추정(GiB) | 3.00 | 4.88 |
+| 가용 메모리(GiB) | 4.76 | 2.88 |
+| 컨테이너 CPU 합계(%) | 48.34 | 86.38 |
+| 전체 4 vCPU 대비 CPU(%) | 12.09 | 21.60 |
+| 컨테이너 메모리 합계(GiB) | 4.61 | 5.93 |
+| Docker 이미지(GB) | 1.785 | 2.940 |
+| Docker 컨테이너(GB) | 1.787 | 1.787 |
+| Docker 볼륨(GB) | 6.383 | 9.828 |
+| Swap 사용량 | 1600 KiB | 49 MiB |
+
+| 컨테이너 | CPU | Memory |
+| --- | ---: | ---: |
+| Control Plane | 19.09% | 1.900GiB |
+| Worker 1 | 8.72% | 1.805GiB |
+| Worker 2 | 58.38% | 2.162GiB |
+| PostgreSQL | 0.19% | 67.16MiB |
+
+가상화 메모리 추정은 MemTotal - MemAvailable 기준이다. 컨테이너 메모리 합계와 집계 방식이 다르며 Docker 디스크 수치는 실제 SSD 점유량과 구분한다. #500에서 관측성 설치 직전의 기준값을 다시 확보해 비교한다.
+
+### 최신 Base 호환성 및 최종 결과
+
+- #516 보안 설정이 포함된 `83bd0e4` 반영 후 Server Dry-run, 앱 7개 롤아웃, 7/7 Available 및 신규 Pod Restart 0 확인.
+- MetalLB 경로의 Frontend, Menu, Auth JWKS HTTP 200.
+- 기존 데이터와 Secret 유지, RabbitMQ 신규 SecurityContext는 재적용하지 않음.
+- 검증용 포트포워딩 종료, Local 클러스터 및 데이터 인프라 유지.
+
+### 검증 범위 및 한계
+
+- ARM64 실제 구동, macOS/Linux Bash 가이드, 공통 CI 함수 호출 및 개인 이미지 Override 예시는 실행 미검증이다.
+- 브라우저 화면 렌더링 결과는 별도 확보하지 않았다.
+- 최신 Base에서 전체 업무 시나리오를 반복하지 않았다. RabbitMQ 신규 보안 설정 및 전체 환경 재구축은 미검증이다.
+- 최소·권장 사양 확정 및 전체 환경 재구축은 #501에서 수행한다.

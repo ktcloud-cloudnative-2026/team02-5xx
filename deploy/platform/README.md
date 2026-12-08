@@ -16,6 +16,16 @@ Secret을 넣을 `peakorder` 네임스페이스가 있어야 다음 단계가 �
 kubectl apply -f namespaces.yaml
 ```
 
+Pod Security Admission(#529): `namespaces.yaml`의 라벨로 namespace별 Pod 권한 기준을 강제합니다.
+
+| namespace | 강제(enforce) | 경고·감사(warn·audit) | 비고 |
+|---|---|---|---|
+| peakorder | restricted | restricted | 서비스·플랫폼 권한 제한(#516·#527) 적용 후. Istio sidecar는 istio-cni 사용이 전제 |
+| argocd | restricted | restricted | |
+| monitoring | 없음 | 없음 | node-exporter·Alloy가 hostPath·host namespace 사용 |
+
+라벨을 바꾸기 전에 `kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=<등급>`으로 기존 Pod 위반 여부를 먼저 확인합니다(경고로 위반 Pod가 표시됨).
+
 ## 3. Secret 만들기
 실제 값은 Git에 올리지 않습니다. 팀 비공개 채널에서 받아 입력하세요.
 ```bash
@@ -63,6 +73,13 @@ kubectl apply -k dev/network-policies
 - `namespaceSelector`로 허용한 namespace(Gateway·모니터링)는 그 안의 모든 Pod를 신뢰합니다. 같은 `app` 라벨을 단 Pod나 허용된 내부 호출자가 침해된 경우의 사칭은 이 정책만으로 막지 못합니다.
 - Kubernetes NetworkPolicy는 대상 Pod가 실행 중인 **같은 노드에서 오는 트래픽**을 차단하는 수단이 아닙니다([공식 문서](https://kubernetes.io/docs/concepts/services-networking/network-policies/#what-you-cant-do-with-network-policies-at-least-not-yet)). 노드 접근 권한 관리가 함께 필요합니다.
 - 모니터링은 앱 포트 8080과 RabbitMQ 지표 포트 15692만 허용합니다(#197). RabbitMQ 5672에는 모니터링이 접근할 수 없습니다.
+
+### metrics-server (`base/metrics-server/`) — #508
+
+HPA와 `kubectl top`이 쓰는 리소스 사용량 API입니다. 공식 v0.9.1 매니페스트를 그대로 보관하고, kubeadm kubelet 인증서 때문에 `--kubelet-insecure-tls`만 patch로 더합니다.
+
+- dev: 같은 설정이 이미 직접 설치돼 있습니다. `dev/metrics-server`는 그 설치를 Git에 남긴 진입점입니다(라벨 `app`·`team`만 추가됨).
+- prod: Argo CD `metrics-server-prod`(프로젝트 `platform-prod`)로 수동 Sync합니다. 확인: `kubectl top nodes`.
 
 ## 5. 확인
 ```bash
