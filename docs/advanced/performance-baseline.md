@@ -14,7 +14,8 @@
 | MetalLB IP 광고 노드 | w1 | w1 |
 | Envoy Gateway 컨트롤러 노드 | w2 | w2 |
 | 재시작 횟수 (앱 / proxy / controller) | 0 / 10 / 25 | 0 / 10 / 25 (측정 전부터의 값) |
-| #518(securityContext) 반영 여부 | 반영 (#528도 dev 적용) | 동일 |
+| #518(securityContext) 반영 여부 | 반영 | 동일 |
+| #528(RabbitMQ·Redis 권한 제한) dev 적용 | 적용 (RabbitMQ `runAsUser` 999) | 동일 |
 
 | 서비스 | 이미지 태그 (sha 앞 7자리) |
 |---|---|
