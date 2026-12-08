@@ -9,4 +9,4 @@ patches:
   - path: hikari-patch.yaml
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/menu
-    newTag: sha-46d1801215997aa767ab12fa53249acd06b710d1
+    newTag: sha-96bf359e6750fff54f1f18c7f6581ecb065dd415
