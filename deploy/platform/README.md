@@ -30,19 +30,19 @@ kubectl create secret generic rabbitmq-secret -n peakorder \
 ## 4. 나머지 적용
 ```bash
 kubectl apply -f gateway.yaml
-kubectl apply -f rabbitmq.yaml
+kubectl apply -k dev/rabbitmq      # 내용은 base/rabbitmq (#503)
 kubectl apply -f redis.yaml
 ```
 
-### NetworkPolicy (`network-policies.yaml`) — dev 전용 직접 적용
+### NetworkPolicy (`base/network-policies/`) — dev는 직접 적용
 
 `peakorder`에 들어오는 요청을 **기본 차단**하고 서비스별로 필요한 호출만 엽니다(Gateway 우회 차단, #112). namespace 전체 통신에 바로 영향을 주므로 **접속한 클러스터를 반드시 확인**한 뒤 적용합니다.
 
 ```bash
 hostname                          # t2-dev-cp 인지 확인
 kubectl config current-context    # dev 클러스터인지 확인
-kubectl apply --dry-run=server -f network-policies.yaml
-kubectl apply -f network-policies.yaml
+kubectl apply --dry-run=server -k dev/network-policies
+kubectl apply -k dev/network-policies
 ```
 
 - **prod에는 이 명령으로 적용하지 않습니다.** prod NetworkPolicy는 CLAUDE.md 8절에 따라 Git PR → Argo CD 경로로 적용합니다(prod Argo CD 구성 후 별도 작업). prod 일회성 예외(#169·PR #171)는 `namespaces.yaml`·`gateway.yaml` 두 파일에만 해당합니다.

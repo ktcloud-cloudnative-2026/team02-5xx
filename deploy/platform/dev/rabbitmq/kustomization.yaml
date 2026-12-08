@@ -1,0 +1,5 @@
+# dev RabbitMQ 진입점(#503). 내용은 base/rabbitmq와 같다. 적용: kubectl apply -k deploy/platform/dev/rabbitmq
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/rabbitmq

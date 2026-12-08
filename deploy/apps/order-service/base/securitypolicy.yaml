@@ -1,5 +1,6 @@
-# Order HTTPRoute에 JWT 검증을 붙인다(#112 A안, #286). dev 전용.
-# - issuer·audience가 dev 값이라 overlays/dev에 둔다. prod는 prod 값으로 따로 만든다(#303 리뷰).
+# Order 고객용 HTTPRoute(order-service)에 JWT 검증을 붙인다(#112 A안, #286, prod #435). dev·prod 공통(#503).
+# - issuer·audience는 환경마다 다르므로 여기 값은 자리표시자다. 실제 값은 overlay가 넣는 deploy/components/jwt-<환경>이 덮어쓴다(#503).
+#   component를 빠뜨리면 모든 요청이 401이 된다(안전한 쪽으로 실패).
 # - Auth JWKS로 서명·issuer·audience 검증, 실패하면 Gateway가 401.
 # - sub → X-User-Id, role → X-User-Role 로 Order에 전달한다.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -18,9 +19,9 @@ spec:
   jwt:
     providers:
       - name: peakorder-auth
-        issuer: http://10.10.22.100
+        issuer: https://issuer.invalid
         audiences:
-          - peakorder-api-dev
+          - set-by-jwt-component
         remoteJWKS:
           uri: http://auth-service.peakorder.svc.cluster.local:8080/api/v1/auth/jwks
         claimToHeaders:

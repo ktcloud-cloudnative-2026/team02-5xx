@@ -1,6 +1,6 @@
-# Inventory 관리자 HTTPRoute에 JWT 검증을 붙인다(#472, dev #335와 같은 구조).
-# - issuer·audience는 prod Auth와 같은 값이어야 한다. 한 글자라도 다르면 관리자 요청이 모두 401이 된다(#419 README).
-#   issuer는 끝에 "/"가 없다(prod Auth 설정 기준, Cooking #434와 같은 값).
+# Inventory 관리자 HTTPRoute에 JWT 검증을 붙인다(#112 A안, #303 방식, dev #335·prod #472). dev·prod 공통(#503).
+# - issuer·audience는 환경마다 다르므로 여기 값은 자리표시자다. 실제 값은 overlay가 넣는 deploy/components/jwt-<환경>이 덮어쓴다(#503).
+#   component를 빠뜨리면 모든 요청이 401이 된다(안전한 쪽으로 실패).
 # - Auth JWKS로 서명·issuer·audience 검증, 실패하면 Gateway가 401.
 # - sub → X-User-Id, role → X-User-Role 로 Inventory에 전달하고, STORE_ADMIN 확인은 서비스가 한다(#247).
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -19,9 +19,9 @@ spec:
   jwt:
     providers:
       - name: peakorder-auth
-        issuer: https://peakorder.jpexstudio.com
+        issuer: https://issuer.invalid
         audiences:
-          - peakorder-api-prod
+          - set-by-jwt-component
         remoteJWKS:
           uri: http://auth-service.peakorder.svc.cluster.local:8080/api/v1/auth/jwks
         claimToHeaders:

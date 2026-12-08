@@ -1,0 +1,5 @@
+# RabbitMQ dev·prod 공통 매니페스트(#503). 환경 진입점은 dev/rabbitmq(직접 적용), prod/rabbitmq(Argo CD rabbitmq-prod).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rabbitmq.yaml

@@ -1,0 +1,14 @@
+# 관리자 API(CO-03·04)를 켠다. dev(#348)·prod(#434, 팀 결정 11/26) 모두 켜므로 base에 둔다(#503).
+# Gateway JWT(admin-securitypolicy.yaml)와 서비스 STORE_ADMIN 권한 검사(#288)가 함께 있어야 한다. 앱 기본값은 "false".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cooking-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: cooking-service
+          env:
+            - name: COOKING_ADMIN_ENABLED
+              value: "true"

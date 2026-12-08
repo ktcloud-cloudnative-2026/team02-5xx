@@ -1497,7 +1497,7 @@ CT-09는 이태훈 주관으로 11/30 오후 예정이며 CT-07 부하와 중첩
 [ui-integration]: ../../services/web-frontend/docs/integration-340-main.md
 [menu-deploy]: ../../deploy/apps/menu-service/README.md
 [web-deploy]: ../../deploy/apps/web-frontend/README.md
-[network]: ../../deploy/platform/network-policies.yaml
+[network]: ../../deploy/platform/base/network-policies/network-policies.yaml
 [observability]: ../observability.md
 [obs361]: ../menu-observability-validation-361.md
 [ecs389]: ../menu-structured-logging-validation-389.md

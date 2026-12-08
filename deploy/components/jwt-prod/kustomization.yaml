@@ -1,0 +1,18 @@
+# prod 환경의 Gateway JWT 검증 값(#503). 이 환경 서비스의 모든 SecurityPolicy에 issuer·audience를 넣는다.
+# - 서비스 base의 SecurityPolicy는 자리표시자 값을 갖고, overlay가 이 component를 포함해야 실제 값이 들어간다.
+# - 값은 prod Auth가 발급하는 토큰과 문자열이 정확히 같아야 한다. 한 글자라도 다르면 해당 경로 요청이 모두 401이 된다.
+#   prod issuer는 prod auth-service-runtime 값과 같고 끝에 "/"가 없다(#438 리뷰, 11/27 확인).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: gateway.envoyproxy.io
+      kind: SecurityPolicy
+    patch: |-
+      - op: replace
+        path: /spec/jwt/providers/0/issuer
+        value: https://peakorder.jpexstudio.com
+      - op: replace
+        path: /spec/jwt/providers/0/audiences
+        value:
+          - peakorder-api-prod

@@ -5,3 +5,9 @@ resources:
   - deployment.yaml
   - service.yaml
   - httproute.yaml
+  # dev·prod 공통 설정(#503). 환경마다 다른 값(이미지 태그, HPA, Hikari, JWT issuer·audience)은 overlay에 둔다.
+  - admin-httproute.yaml
+  - admin-securitypolicy.yaml
+patches:
+  - path: admin-enabled-patch.yaml
+  - path: probes-patch.yaml

@@ -1,0 +1,5 @@
+# NetworkPolicy dev·prod 공통 매니페스트(#503). 환경 진입점은 dev/network-policies(직접 적용), prod/network-policies(Argo CD network-policies-prod).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - network-policies.yaml
