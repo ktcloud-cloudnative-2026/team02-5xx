@@ -444,9 +444,18 @@ Maven Central `429 Too Many Requests`와 Gradle 배포본 다운로드 timeout�
 
 이미지 빌드 컨텍스트를 만들 때 `git ls-files` 결과(서비스 파일 목록)를 로그에 그대로 출력하지 않고, 복사한 파일 개수만 남깁니다. 파일 목록은 전체 로그의 약 11~20%를 차지했고, 파일 이름(`ErrorCode.java` 등) 때문에 로그에서 `error`를 검색하면 실제 오류보다 먼저 걸렸습니다.
 
+### Java 이미지 빌드의 Gradle 캐시 재사용 — Issue #520
+
+이미지 빌드는 Docker 안에서 서비스마다 Gradle 의존성을 새로 내려받아, main push(7개 전체 빌드)나 공통 파일 변경 PR에서 Maven Central 429로 실패했다(2026-12-08 main 게시 실패, PR #515 3회 실패).
+
+- 이미지 작업(`image_ci`·`image_publish`)이 `java_ci`와 같은 경로·키로 Gradle 캐시를 **복원만** 한다(`actions/cache/restore`, 저장 안 함).
+- 복원한 `~/.gradle/caches`를 `docker build --build-context gradle-ro-cache=...`로 넘기고, Dockerfile이 Gradle 기본 기능 `GRADLE_RO_DEP_CACHE`로 읽기 전용 사용한다.
+- 캐시가 없으면(첫 실행·로컬 빌드) 인자를 붙이지 않는다. Dockerfile의 빈 `gradle-ro-cache` 단계가 쓰여 지금처럼 내려받는다.
+- 로컬 확인: Maven Central·Gradle 플러그인 포털 주소를 막은 상태에서 캐시를 넘긴 빌드는 성공, 캐시 없는 빌드는 다운로드를 시도했다.
+
 ### 다음 단계 후보
 
-Gradle 의존성·Wrapper 캐시는 #329로 적용됐다(잠금 파일·gc.properties 제외). Java CI jar의 이미지 빌드 재사용과 Java·React 코드 CI의 변경 범위 실행은 후속 후보다.
+Gradle 의존성·Wrapper 캐시는 #329로 적용됐다(잠금 파일·gc.properties 제외). 이미지 빌드의 의존성 캐시 재사용은 #520으로 적용됐다. Java CI jar의 이미지 빌드 재사용과 Java·React 코드 CI의 변경 범위 실행은 후속 후보다.
 
 ## 이미지 취약점 검사(Trivy) — Issue #512
 
