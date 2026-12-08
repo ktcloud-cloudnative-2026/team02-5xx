@@ -22,19 +22,16 @@ menu-service/
     service.yaml
     httproute.yaml
     kustomization.yaml
+    admin-enabled-patch.yaml     # dev·prod 공통 (#503)
+    probes-patch.yaml            # dev·prod 공통 (#503)
+    admin-httproute.yaml         # dev·prod 공통 (#503)
+    admin-securitypolicy.yaml    # 본문 공통, issuer·audience는 deploy/components/jwt-<환경> (#503)
   overlays/
-    dev/kustomization.yaml
+    dev/kustomization.yaml       # 이미지 태그, HPA, jwt-dev
     dev/hikari-patch.yaml
-    dev/admin-enabled-patch.yaml
-    dev/probes-patch.yaml
-    dev/admin-httproute.yaml
-    dev/admin-securitypolicy.yaml
-    prod/kustomization.yaml
+    dev/hpa.yaml
+    prod/kustomization.yaml      # 이미지 태그, jwt-prod
     prod/hikari-patch.yaml
-    prod/probes-patch.yaml
-    prod/admin-enabled-patch.yaml
-    prod/admin-httproute.yaml
-    prod/admin-securitypolicy.yaml
 ```
 
 - Deployment와 ClusterIP Service의 이름은 `menu-service`입니다.

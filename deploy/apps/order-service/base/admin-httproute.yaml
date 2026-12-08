@@ -1,4 +1,4 @@
-# Gateway(peakorder-gateway)에서 Order 관리자 API로 가는 길 안내. dev 전용(#398).
+# Gateway(peakorder-gateway)에서 Order 관리자 API로 가는 길 안내(dev #398, prod #435). dev·prod 공통(#503).
 # - OR-06·07 /api/v1/admin/store/operations (GET·PATCH), OR-08 /api/v1/admin/orders (GET),
 #   OR-09 /api/v1/admin/orders/{orderId} (GET)만 연다.
 #   고정 경로는 Exact + method(#266 팀 기준), orderId가 들어가는 경로는 RegularExpression(Menu #360 방식)이다.

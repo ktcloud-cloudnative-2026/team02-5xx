@@ -146,6 +146,18 @@ Argo CD AppProject:
 
 실제로 환경마다 달라야 하는 값은 HPA 유무와 JWT issuer·audience뿐이다. 나머지는 같은 내용을 두 번 관리하고 있다.
 
+### 5-1. 1차 개선 후 (#503)
+
+같은 방법(`kubectl kustomize` 렌더, 주석 제외 파일 비교)으로 다시 쟀다.
+
+| 항목 | 개선 전 | #503 후 |
+| --- | --- | --- |
+| prod overlay 파일 | 26 | 11 |
+| 그중 dev와 내용이 같은 파일 | 13 | 3 (menu Hikari, web-frontend 이미지 태그·리소스: 값이 지금 같을 뿐 환경별로 관리하는 값) |
+| prod 플랫폼 복사본 | 2개, 323줄 | 0 (`deploy/platform/base`를 dev·prod가 참조) |
+| JWT issuer·audience를 적는 매니페스트 | 환경마다 5개 파일 | 환경마다 1개 (`deploy/components/jwt-<환경>`) |
+| 렌더 결과 변화 | — | 서비스 5개·플랫폼 2개는 변경 전과 같음. menu·order Deployment는 환경변수 **순서만** 바뀜(값·개수 같음) |
+
 ## 6. 승격 절차
 
 최근 prod 승격 PR 4건(#436 Payment, #447 Order, #474 Inventory, #478 Frontend)의 실제 절차다.

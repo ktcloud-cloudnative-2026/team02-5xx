@@ -1,0 +1,5 @@
+# dev NetworkPolicy 진입점(#503). 내용은 base/network-policies와 같다. 적용 전 dev 클러스터인지 확인한다(README).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/network-policies

@@ -1,0 +1,14 @@
+# 관리자 API(IN-02~06)를 켠다. dev(#335)·prod(#472) 모두 켜므로 base에 둔다(#503).
+# Gateway JWT(admin-securitypolicy.yaml)와 서비스 STORE_ADMIN 권한 검사(#247)가 함께 있어야 한다. 앱 기본값은 "false".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: inventory-service
+          env:
+            - name: INVENTORY_ADMIN_ENABLED
+              value: "true"

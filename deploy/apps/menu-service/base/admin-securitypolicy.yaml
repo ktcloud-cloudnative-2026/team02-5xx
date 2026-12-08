@@ -1,26 +1,26 @@
-# Inventory 관리자 HTTPRoute에 JWT 검증을 붙인다(#112 A안, #303 방식). dev 전용(#335).
-# - issuer·audience가 dev 값이라 overlays/dev에 둔다. prod는 관리자 경로를 열지 않는다.
+# Menu 관리자 HTTPRoute에 JWT 검증을 붙인다(#280, Order JWT 계약과 동일, prod #450). dev·prod 공통(#503).
+# - issuer·audience는 환경마다 다르므로 여기 값은 자리표시자다. 실제 값은 overlay가 넣는 deploy/components/jwt-<환경>이 덮어쓴다(#503).
+#   component를 빠뜨리면 모든 요청이 401이 된다(안전한 쪽으로 실패).
 # - Auth JWKS로 서명·issuer·audience 검증, 실패하면 Gateway가 401.
-# - sub → X-User-Id, role → X-User-Role 로 Inventory에 전달하고, STORE_ADMIN 확인은 서비스가 한다(#247).
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:
-  name: inventory-service-admin-jwt
+  name: menu-service-admin-jwt
   namespace: peakorder
   labels:
-    app: inventory-service
+    app: menu-service
     team: team02
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: inventory-service-admin
+      name: menu-service-admin
   jwt:
     providers:
       - name: peakorder-auth
-        issuer: http://10.10.22.100
+        issuer: https://issuer.invalid
         audiences:
-          - peakorder-api-dev
+          - set-by-jwt-component
         remoteJWKS:
           uri: http://auth-service.peakorder.svc.cluster.local:8080/api/v1/auth/jwks
         claimToHeaders:

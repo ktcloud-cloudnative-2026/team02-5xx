@@ -37,10 +37,10 @@ Inventory는 RabbitMQ를 쓰지 않으므로 RabbitMQ 변수는 없다. `enableS
 ## 네트워크·외부 노출
 
 - Gateway(`peakorder-gateway`) 경유 공개는 IN-01 `GET /api/v1/inventory/availability` 하나뿐이다(`base/httproute.yaml`, Exact·GET). 클라이언트가 보낸 `X-User-Id`·`X-User-Role`은 Gateway에서 지운다.
-- 관리자 경로(`/api/v1/admin/inventory/**`, IN-02~06)는 **dev에서만** 공개하고 JWT가 필수다(`overlays/dev/admin-httproute.yaml`·`admin-securitypolicy.yaml`). 토큰이 없거나 잘못되면 Gateway가 401, CUSTOMER 토큰은 서비스가 403, STORE_ADMIN 토큰만 통과한다. JWT 경로라 헤더 remove는 두지 않는다(claimToHeaders가 토큰 값으로 덮어씀, #303).
+- 관리자 경로(`/api/v1/admin/inventory/**`, IN-02~06)는 **dev에서만** 공개하고 JWT가 필수다(`base/admin-httproute.yaml`·`admin-securitypolicy.yaml`, #503 이후 dev·prod 공통. prod도 #472로 공개). 토큰이 없거나 잘못되면 Gateway가 401, CUSTOMER 토큰은 서비스가 403, STORE_ADMIN 토큰만 통과한다. JWT 경로라 헤더 remove는 두지 않는다(claimToHeaders가 토큰 값으로 덮어씀, #303).
 - prod는 관리자 경로를 공개하지 않고 관리자 API도 꺼 둔다.
 - 내부(`/internal/**`)·`/actuator/**` 경로는 공개하지 않는다.
-- NetworkPolicy는 `deploy/platform/network-policies.yaml`의 `allow-inventory-service`를 따른다. Gateway(`envoy-gateway-system`), Order Pod, `monitoring` namespace에서 8080으로만 들어올 수 있다. `deploy/platform`은 Argo CD 관리 밖이라 dev에 직접 적용한다.
+- NetworkPolicy는 `deploy/platform/base/network-policies/network-policies.yaml`의 `allow-inventory-service`를 따른다. Gateway(`envoy-gateway-system`), Order Pod, `monitoring` namespace에서 8080으로만 들어올 수 있다. `deploy/platform`은 Argo CD 관리 밖이라 dev에 직접 적용한다.
 
 ## 자원·검사
 

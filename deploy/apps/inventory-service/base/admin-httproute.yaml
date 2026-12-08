@@ -1,6 +1,6 @@
-# prod Gateway(peakorder-gateway)에서 Inventory 관리자 API로 가는 길 안내(#472). dev(#335)와 같은 규칙이다.
+# Gateway(peakorder-gateway)에서 Inventory 관리자 API로 가는 길 안내(dev #335, prod #472). dev·prod 공통(#503).
 # - 관리자 API IN-02~06 /api/v1/admin/inventory/** (GET·POST·PUT·DELETE)만 연다. /internal/**, /actuator/** 는 열지 않는다.
-# - JWT 필수: admin-securitypolicy.yaml이 토큰을 검증하고, 서비스가 STORE_ADMIN을 확인한다(#247).
+# - JWT 필수: admin-securitypolicy.yaml(#303 방식)이 토큰을 검증하고, 서비스가 STORE_ADMIN을 확인한다(#247).
 # - JWT 필수 경로라 RequestHeaderModifier(remove)를 넣지 않는다.
 #   remove가 있으면 SecurityPolicy claimToHeaders가 넣은 X-User-Id·X-User-Role까지 지워진다(#286 dev 시험).
 #   클라이언트가 보낸 같은 이름의 헤더는 claimToHeaders가 토큰 값으로 덮어쓴다.

@@ -61,7 +61,7 @@ Auth·Gateway·Order의 당시 [Auth 동의](https://github.com/ktcloud-cloudnat
 - [PR #303](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/303): Order 고객 보호 경로의 JWT 설정 사례. Menu 관리자 경로·서비스 진입점 검증은 아니다.
 - [PR #337 실제 dev 기록](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/337#issuecomment-7152089339): Inventory 무토큰/위조 헤더만/잘못된 토큰 401, CUSTOMER 403, 공개 IN-01 200을 보고했다. STORE_ADMIN 200은 당시 미검증이며 Menu의 Gateway 출처 판별을 입증하지 않는다. Inventory의 활성화 플래그와 헤더 검사를 그대로 복사하지 않는다.
 - [PR #340](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/340): 관리자 프론트/역할 분리 및 ME-03~07 HTTP adapter는 main 병합됐다. 로컬 fixture·브라우저 성공은 실제 Menu 인증 성공 근거가 아니다.
-- 저장소: [기존 Menu 통합 계약](menu-admin-auth-integration.md), [Auth 계약](auth-session-contract.md), [NetworkPolicy](../../deploy/platform/network-policies.yaml), [Menu 공개 HTTPRoute](../../deploy/apps/menu-service/base/httproute.yaml), 실제 trust/authorization/Controller 및 HTTP·DB 테스트를 대조했다.
+- 저장소: [기존 Menu 통합 계약](menu-admin-auth-integration.md), [Auth 계약](auth-session-contract.md), [NetworkPolicy](../../deploy/platform/base/network-policies/network-policies.yaml), [Menu 공개 HTTPRoute](../../deploy/apps/menu-service/base/httproute.yaml), 실제 trust/authorization/Controller 및 HTTP·DB 테스트를 대조했다.
 
 ## 판별할 수 없는 이유
 

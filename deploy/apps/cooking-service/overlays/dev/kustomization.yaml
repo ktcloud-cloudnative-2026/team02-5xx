@@ -3,10 +3,8 @@ kind: Kustomization
 resources:
   - ../../base
   - hpa.yaml
-  - admin-httproute.yaml
-  - admin-securitypolicy.yaml
-patches:
-  - path: admin-enabled-patch.yaml
+components:
+  - ../../../../components/jwt-dev
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/cooking
     newTag: sha-6219d6bf419ca733376c317fcbc4bbbd4d38ba5b

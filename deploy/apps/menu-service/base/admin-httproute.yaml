@@ -1,4 +1,4 @@
-# #280: ME-03~07만 JWT 보호 경로로 공개한다. 공개 Route의 헤더 제거는 유지한다.
+# #280: ME-03~07만 JWT 보호 경로로 공개한다. 공개 Route의 헤더 제거는 유지한다. dev·prod 공통(#503).
 # JWT Route에는 remove를 넣지 않는다(#112 11/25, #286: claim 헤더도 지워지는 문제).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
