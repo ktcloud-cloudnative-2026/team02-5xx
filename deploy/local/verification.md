@@ -331,3 +331,126 @@ PostgreSQL 초기화 SQL은 신규 환경에서 한 번만 실행한다.
 - PostgreSQL 컨테이너 삭제·재생성 및 kind 클러스터 전체 재구축 이후의 데이터 유지 여부는 직접 검증하지 않았다.
 - Local Path의 노드 장애 대응 및 PostgreSQL·RabbitMQ 이중화는 검증 범위에 포함하지 않는다.
 - 실제 애플리케이션 기동, Flyway 마이그레이션 및 초기 업무 데이터는 #499에서 검증한다.
+
+## 4. 애플리케이션 배포 (#499)
+
+검증일: 2026-12-08. 환경은 #496과 동일한 Windows 11 / Docker Desktop WSL2 / AMD64, 4 vCPU / 7.76GiB이다. 초기 검증 기준 `96bf359`, 최신 Base 호환성 확인 기준 `83bd0e4`.
+
+### 배포 및 데이터 검증
+
+| 항목 | 결과 |
+| --- | --- |
+| GHCR 인증 및 이미지 pull | 7/7 PASS |
+| GHCR 이미지 아키텍처 | 7/7 linux/amd64 단일 이미지 |
+| 이미지 kind 노드 로드 | 21/21 PASS |
+| 개별 및 통합 Kustomize 렌더링 | 7/7 및 통합 PASS |
+| Server Dry-run | 29개 리소스 PASS |
+| Deployment | 7/7 Available, 초기 각 1개 |
+| Secret | 기존 7개 재사용, Auth 2개 추가 |
+| 독립 DB 연결 | 6/6 PASS |
+| Flyway | Auth 2, Menu 1, Inventory 2, Order 6, Payment 1, Cooking 3 (총 15) |
+| Menu Seed | 카테고리 4, 메뉴 12, 옵션 20, ON_SALE/PAUSED/HIDDEN 8/2/2 |
+| Inventory Seed | 10개, 품절 1, 저재고 2(품절 포함), Menu ID 일치 |
+
+Service 7, Deployment 7, HTTPRoute 10, SecurityPolicy 5를 배포했다. 애플리케이션 Request 합계 CPU 625m / Memory 2336Mi, Limit 합계 CPU 6250m / Memory 4736Mi.
+
+### Gateway 및 인증·인가
+
+| 항목 | 결과 |
+| --- | --- |
+| Gateway Accepted / Programmed | True / True |
+| HTTPRoute Accepted / ResolvedRefs | 10/10 True |
+| SecurityPolicy Accepted | 5/5 True |
+| Frontend 및 index.html, JWKS, 공개 메뉴·재고 API | HTTP 200 |
+| 고객·관리자 계정 생성, 로그인 및 내 정보 조회 | PASS |
+| JWT 미제공, 비정상 JWT, 비인증 헤더 위조 | HTTP 401 |
+| 고객 주문 조회 | HTTP 200 |
+
+| 관리자 API | 비인증 | CUSTOMER | STORE_ADMIN | 고객 헤더 위조 |
+| --- | ---: | ---: | ---: | ---: |
+| Menu | 401 | 403 | 200 | 403 |
+| Inventory | 401 | 403 | 200 | 403 |
+| Order | 401 | 403 | 200 | 403 |
+| Cooking | 401 | 403 | 200 | 403 |
+
+관리자 권한 16개 조합 및 SecurityPolicy 5개 실제 동작을 확인했다. Windows `localhost:8080` 포트포워딩 HTTP 200, Windows MetalLB IP 직접 접근 Timeout, kind Worker MetalLB IP 직접 접근 HTTP 200. Windows 호스트 직접 접근 제약을 기록하고 공통 포트포워딩 방식을 유지한다.
+
+### 핵심 서비스 연동
+
+| 항목 | 결과 |
+| --- | --- |
+| 매장 영업·주문 접수 | 활성화 |
+| 주문 ID / 번호 / 금액 | 1 / 261208-0001 / 6500원 |
+| 재고 임시 확보 | 0 → 1 |
+| 결제 | PAID, payment_id 1 |
+| OrderConfirmed | SENT, Cooking processed_events ID 일치 |
+| Cooking | COOKING → DONE |
+| CookingCompleted | SENT, Order processed_events ID 일치 |
+| 최종 주문 | COMPLETED |
+| 재고 차감 / 예약 해소 | 50 → 49 / 1 → 0 |
+| RabbitMQ ready / unacknowledged / DLQ | 0 / 0 / 0 |
+| 정상 이벤트 큐 소비자 | 각 1개 |
+| 전체 Pod | 8/8 Ready, Restart 0 |
+
+실제 조리 시간 약 180.8초(설정 180초), 주문 생성부터 완료까지 약 184초. 업무 로직의 전수 재검증은 하지 않았다.
+
+### 로컬 이미지 검증
+
+| 항목 | Menu | Web Frontend |
+| --- | --- | --- |
+| 빌드 아키텍처 | linux/amd64 | linux/amd64 |
+| 빌드 시간 | 62.5초 | 8.6초 |
+| 이미지 크기 | 약 417MB | 약 94.9MB |
+| 노드 로드 / 롤아웃 | 3/3 / PASS | 3/3 / PASS |
+| Gateway HTTP | 200 | 200 |
+| GHCR 이미지 복원 | HTTP 200 | 롤아웃 성공 |
+
+초기 기준의 CI Dockerfile을 사용했다. Frontend는 CI의 컨텍스트 준비 규칙을 수동 적용했다. 최신 main의 Java 캐시 개선 및 Nginx 버전 변경을 포함한 재빌드는 수행하지 않았다. ARM64 실제 구동 및 나머지 Java 서비스의 개별 빌드는 미검증이다.
+
+### inotify 사전 점검 (#510)
+
+| 설정 | 권장값 | kind Worker 실측 |
+| --- | ---: | ---: |
+| fs.inotify.max_user_instances | 512 이상 | 8192 |
+| fs.inotify.max_user_watches | 524288 이상 | 1048576 |
+
+두 항목 충족. 상향 및 재시작 불필요. 영구 적용 실험은 수행하지 않았다. 근거: [#510 사전 검증 보고](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/510#issuecomment-7508389715).
+
+### 단계별 리소스 측정
+
+핵심 서비스 연동 이후, 로컬 이미지 빌드 및 #516 반영 전 단일 시점 측정값이다.
+
+| 측정 항목 | 데이터 인프라 완료 | 애플리케이션 완료 |
+| --- | ---: | ---: |
+| 가상화 메모리 사용량 추정(GiB) | 3.00 | 4.88 |
+| 가용 메모리(GiB) | 4.76 | 2.88 |
+| 컨테이너 CPU 합계(%) | 48.34 | 86.38 |
+| 전체 4 vCPU 대비 CPU(%) | 12.09 | 21.60 |
+| 컨테이너 메모리 합계(GiB) | 4.61 | 5.93 |
+| Docker 이미지(GB) | 1.785 | 2.940 |
+| Docker 컨테이너(GB) | 1.787 | 1.787 |
+| Docker 볼륨(GB) | 6.383 | 9.828 |
+| Swap 사용량 | 1600 KiB | 49 MiB |
+
+| 컨테이너 | CPU | Memory |
+| --- | ---: | ---: |
+| Control Plane | 19.09% | 1.900GiB |
+| Worker 1 | 8.72% | 1.805GiB |
+| Worker 2 | 58.38% | 2.162GiB |
+| PostgreSQL | 0.19% | 67.16MiB |
+
+가상화 메모리 추정은 MemTotal - MemAvailable 기준이다. 컨테이너 메모리 합계와 집계 방식이 다르며 Docker 디스크 수치는 실제 SSD 점유량과 구분한다. #500에서 관측성 설치 직전의 기준값을 다시 확보해 비교한다.
+
+### 최신 Base 호환성 및 최종 결과
+
+- #516 보안 설정이 포함된 `83bd0e4` 반영 후 Server Dry-run, 앱 7개 롤아웃, 7/7 Available 및 신규 Pod Restart 0 확인.
+- MetalLB 경로의 Frontend, Menu, Auth JWKS HTTP 200.
+- 기존 데이터와 Secret 유지, RabbitMQ 신규 SecurityContext는 재적용하지 않음.
+- 검증용 포트포워딩 종료, Local 클러스터 및 데이터 인프라 유지.
+
+### 검증 범위 및 한계
+
+- ARM64 실제 구동, macOS/Linux Bash 가이드, 공통 CI 함수 호출 및 개인 이미지 Override 예시는 실행 미검증이다.
+- 브라우저 화면 렌더링 결과는 별도 확보하지 않았다.
+- 최신 Base에서 전체 업무 시나리오를 반복하지 않았다. RabbitMQ 신규 보안 설정 및 전체 환경 재구축은 미검증이다.
+- 최소·권장 사양 확정 및 전체 환경 재구축은 #501에서 수행한다.
