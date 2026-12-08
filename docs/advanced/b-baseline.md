@@ -87,6 +87,13 @@ CRITICAL·HIGH 85건의 출처:
 - 매니페스트가 단일 플랫폼(`application/vnd.docker.distribution.manifest.v2+json`)이다. 이미지 index가 아니어서 SBOM·provenance attestation이 붙어 있지 않다. ARM64용 이미지도 없다(Local kind #494의 ARM64 환경과 관련).
 - 빌드 베이스 이미지(`eclipse-temurin:21-jre-alpine`, `node:24-alpine`, `nginx:1.30.6-alpine`)를 digest 없이 태그로만 지정하고 `docker build --pull`로 빌드한다. 같은 커밋이라도 빌드 시점에 따라 베이스가 달라질 수 있다.
 
+### 2-1. CI 서명·SBOM 도입 후 (#543)
+
+- main 게시 작업에서 게시한 이미지 digest마다 cosign keyless 서명과 CycloneDX SBOM attestation을 붙인다. 하나라도 실패하면 게시 작업이 실패한다([docs/ci.md](../ci.md#이미지-서명sbomcosign-keyless--issue-543)).
+- 서명 키를 두지 않는다. 서명 주체는 `pr-ci.yml@refs/heads/main` 워크플로 identity로 고정된다.
+- 병합 후 첫 main 게시에서 서명·SBOM 개수와 `cosign verify` 결과를 실측해 이 절에 추가한다. 이전 게시 이미지(현재 prod 태그 7개)는 여전히 서명이 없다.
+- provenance(SLSA)와 베이스 이미지 digest 고정은 이번 범위에 넣지 않았다.
+
 ## 3. 워크로드 권한
 
 prod 렌더 결과 기준이다. dev도 base가 같아서 결과가 같다(dev 클러스터 조회로 확인).

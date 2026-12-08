@@ -23,10 +23,13 @@ import {
   imageSummary,
   prepareContext,
   publishImages,
+  registryDigest,
+  signRequired,
   validateImageResults,
 } from "./image-ci.mjs";
 
 const imageId = "sha256:" + "a".repeat(64);
+const registryDigestValue = "sha256:" + "e".repeat(64);
 const env = {
   GITHUB_REPOSITORY: "ktcloud-cloudnative-2026/team02-5xx",
   GITHUB_SHA: "b".repeat(40),
@@ -88,6 +91,16 @@ function commands(fixture, options = {}) {
       if (args[0] === "version" && options.engineFailure) return { status: 1 };
       if (args[0] === "build")
         return { ...ok, status: options.buildFailure ? 1 : 0 };
+      if (args[0] === "image" && args.includes("{{json .RepoDigests}}")) {
+        if (options.digestMissing) return { ...ok, stdout: "[]" };
+        const image = args.at(-1);
+        return {
+          ...ok,
+          stdout: JSON.stringify([
+            image.slice(0, image.lastIndexOf(":")) + "@" + registryDigestValue,
+          ]),
+        };
+      }
       if (args[0] === "image") {
         const inspectedId = options.changedId
           ? "sha256:" + "c".repeat(64)
@@ -106,6 +119,11 @@ function commands(fixture, options = {}) {
       if (args[0] === "login" && options.loginFailure) return { status: 1 };
       if (args[0] === "push")
         return { ...ok, status: options.pushFailure ? 1 : 0 };
+      return ok;
+    }
+    if (command === "cosign") {
+      if (args[0] === "sign" && options.signFailure) return { status: 1 };
+      if (args[0] === "attest" && options.attestFailure) return { status: 1 };
       return ok;
     }
     throw new Error("Unexpected command " + command);
@@ -929,4 +947,176 @@ test("이미지 작업은 java_ci와 같은 Gradle 캐시를 복원만 하고 Do
     /--mount=type=bind,from=gradle-ro-cache,target=\/gradle-ro-cache/,
   );
   assert.match(dockerfile, /GRADLE_RO_DEP_CACHE=\/gradle-ro-cache/);
+});
+
+const signEnv = {
+  ...env,
+  GITHUB_EVENT_NAME: "push",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_ACTOR: "lth1202",
+  GHCR_TOKEN: "unit-test-token",
+  CI_IMAGE_SIGN: "required",
+  CI_TRIVY_IMAGE: "aquasec/trivy:0.77.0@sha256:" + "d".repeat(64),
+  CI_TRIVY_CACHE: "/tmp/trivy-cache",
+};
+
+test("서명 필수 설정이면 게시한 digest에 cosign 서명과 CycloneDX SBOM을 붙인다", (t) => {
+  const f = fixture(t, ["auth", "web-frontend"]);
+  const plan = imagePlan(f.root, signEnv);
+  const mock = commands(f);
+  const published = publishImages(
+    f.root,
+    signEnv,
+    successfulReport(plan),
+    mock.execute,
+  );
+  assert.equal(published.failed, false, published.error);
+  for (const result of published.results) {
+    assert.equal(result.sign.status, "success");
+    assert.equal(result.digest, registryDigestValue);
+    const reference =
+      result.image.slice(0, result.image.lastIndexOf(":")) +
+      "@" +
+      registryDigestValue;
+    const order = [
+      mock.calls.findIndex(
+        (call) => call.args[0] === "push" && call.args[1] === result.image,
+      ),
+      mock.calls.findIndex(
+        (call) =>
+          call.args.includes("{{json .RepoDigests}}") &&
+          call.args.at(-1) === result.image,
+      ),
+      mock.calls.findIndex(
+        (call) =>
+          call.command === "cosign" &&
+          call.args.join(" ") === "sign --yes " + reference,
+      ),
+      mock.calls.findIndex(
+        (call) =>
+          call.args[0] === "run" &&
+          call.args.includes("cyclonedx") &&
+          call.args.at(-1) === result.image,
+      ),
+      mock.calls.findIndex(
+        (call) =>
+          call.command === "cosign" &&
+          call.args[0] === "attest" &&
+          call.args.includes("cyclonedx") &&
+          call.args.at(-1) === reference,
+      ),
+    ];
+    assert.ok(order.every((index) => index >= 0), JSON.stringify(order));
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+    );
+  }
+  assert.ok(
+    !mock.calls.some(
+      (call) => call.command === "cosign" && call.args.includes(signEnv.GHCR_TOKEN),
+    ),
+  );
+  assert.doesNotThrow(() =>
+    validateImageResults(plan, published.results, true, false, true),
+  );
+  const needs = needsFor(plan, published, "main");
+  assert.doesNotThrow(() =>
+    evaluateImageJobs(needs, plan, "main", { signRequired: true }),
+  );
+  const summary = imageSummary(published);
+  assert.match(summary, /서명·SBOM/);
+  assert.match(summary, new RegExp(registryDigestValue));
+  assert.doesNotMatch(imageSummary(successfulReport(plan)), /서명·SBOM/);
+});
+
+test("digest 확인·서명·SBOM 첨부 실패와 설정 누락은 게시 실패로 남기고 최종 통과를 막는다", (t) => {
+  for (const [options, overrides, reason] of [
+    [{ digestMissing: true }, {}, /digest 확인 불가/],
+    [{ signFailure: true }, {}, /이미지 서명/],
+    [{ attestFailure: true }, {}, /SBOM 첨부/],
+    [{}, { CI_TRIVY_IMAGE: "" }, /SBOM 생성 설정 누락/],
+  ]) {
+    const f = fixture(t, ["auth", "web-frontend"]);
+    const plan = imagePlan(f.root, signEnv);
+    const mock = commands(f, options);
+    const published = publishImages(
+      f.root,
+      { ...signEnv, ...overrides },
+      successfulReport(plan),
+      mock.execute,
+    );
+    assert.equal(published.failed, true);
+    assert.match(published.error, reason);
+    assert.equal(published.results[0].publish.status, "success");
+    assert.equal(published.results[0].sign.status, "failure");
+    assert.equal(published.results[1].sign.status, "not_run");
+    assert.equal(
+      mock.calls.filter((call) => call.args[0] === "push").length,
+      1,
+    );
+    assert.throws(
+      () => validateImageResults(plan, published.results, true, false, true),
+      /이미지 서명·SBOM 미완료|게시/,
+    );
+  }
+});
+
+test("서명 필수 설정에서는 서명 결과가 없는 main 게시 보고서를 최종 판정에서 거부한다", (t) => {
+  const f = fixture(t);
+  const plan = imagePlan(f.root, env);
+  const mock = commands(f);
+  const published = publishImages(
+    f.root,
+    { ...signEnv, CI_IMAGE_SIGN: "" },
+    successfulReport(plan),
+    mock.execute,
+  );
+  assert.equal(published.failed, false);
+  assert.equal(published.results[0].sign, undefined);
+  assert.ok(!mock.calls.some((call) => call.command === "cosign"));
+  assert.doesNotThrow(() =>
+    validateImageResults(plan, published.results, true),
+  );
+  assert.throws(
+    () => validateImageResults(plan, published.results, true, false, true),
+    /이미지 서명·SBOM 미완료/,
+  );
+  const needs = needsFor(plan, published, "main");
+  assert.throws(
+    () => evaluateImageJobs(needs, plan, "main", { signRequired: true }),
+    /이미지 서명·SBOM 미완료/,
+  );
+  assert.equal(signRequired({ CI_IMAGE_SIGN: "required" }), true);
+  assert.equal(signRequired({}), false);
+  assert.throws(
+    () =>
+      registryDigest(
+        () => ({ status: 0, stdout: '["other/repo@' + registryDigestValue + '"]' }),
+        "ghcr.io/x/auth:" + "b".repeat(40),
+      ),
+    /digest 확인 불가/,
+  );
+});
+
+test("워크플로는 main 게시 작업에만 OIDC 권한과 고정된 cosign을 두고 서명을 필수로 판정한다", () => {
+  const workflow = readFileSync(
+    new URL("../workflows/pr-ci.yml", import.meta.url),
+    "utf8",
+  ).replace(/\r\n/g, "\n");
+  const job = (id) =>
+    workflow.split("\n  " + id + ":")[1].split(/\n {2}(?=\S)/)[0];
+  assert.equal(workflow.match(/id-token: write/g)?.length, 1);
+  const publish = job("image_publish");
+  assert.match(publish, /id-token: write/);
+  assert.match(publish, /CI_IMAGE_SIGN: required/);
+  assert.match(
+    publish,
+    /uses: sigstore\/cosign-installer@[a-f0-9]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+cosign-release: v\d+\.\d+\.\d+/,
+  );
+  assert.ok(
+    publish.indexOf("Install cosign") < publish.indexOf("image-ci.mjs publish"),
+  );
+  assert.match(job("final"), /CI_IMAGE_SIGN: required/);
+  assert.doesNotMatch(job("image_ci"), /CI_IMAGE_SIGN|id-token/);
 });
