@@ -24,14 +24,14 @@
 | Frontend        | React, Node.js 24 LTS                    |
 | 패키지 관리     | npm                                      |
 | DB              | PostgreSQL                               |
-| DB 구성         | 서비스별 6개, dev/prod 총 12개           |
+| DB 구성         | 서비스별 6개, dev/prod 총 12개, local은 개인별 6개 |
 | DB 마이그레이션 | Flyway                                   |
 | 메시징          | RabbitMQ                                 |
 | API 문서화      | springdoc-openapi + Swagger UI           |
 | CI              | GitHub Actions                           |
-| CD              | Argo CD                                  |
+| CD              | Argo CD (dev/prod), Kustomize 직접 배포 (local) |
 | 이미지 저장소   | GHCR                                     |
-| Kubernetes      | kubeadm, dev/prod 클러스터               |
+| Kubernetes      | kubeadm (dev/prod), kind (local) |
 | 모니터링·로깅  | Prometheus, Grafana, Loki, Grafana Alloy |
 
 - 위 버전·도구를 바꾸지 않는다. (예: Java 17, Maven, yarn/pnpm, MySQL, Kafka 사용 금지)
@@ -57,7 +57,7 @@
 ## 3. DB 규칙
 
 - 서비스: Auth, Menu, Inventory, Order, Payment, Cooking — **서비스별 독립 DB**
-- dev 6개 + prod 6개 = 총 12개 (스키마 분리로 대체하지 않는다)
+- dev 6개 + prod 6개 = 총 12개, local은 개인 환경별 독립 DB 6개 (스키마 분리로 대체하지 않는다)
 - 다른 서비스의 DB에 직접 접근하지 않는다.
 - 테이블명: **복수형 snake_case** (예: `orders`, `menus`, `payments`)
 - 컬럼명: **snake_case**
@@ -144,7 +144,7 @@ AI/Codex는 **새 Issue 개발을 시작하거나 중단된 작업을 재개하�
 ## 8. Kubernetes 구조
 
 - 기존 `deploy/` 디렉터리를 사용한다.
-- **Kustomize Base + dev/prod Overlay** 구조를 사용한다.
+- **Kustomize Base + local/dev/prod Overlay** 구조를 사용한다.
 
 ```
 deploy/
@@ -157,7 +157,8 @@ deploy/
 │   ├── cooking-service/
 │   └── web-frontend/
 ├── platform/
-└── argocd/
+├── argocd/
+└── local/
 ```
 
 각 서비스 디렉터리 구조:
@@ -165,6 +166,7 @@ deploy/
 ```
 base/
 overlays/
+├── local/
 ├── dev/
 └── prod/
 ```
@@ -173,7 +175,11 @@ overlays/
 - 모든 리소스의 공통 라벨: `app`, `team: team02`
 - 이미지 태그 **`latest` 금지** (명시적 버전 태그 사용)
 - **prod에 직접 `kubectl apply` 금지**
-- 배포 경로는 항상 **Git PR → Argo CD**
+- dev/prod 배포 경로는 항상 **Git PR → Argo CD**
+- local은 Kustomize 기반 직접 배포를 허용한다.
+- local 환경의 Kubernetes 명령에는 대상 Local context를 명시한다.
+- local은 dev/prod의 데이터 및 인증 정보와 격리한다.
+- 공통 Base 변경은 환경 일원화 담당자와 사전 협의한다.
 
 ---
 
