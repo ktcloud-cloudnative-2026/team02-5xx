@@ -34,6 +34,24 @@
 - `kind-config.yaml`: 클러스터 구성 및 노드 이미지 버전 정의
 - `verification.md`: 구축 검증 및 리소스 측정 기록
 
+## 클러스터 생성 및 삭제
+
+저장소 루트에서 실행한다.
+
+### 생성
+
+```sh
+kind create cluster --config deploy/local/kind-config.yaml
+```
+
+### 삭제
+
+```sh
+kind delete cluster --name peakorder-local
+```
+
+클러스터 삭제 시 노드 내부의 데이터와 리소스도 삭제된다.
+
 ## 주의사항
 
 - Docker 내장 Kubernetes는 사용하지 않는다.
