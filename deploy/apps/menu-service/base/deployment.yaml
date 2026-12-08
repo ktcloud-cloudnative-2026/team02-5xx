@@ -18,10 +18,28 @@ spec:
     spec:
       # preStop 10초 + Spring Boot 정상 종료 단계 기본 30초 + 여유 10초 (#354).
       terminationGracePeriodSeconds: 50
+      # Issue #516: 서비스는 Kubernetes API를 쓰지 않으므로 API 토큰을 마운트하지 않는다.
+      automountServiceAccountToken: false
+      # Issue #516: non-root(이미지 USER app의 숫자 UID·GID)와 seccomp 기본 프로필을 강제한다.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: menu-service
           # Unpublished placeholder; replace before deployment. See ../README.md.
           image: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/menu:sha-REPLACE_WITH_PUBLISHED_40_CHAR_COMMIT_SHA
+          # Issue #516: 권한 상승·capabilities를 막고 루트 파일시스템을 읽기 전용으로 둔다(쓰기는 /tmp만).
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
             - name: http
               containerPort: 8080
@@ -70,3 +88,8 @@ spec:
           livenessProbe:
             tcpSocket:
               port: http
+      volumes:
+        # JVM·Tomcat 임시 파일용 쓰기 공간.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
