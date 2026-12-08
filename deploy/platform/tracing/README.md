@@ -22,7 +22,7 @@
 | 자원 | request 100m / 256Mi, limit 메모리 512Mi (dev 실측 후 조정) |
 
 - 인증 없이 클러스터 안에서만 접근한다.
-- 차트의 Service에는 Jaeger 등 쓰지 않는 포트 이름이 남을 수 있지만, Tempo는 OTLP만 수신한다.
+- 앱은 OTLP만 쓴다. Jaeger 수신(14250·14268·6831·6832)은 차트 기본값대로 함께 열린다. 차트 3.2.1은 `jaeger`를 null로 지우면 렌더가 실패한다. 클러스터 내부 전용이다.
 - `local-path`라 Pod가 노드에 묶인다. 그 노드를 내리면 Trace 저장·조회가 중단된다. 업무 요청에는 영향이 없다.
 
 ## 적용 (dev, 병합 후)
@@ -42,11 +42,13 @@
 
 ## 확인한 것 (2026-12-08, 로컬 Docker)
 
-차트 템플릿과 같은 내용의 설정으로 `grafana/tempo:3.1.1`을 실행했다(UID 10001, 읽기 전용 루트 파일 시스템, capability 제거, 메모리 512Mi).
+차트 템플릿을 보고 손으로 만든 같은 내용의 설정으로 `grafana/tempo:3.1.1`을 실행했다(UID 10001, 읽기 전용 루트 파일 시스템, capability 제거, 메모리 512Mi).
 
 - 기동 후 `/ready` 정상
 - OTLP/HTTP 시험 Trace와 Spring Boot 4.1.2 시험 앱의 Trace 저장·조회
 - 컨테이너 재시작 후에도 조회·검색 가능
 - 메모리 약 20~28MiB (부하가 거의 없는 상태라 dev 값으로 보지 않는다)
 
-확인하지 못한 것: `helm template` 렌더 결과, dev 적용, 실제 부하에서의 자원·디스크 사용량, Grafana 데이터 소스 연결.
+- `helm template`(tempo 3.2.1 + 이 values)과 server dry-run은 리뷰에서 dev 컨트롤 플레인으로 확인(#554, `jaeger: null` 제거 조건)
+
+확인하지 못한 것: dev 적용, 실제 부하에서의 자원·디스크 사용량, Grafana 데이터 소스 연결.

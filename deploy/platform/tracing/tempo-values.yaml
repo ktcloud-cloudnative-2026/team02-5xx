@@ -1,5 +1,5 @@
 # dev Tempo values (#552, ADR 0002) — grafana-community/tempo 3.2.1 (deploy/argocd/dev/tracing.yaml에서 버전 고정)
-# 목표: Pod 1개, filesystem 저장, 보관 3일, OTLP만 수신, 외부 노출 없음
+# 목표: Pod 1개, filesystem 저장, 보관 3일, 앱은 OTLP로 전송, 외부 노출 없음
 fullnameOverride: tempo
 replicas: 1
 
@@ -18,8 +18,8 @@ tempo:
     readOnlyRootFilesystem: true
     capabilities:
       drop: [ALL]
+  # Jaeger 수신은 차트 기본값을 그대로 둔다: 차트 3.2.1의 _ports.tpl이 jaeger.protocols를 조건 없이 참조해 null로 지우면 렌더가 실패한다.
   receivers:
-    jaeger: null                 # 차트 기본값의 Jaeger 수신을 끔
     otlp:
       protocols:
         grpc:
