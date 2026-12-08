@@ -36,6 +36,57 @@
 
 실제 환경 구축 및 리소스 측정 후 확정한다.
 
+### Linux 커널 사전 점검 — inotify
+
+WSL2 및 Linux VM에서 심화 인프라를 추가하기 전에 inotify 한도를 확인한다.
+[#510 사전 검증](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/510#issuecomment-7508389715)에서는 WSL 기반 3노드 kind의 Istio CNI 설치 중 `too many open files` 오류가 발생했으며 다음 값으로 해결했다. 기본 kind의 필수 최소 사양이 아니라 사전 점검 권장값이다.
+
+| 설정 | 권장값 |
+| --- | ---: |
+| `fs.inotify.max_user_instances` | 512 이상 |
+| `fs.inotify.max_user_watches` | 524288 이상 |
+
+Docker Engine이 실행되는 Linux 환경에서 확인한다.
+
+```bash
+sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches
+```
+
+권장값보다 낮은 항목만 상향한다. 기존의 더 높은 값은 유지한다.
+
+```bash
+if [ "$(sysctl -n fs.inotify.max_user_instances)" -lt 512 ]; then
+    sudo sysctl -w fs.inotify.max_user_instances=512
+fi
+if [ "$(sysctl -n fs.inotify.max_user_watches)" -lt 524288 ]; then
+    sudo sysctl -w fs.inotify.max_user_watches=524288
+fi
+```
+
+영구 적용은 systemd 기반 Linux에서 `sudoedit /etc/sysctl.d/99-peakorder-local.conf`로 설정 파일을 작성한다. 상향이 필요한 항목만 기록하고 기존 설정과 충돌하지 않는지 확인한다. 두 항목 모두 상향이 필요한 경우의 예시:
+
+```ini
+fs.inotify.max_user_instances=512
+fs.inotify.max_user_watches=524288
+```
+
+```bash
+sudo sysctl -p /etc/sysctl.d/99-peakorder-local.conf
+```
+
+- Linux: Docker Engine이 실행되는 호스트에 적용한다.
+- macOS Lima: macOS 호스트가 아닌 Docker Engine이 실행되는 Linux VM에 적용한다.
+- Windows WSL2: Docker Engine이 사용하는 Linux 커널을 대상으로 한다. systemd 기반 사용자 배포판에서는 해당 배포판 시작 시 sysctl 설정이 로드된다. Docker Desktop 사용 시 사용자 배포판 설정이 실제 Docker Engine 환경에 반영되는지 별도로 확인한다. Docker Desktop 내부 배포판의 파일 변경을 영구 적용 방법으로 가정하지 않는다.
+
+VM 또는 WSL 재시작 후 같은 `sysctl` 명령으로 실제 값을 확인한다. Docker Desktop 사용 시 PowerShell에서 다음 명령으로도 확인할 수 있다(해당 배포판 및 kind 노드가 존재하는 경우).
+
+```powershell
+wsl -d docker-desktop -u root -- sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches
+docker exec peakorder-local-worker sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches
+```
+
+재시작 후 설정이 유지되지 않으면 해당 VM/WSL의 설정 로드 방식을 확인한다. 실행 중인 클러스터를 재시작할 필요는 없다. Istio 설치는 별도 이슈 #510의 범위다.
+
 ## 공통 설정 파일
 
 - `kind-config.yaml`: 클러스터 구성 및 노드 이미지 버전 정의
@@ -47,6 +98,8 @@
 - `postgresql-endpointslice.example.yaml`: 개인별 PostgreSQL IP 연결 설정 양식
 - `postgresql-init.sql`: Local 전용 DB 및 사용자 초기화 SQL
 - `../platform/local/rabbitmq/kustomization.yaml`: RabbitMQ Local 배포 진입점
+- `apps/kustomization.yaml`: 전체 애플리케이션 Local 배포 진입점
+- `../components/jwt-local/kustomization.yaml`: Local JWT 설정
 
 ## 클러스터 생성 및 삭제
 
@@ -547,6 +600,234 @@ PostgreSQL 컨테이너의 kind 네트워크 연결 상태와 IP를 확인하고
 Local PostgreSQL 및 RabbitMQ는 단일 인스턴스 구성으로,
 데이터베이스 및 메시지 브로커 이중화를 제공하지 않는다.
 
+## 애플리케이션 배포
+
+클러스터, 네트워크 및 데이터 인프라 구성 완료 후 저장소 루트에서 진행한다. `kubectl --context kind-peakorder-local get nodes`로 대상 클러스터와 3개 노드의 Ready 상태를 확인한다.
+
+### 구성
+
+| 항목 | 설정 |
+| --- | --- |
+| 애플리케이션 | Auth, Menu, Inventory, Order, Payment, Cooking, Web Frontend |
+| 통합 진입점 | `deploy/local/apps` |
+| 서비스별 Overlay | `deploy/apps/<서비스>/overlays/local` |
+| JWT Component | `deploy/components/jwt-local` |
+| 초기 Replica / HPA | 각 1개 / 미사용 |
+| 백엔드 Request / Limit | 100m·384Mi / 1 CPU·768Mi |
+| Frontend Request / Limit | 25m·32Mi / 250m·128Mi |
+| HikariCP 최대 / 최소 유휴 | 4 / 1 |
+| JWT Issuer / Allowed Origin | `http://localhost:8080` |
+| JWT Audience | `peakorder-api-local` |
+| JWT Key ID | `peakorder-local-key` |
+
+기존 Base를 재사용하고 Local의 불필요한 Replica 고정은 피한다. 이미지 태그는 Prod 기준으로 명시하며 환경 일원화 작업 이후 공통 관리 기준을 따른다.
+
+### 이미지 준비
+
+비공개 GHCR 접근이 필요한 경우 `read:packages` 권한의 토큰을 `docker login ghcr.io`의 대화형 비밀번호 입력으로 제공한다. 토큰을 명령 인자 또는 Git에 기록하지 않는다.
+
+```sh
+kubectl kustomize deploy/local/apps
+```
+
+렌더링된 Deployment의 이미지 7개를 확인한다. 실제 이미지 전체 이름과 태그를 `IMAGE`에 대입하여 아키텍처 확인, pull 및 kind 로드를 수행한다.
+
+```sh
+docker buildx imagetools inspect IMAGE
+docker pull IMAGE
+kind load docker-image IMAGE --name peakorder-local
+```
+
+각 명령 성공 후 다음 명령을 실행한다. Windows에서 kind가 PATH에 없다면 설치된 kind.exe의 실제 경로를 사용한다. #499 당시 GHCR 이미지 7개는 AMD64 단일 아키텍처였으며 ARM64 미지원 이미지는 아래 로컬 빌드로 대체한다. AMD64 에뮬레이션은 기본 방식으로 삼지 않는다.
+
+### 로컬 이미지 빌드 및 반영
+
+기존 CI의 Java/React Dockerfile 및 컨텍스트 준비 함수를 재사용한다. Node.js, Git, Docker가 필요하다. 컨텍스트는 Git 추적 파일로 구성되므로 새 소스는 먼저 Git 추적 대상으로 등록한다. 실제 Secret·개인 환경 파일을 추적 대상으로 등록하지 않는다.
+
+PowerShell 예시(서비스명과 고유 이미지 태그를 변경하여 재사용):
+
+```powershell
+$service = 'web-frontend' # 백엔드 예: menu-service
+$image = "peakorder/${service}:local-dev-01"
+$context = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$dockerfile = 'java.Dockerfile'
+if ($service -eq 'web-frontend') { $dockerfile = 'react.Dockerfile' }
+try {
+    New-Item -ItemType Directory -Path $context | Out-Null
+    node --input-type=module -e "import {prepareContext,executeCommand} from './.github/ci/image-ci.mjs'; import {realpathSync} from 'node:fs'; const [s,c]=process.argv.slice(1); prepareContext(realpathSync(process.cwd()),{path:'services/'+s,kind:s==='web-frontend'?'node':'java'},c,executeCommand)" $service $context
+    if ($LASTEXITCODE -ne 0) { throw 'Context preparation failed' }
+    docker build -f ".github/ci/docker/$dockerfile" -t $image $context
+    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+    docker image inspect $image --format '{{.Os}}/{{.Architecture}}'
+    if ($LASTEXITCODE -ne 0) { throw 'Inspect failed' }
+    kind load docker-image $image --name peakorder-local
+    if ($LASTEXITCODE -ne 0) { throw 'Load failed' }
+} finally {
+    if (Test-Path $context) { Remove-Item -LiteralPath $context -Recurse -Force }
+}
+```
+
+Bash 예시(Linux, WSL, macOS Lima에서 Docker CLI 연결 환경):
+
+```bash
+(
+    set -e
+    service=web-frontend
+    image="peakorder/${service}:local-dev-01"
+    context=$(mktemp -d)
+    trap 'rm -rf "$context"' EXIT
+    dockerfile=java.Dockerfile
+    if [ "$service" = web-frontend ]; then dockerfile=react.Dockerfile; fi
+    node --input-type=module -e "import {prepareContext,executeCommand} from './.github/ci/image-ci.mjs'; import {realpathSync} from 'node:fs'; const [s,c]=process.argv.slice(1); prepareContext(realpathSync(process.cwd()),{path:'services/'+s,kind:s==='web-frontend'?'node':'java'},c,executeCommand)" "$service" "$context"
+    docker build -f ".github/ci/docker/$dockerfile" -t "$image" "$context"
+    docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}'
+    kind load docker-image "$image" --name peakorder-local
+)
+```
+
+CI의 `prepareContext`는 공통 `.dockerignore`와 Frontend용 `ci-nginx.conf`를 추가한다. 출력된 이미지 아키텍처가 kind 노드와 일치하는지 확인한다. 위 함수 호출 방식은 현재 CI 소스 기반 가이드이며 #499 실제 검증은 동일한 컨텍스트 규칙의 수동 복사를 사용했다(최초 Java 빌드는 서비스 디렉터리를 직접 사용).
+
+실행 중인 Deployment에 개발 이미지를 반영하는 예시:
+
+```sh
+kubectl --context kind-peakorder-local -n peakorder set image deployment/web-frontend web-frontend=peakorder/web-frontend:local-dev-01
+kubectl --context kind-peakorder-local -n peakorder rollout status deployment/web-frontend --timeout=180s
+```
+
+빌드마다 새 태그를 사용하고 실제 HTTP 응답을 확인한다. Gateway Endpoint 반영에 지연이 있을 수 있으므로 롤아웃 직후 일시적 오류는 재조회한다. 기존 이미지 복원은 아래 통합 Overlay 적용으로 수행한다(지원 아키텍처 확인 필요).
+
+ARM64 신규 환경 등에서 미지원 GHCR 이미지를 대체할 경우 `deploy/local/.local-image-overrides/kustomization.yaml`에 개인용 이미지 Override를 구성한다. 예시는 Frontend 한 개이며, 미지원 이미지 모두를 실제 빌드한 태그로 지정한다. GHCR 이미지 이름은 각 Local Overlay의 `images.name`을 기준으로 한다. 개인용 설정은 커밋하지 않는다.
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../apps
+images:
+  - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/web-frontend
+    newName: peakorder/web-frontend
+    newTag: local-dev-01
+```
+
+```sh
+kubectl kustomize deploy/local/.local-image-overrides
+kubectl --context kind-peakorder-local apply --dry-run=server -k deploy/local/.local-image-overrides
+kubectl --context kind-peakorder-local apply -k deploy/local/.local-image-overrides
+```
+
+렌더링에서 모든 미지원 이미지가 대체됐는지 확인한다. ARM64 실환경 및 개인 Override 절차는 미검증 상태다.
+
+### Auth 전용 Secret
+
+DB 6개 및 RabbitMQ Secret 외에 Auth Secret 2개가 필요하다. 기존 Secret이 있는 환경에서는 덮어쓰지 않는다. Local 전용 RSA 2048비트 키를 임시 디렉터리에 생성한다. Windows는 OpenSSL이 PATH에 없을 경우 Git for Windows의 `usr/bin/openssl.exe`를 사용할 수 있다.
+
+PowerShell:
+
+```powershell
+$openssl = (Get-Command openssl -ErrorAction SilentlyContinue).Source
+if (!$openssl) {
+    $openssl = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'usr/bin/openssl.exe'
+}
+if (!(Test-Path $openssl)) { throw 'OpenSSL not found' }
+$keyDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+try {
+    New-Item -ItemType Directory -Path $keyDir | Out-Null
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$keyDir/private-key.pem"
+    if ($LASTEXITCODE -ne 0) { throw 'Key generation failed' }
+    & $openssl pkey -in "$keyDir/private-key.pem" -check -noout
+    if ($LASTEXITCODE -ne 0) { throw 'Key validation failed' }
+    & $openssl pkey -in "$keyDir/private-key.pem" -pubout -out "$keyDir/public-key.pem"
+    if ($LASTEXITCODE -ne 0) { throw 'Public key extraction failed' }
+    kubectl --context kind-peakorder-local -n peakorder create secret generic auth-service-jwt `
+        --from-file="private-key.pem=$keyDir/private-key.pem" `
+        --from-file="public-key.pem=$keyDir/public-key.pem"
+    if ($LASTEXITCODE -ne 0) { throw 'JWT Secret creation failed' }
+} finally {
+    if (Test-Path $keyDir) { Remove-Item -LiteralPath $keyDir -Recurse -Force }
+}
+```
+
+Bash:
+
+```bash
+(
+    set -e
+    umask 077
+    key_dir=$(mktemp -d)
+    trap 'rm -rf "$key_dir"' EXIT
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key_dir/private-key.pem"
+    openssl pkey -in "$key_dir/private-key.pem" -check -noout
+    openssl pkey -in "$key_dir/private-key.pem" -pubout -out "$key_dir/public-key.pem"
+    kubectl --context kind-peakorder-local -n peakorder create secret generic auth-service-jwt \
+        --from-file="private-key.pem=$key_dir/private-key.pem" \
+        --from-file="public-key.pem=$key_dir/public-key.pem"
+)
+```
+
+Runtime Secret 및 라벨(공통):
+
+```sh
+kubectl --context kind-peakorder-local -n peakorder create secret generic auth-service-runtime --from-literal=issuer=http://localhost:8080 --from-literal=audience=peakorder-api-local --from-literal=key-id=peakorder-local-key --from-literal=allowed-origins=http://localhost:8080
+kubectl --context kind-peakorder-local -n peakorder label secret auth-service-jwt auth-service-runtime app=auth-service team=team02
+kubectl --context kind-peakorder-local -n peakorder get secrets
+```
+
+Issuer·Audience는 JWT Component와 일치해야 한다. 필요한 Secret 9개 및 각 생성 성공을 확인한다. 실제 키·비밀번호·토큰은 Git에 저장하거나 출력하지 않는다.
+
+### 배포 및 초기 데이터
+
+```sh
+kubectl kustomize deploy/local/apps
+kubectl --context kind-peakorder-local apply --dry-run=server -k deploy/local/apps
+kubectl --context kind-peakorder-local apply -k deploy/local/apps
+kubectl --context kind-peakorder-local -n peakorder get deployments
+kubectl --context kind-peakorder-local -n peakorder get pods -o wide
+```
+
+각 명령 성공 후 다음 명령을 실행한다. ARM64 Override 사용 시 진입점을 개인용 Kustomization으로 대체한다. 7개 Deployment가 1/1 Available인지 확인하고 백엔드 로그의 DB 연결 및 Flyway 마이그레이션 성공을 확인한다.
+
+Flyway 완료 후 비어 있는 Local DB에 Menu, Inventory 순으로 Seed를 한 번만 적용한다. 기존 데이터가 있으면 실행하지 않는다.
+
+```sh
+docker cp services/menu-service/scripts/local/seed-menu-local.sql peakorder-local-postgres:/tmp/seed-menu-local.sql
+docker exec peakorder-local-postgres psql -X -U menu_local_user -d menu_local -v ON_ERROR_STOP=1 -f /tmp/seed-menu-local.sql
+docker exec peakorder-local-postgres rm -f /tmp/seed-menu-local.sql
+docker cp services/inventory-service/scripts/local/seed-inventory-local.sql peakorder-local-postgres:/tmp/seed-inventory-local.sql
+docker exec peakorder-local-postgres psql -X -U inventory_local_user -d inventory_local -v ON_ERROR_STOP=1 -f /tmp/seed-inventory-local.sql
+docker exec peakorder-local-postgres rm -f /tmp/seed-inventory-local.sql
+```
+
+초기 기준은 카테고리 4개, 메뉴 12개, 옵션 20개, 판매 중/중지/숨김 8/2/2, 재고 10개(품절 1개, 저재고 2개로 품절 포함)이다. 재고 Seed는 Menu Seed의 메뉴 ID에 의존한다.
+
+### 기본 연동 및 유지보수
+
+호스트 접근 절차로 포트포워딩을 시작하고 `http://localhost:8080`에서 회원가입·로그인한다. 약관은 TERMS, PRIVACY 모두 `demo-v1`이다. Local 전용 이메일과 비밀번호로 고객과 별도 관리자 계정을 생성한다. 관리자 계정은 Local Auth DB에서 역할만 변경한다.
+
+```sh
+docker exec -it peakorder-local-postgres psql -X -U auth_local_user -d auth_local
+```
+
+```sql
+UPDATE users
+SET role = 'STORE_ADMIN', updated_at = CURRENT_TIMESTAMP
+WHERE email = 'local-admin@example.com'
+  AND role = 'CUSTOMER'
+  AND current_database() = 'auth_local'
+RETURNING id, email, role, status;
+```
+
+이메일은 본인이 생성한 Local 관리자 계정으로 바꾼다. `UPDATE 1`을 확인한 후 재로그인한다. 고객 계정은 CUSTOMER로 유지한다. `\q`로 psql을 종료한다.
+
+기본 검증은 Frontend·공개 조회·JWKS 200, 보호 API 비인증 401, 고객의 관리자 접근 403, 관리자의 관리자 접근 200 및 정상 주문 한 건의 결제·재고 차감·조리 완료다. 검증 후 포트포워딩을 종료하고 테스트 인증 변수를 제거한다.
+
+Windows Docker Desktop 호스트에서는 MetalLB IP 직접 접근이 제한될 수 있다. 공통 호스트 접근은 포트포워딩으로 유지하고 실제 MetalLB 동작은 kind 노드 내부에서 확인한다.
+
+```sh
+docker exec peakorder-local-worker curl -fsS http://LOADBALANCER_IP/
+```
+
+`LOADBALANCER_IP`는 실제 Gateway IP로 바꾼다. 환경 재개 시 Docker, 노드, PostgreSQL 컨테이너, RabbitMQ 및 Deployment 상태를 확인한다. PostgreSQL IP 변경 시 EndpointSlice를 갱신한다. 코드나 공통 배포 설정 변경 후에는 변경 내용을 확인하고 적절한 Local Overlay를 재적용한다. 기존 DB에 초기화 SQL 또는 Seed를 반복 적용하지 않는다.
+
 ## 주의사항
 
 - Docker 내장 Kubernetes는 사용하지 않는다.
@@ -561,3 +842,4 @@ Local PostgreSQL 및 RabbitMQ는 단일 인스턴스 구성으로,
 - #496 Local kind 클러스터 설정 및 버전 관리
 - #497 Local 네트워크 인프라 구축
 - #498 Local 스토리지 및 데이터 인프라 구축
+- #499 Local 애플리케이션 배포 구성

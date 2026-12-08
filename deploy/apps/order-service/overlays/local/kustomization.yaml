@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+components:
+  - ../../../../components/jwt-local
+patches:
+  - path: hikari-patch.yaml
+images:
+  - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/order
+    newTag: sha-7ba14a6f2b4dcb929cfdccfbd360556f6741d8c3
