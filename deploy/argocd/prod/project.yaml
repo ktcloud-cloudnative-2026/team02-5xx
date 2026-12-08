@@ -29,6 +29,18 @@ spec:
       kind: Deployment
     - group: ""
       kind: Service
+    # 서비스별 ServiceAccount(서비스 신원)와 Istio 메시 설정(mTLS·접근 제어·트래픽 정책)용으로 허용한다(#510, 12/8).
+    # 허용만 할 뿐, 매니페스트는 메시 작업 PR로 들어온다. Istio 설치(istio-system·CRD·webhook)는 이 프로젝트 범위가 아니다.
+    - group: ""
+      kind: ServiceAccount
+    - group: security.istio.io
+      kind: PeerAuthentication
+    - group: security.istio.io
+      kind: AuthorizationPolicy
+    - group: networking.istio.io
+      kind: DestinationRule
+    - group: networking.istio.io
+      kind: VirtualService
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
     - group: gateway.envoyproxy.io
