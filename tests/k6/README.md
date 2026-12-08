@@ -57,9 +57,36 @@ k6 run --out csv=normal.csv tests/k6/normal.js
 
 CSV에는 요청별 시각이 남아 구간별로 나눠 볼 수 있다. 결과 파일은 커밋하지 않는다.
 
-## 장애 시험 조건 (시나리오는 이중화 작업에서 추가)
+## 장애 시험 조건 
 
 - 실행 시간 10분(`DURATION=10m`), 장애는 **시작 2분 뒤**에 넣는다.
 - 개선 전과 후에 같은 발생량·같은 시점을 쓴다.
 - 요약의 `dropped_iterations`가 0이 아니면 부하가 설정만큼 나가지 않은 것이므로 함께 기록한다.
 - 주문 요청은 표본이 적어, 장애 구간의 실패 수는 메뉴 조회를 주로 본다.
+
+### 장애 시험 절차 (이중화, #544)
+
+명령은 dev CP에서 실행한다. 노드 장애는 강사님 확인에 따라 VM은 끄지 않고 node만 내린다.
+
+#### 공통 순서
+1. `restock.sh`로 재고를 확인·보충한다.
+2. 직전 기록: `kubectl get pods -n peakorder -o wide`, `kubectl get pods -n envoy-gateway-system -o wide`, `kubectl top pods -n peakorder`, `kubectl top nodes`, `kubectl get hpa -n peakorder`
+3. k6를 10분으로 실행한다: `DURATION=10m k6 run --out csv=fault-<종류>.csv tests/k6/normal.js`
+4. 시작 2분 뒤 `date`로 장애 직전 시각을 찍고 장애를 넣는다.
+5. 끝나면 2번과 같은 명령으로 직후 기록을 남기고, 복구 후 Pod가 노드별로 몇 개인지 적는다.
+
+#### 장애 종류
+| 종류 | 대상 | 넣는 방법 | 되돌리기 |
+|---|---|---|---|
+| Pod 삭제 | order 또는 payment (부하 중에도 1개로 남는 서비스) | `kubectl delete pod -n peakorder <Pod 이름>` | 자동 재생성 |
+| Worker 노드 | Envoy·MetalLB가 없는 worker | `kubectl drain <노드> --ignore-daemonsets --delete-emptydir-data` 또는 해당 노드에서 `sudo systemctl stop kubelet` | `kubectl uncordon <노드>` 또는 `sudo systemctl start kubelet` |
+| Envoy Proxy | envoy-gateway-system의 proxy Pod | `kubectl delete pod -n envoy-gateway-system <Pod 이름>` | 자동 재생성 |
+| CoreDNS | kube-system의 coredns Pod 1개 | `kubectl delete pod -n kube-system <Pod 이름>` | 자동 재생성 |
+| MetalLB IP 노드 | IP를 광고하는 노드 | Worker 노드와 같은 방법 | Worker 노드와 같은 방법 |
+
+#### 주의
+- 장애 전에 Envoy Proxy 노드와 MetalLB 광고 노드를 먼저 기록한다. 두 개가 같은 노드에 있으면 결과가 섞이므로, Worker 노드 시험은 그 노드가 아닌 쪽으로 한다.
+- menu는 부하 중 HPA로 3개까지 늘어나서 Pod 삭제 영향이 잘 안 보인다.
+- CoreDNS는 Java가 DNS 결과를 잠시 캐시해서 실패가 늦게 보일 수 있으니 장애 후 3분 이상 본다.
+- kubelet만 멈추면 그 노드의 컨테이너가 계속 살아 있을 수 있다. 어떤 방법을 썼는지 기록에 남긴다.
+- 노드는 NotReady가 된 뒤 기본 약 5분이 지나야 Pod가 다른 노드로 옮겨진다. 10분 안에 보이도록 장애는 2분에 넣는다.
