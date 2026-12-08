@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -125,6 +126,15 @@ function inspectImage(execute, image) {
   return id;
 }
 
+// Issue #520: java_ci가 저장한 Gradle 의존성 캐시(복원만 함)를 Java 이미지 빌드에 읽기 전용으로 넘긴다.
+// 캐시가 없으면 인자를 붙이지 않아 Dockerfile의 빈 단계로 지금처럼 내려받는다.
+export function gradleCacheArgs(env, kind) {
+  const caches = env.CI_GRADLE_RO_CACHE;
+  if (kind !== "java" || !caches || !existsSync(join(caches, "modules-2")))
+    return [];
+  return ["--build-context", "gradle-ro-cache=" + caches];
+}
+
 export function prepareContext(root, service, destination, execute) {
   const tracked = requireSuccess(
     execute("git", ["ls-files", "-z", "--", service.path + "/"], {
@@ -221,6 +231,7 @@ export function checkImages(
             `org.opencontainers.image.revision=${env.GITHUB_SHA}`,
             "--tag",
             result.image,
+            ...gradleCacheArgs(env, result.kind),
             context,
           ]),
           "이미지 빌드",

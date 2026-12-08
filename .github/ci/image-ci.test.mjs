@@ -17,6 +17,7 @@ import { runInNewContext } from "node:vm";
 import {
   checkImages,
   evaluateImageJobs,
+  gradleCacheArgs,
   imagePlan,
   imageSummary,
   prepareContext,
@@ -680,4 +681,63 @@ test("현재 이미지 CI는 Docker 빌드·게시만 연결하며 별도 보안
   );
   assert.equal(Object.hasOwn(report.results[0], "scan"), false);
   assert.doesNotMatch(imageSummary(report), /Trivy|보안 검사/);
+});
+
+// Issue #520: java_ci의 Gradle 의존성 캐시를 Java 이미지 빌드에 읽기 전용으로 넘긴다.
+test("Gradle 캐시가 있으면 Java 이미지 빌드에만 읽기 전용 빌드 컨텍스트를 붙인다", (t) => {
+  const f = fixture(t, ["auth", "web-frontend"]);
+  const caches = join(f.root, "gradle-caches");
+  assert.deepEqual(gradleCacheArgs({ CI_GRADLE_RO_CACHE: caches }, "java"), []);
+  mkdirSync(join(caches, "modules-2"), { recursive: true });
+  assert.deepEqual(gradleCacheArgs({ CI_GRADLE_RO_CACHE: caches }, "java"), [
+    "--build-context",
+    "gradle-ro-cache=" + caches,
+  ]);
+  assert.deepEqual(gradleCacheArgs({ CI_GRADLE_RO_CACHE: caches }, "node"), []);
+  assert.deepEqual(gradleCacheArgs({}, "java"), []);
+
+  const mock = commands(f);
+  const report = checkImages(
+    f.root,
+    { ...env, CI_GRADLE_RO_CACHE: caches },
+    mock.execute,
+  );
+  assert.equal(report.failed, false);
+  const builds = mock.calls.filter((call) => call.args[0] === "build");
+  const java = builds.find((call) => call.args.includes(report.results[0].image));
+  const node = builds.find((call) => call.args.includes(report.results[1].image));
+  assert.ok(java.args.includes("gradle-ro-cache=" + caches));
+  assert.ok(!node.args.includes("--build-context"));
+  // 빌드 컨텍스트 경로는 항상 마지막 인자로 유지한다.
+  assert.equal(java.args.at(-1), node.args.at(-1).replace("web-frontend", "auth"));
+});
+
+test("이미지 작업은 java_ci와 같은 Gradle 캐시를 복원만 하고 Dockerfile은 캐시 없이도 빌드된다", () => {
+  const workflow = readFileSync(
+    new URL("../workflows/pr-ci.yml", import.meta.url),
+    "utf8",
+  ).replace(/\r\n/g, "\n");
+  const jobOf = (id) =>
+    workflow.split("\n  " + id + ":")[1].split(/\n {2}(?=\S)/)[0];
+  const cacheBlock = (job, step) =>
+    job.split("- name: " + step)[1].split("\n\n")[0].split("with:")[1];
+  const saved = cacheBlock(jobOf("java_ci"), "Restore Gradle dependency cache");
+  for (const id of ["image_ci", "image_publish"]) {
+    const job = jobOf(id);
+    assert.match(job, /CI_GRADLE_RO_CACHE=\$HOME\/\.gradle\/caches/);
+    const step = "Restore Gradle dependency cache for image builds";
+    assert.match(job, /uses: actions\/cache\/restore@[a-f0-9]{40} # v/);
+    assert.equal(cacheBlock(job, step), saved);
+    assert.ok(job.indexOf(step) < job.indexOf("image-ci.mjs check"));
+  }
+  const dockerfile = readFileSync(
+    new URL("./docker/java.Dockerfile", import.meta.url),
+    "utf8",
+  );
+  assert.match(dockerfile, /^FROM scratch AS gradle-ro-cache$/m);
+  assert.match(
+    dockerfile,
+    /--mount=type=bind,from=gradle-ro-cache,target=\/gradle-ro-cache/,
+  );
+  assert.match(dockerfile, /GRADLE_RO_DEP_CACHE=\/gradle-ro-cache/);
 });
