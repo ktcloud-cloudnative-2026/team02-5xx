@@ -69,11 +69,12 @@ CSV에는 요청별 시각이 남아 구간별로 나눠 볼 수 있다. 결과 
 명령은 dev CP에서 실행한다. 노드 장애는 강사님 확인에 따라 VM은 끄지 않고 node만 내린다.
 
 #### 공통 순서
-1. `restock.sh`로 재고를 확인·보충한다.
-2. 직전 기록: `kubectl get pods -n peakorder -o wide`, `kubectl get pods -n envoy-gateway-system -o wide`, `kubectl top pods -n peakorder`, `kubectl top nodes`, `kubectl get hpa -n peakorder`
-3. k6를 10분으로 실행한다: `DURATION=10m k6 run --out csv=fault-<종류>.csv tests/k6/normal.js`
-4. 시작 2분 뒤 `date`로 장애 직전 시각을 찍고 장애를 넣는다.
-5. 끝나면 2번과 같은 명령으로 직후 기록을 남기고, 복구 후 Pod가 노드별로 몇 개인지 적는다.
+1. `restock.sh`로 재고를 확인·보충한다. 장애 시험은 주문이 10분에 약 200건 나가므로 `TARGET`을 그만큼 잡는다.
+2. `kubectl get hpa -n peakorder`로 모든 HPA의 REPLICAS가 1로 돌아왔는지 확인한다. 직전 부하로 늘어난 Pod가 남아 있으면 줄어들 때까지 기다린다.
+3. 직전 기록: `kubectl get pods -n peakorder -o wide`, `kubectl get pods -n envoy-gateway-system -o wide`, `kubectl top pods -n peakorder`, `kubectl top nodes`, `kubectl get hpa -n peakorder`
+4. k6를 10분으로 실행한다. 주문 표본을 늘리기 위해 주문은 분당 20건으로 하고, 개선 전후에 같은 값을 쓴다: `DURATION=10m ORDER_PER_MIN=20 k6 run --out csv=fault-<종류>.csv tests/k6/normal.js`
+5. 시작 2분 뒤 `date`로 장애 직전 시각을 찍고 장애를 넣는다.
+6. 끝나면 3번과 같은 명령으로 직후 기록을 남기고, 복구 후 Pod가 노드별로 몇 개인지 적는다.
 
 #### 장애 종류
 | 종류 | 대상 | 넣는 방법 | 되돌리기 |
