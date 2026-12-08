@@ -64,6 +64,13 @@ kubectl apply -k dev/network-policies
 - Kubernetes NetworkPolicy는 대상 Pod가 실행 중인 **같은 노드에서 오는 트래픽**을 차단하는 수단이 아닙니다([공식 문서](https://kubernetes.io/docs/concepts/services-networking/network-policies/#what-you-cant-do-with-network-policies-at-least-not-yet)). 노드 접근 권한 관리가 함께 필요합니다.
 - 모니터링은 앱 포트 8080과 RabbitMQ 지표 포트 15692만 허용합니다(#197). RabbitMQ 5672에는 모니터링이 접근할 수 없습니다.
 
+### metrics-server (`base/metrics-server/`) — #508
+
+HPA와 `kubectl top`이 쓰는 리소스 사용량 API입니다. 공식 v0.9.1 매니페스트를 그대로 보관하고, kubeadm kubelet 인증서 때문에 `--kubelet-insecure-tls`만 patch로 더합니다.
+
+- dev: 같은 설정이 이미 직접 설치돼 있습니다. `dev/metrics-server`는 그 설치를 Git에 남긴 진입점입니다(라벨 `app`·`team`만 추가됨).
+- prod: Argo CD `metrics-server-prod`(프로젝트 `platform-prod`)로 수동 Sync합니다. 확인: `kubectl top nodes`.
+
 ## 5. 확인
 ```bash
 kubectl get pod -n peakorder   # rabbitmq-0, redis-0 Running

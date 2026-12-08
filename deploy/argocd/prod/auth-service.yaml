@@ -18,3 +18,15 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: peakorder
+  # #508: prod HPA가 Pod 수를 정할 때 Sync가 Git의 replicas로 되돌리지 않게 한다(dev와 같은 방식).
+  # 이 Deployment의 /spec/replicas만 무시하며, ignoreDifferences만으로는 Sync가 replicas를 덮어쓰므로 RespectIgnoreDifferences와 함께 쓴다.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: auth-service
+      namespace: peakorder
+      jsonPointers:
+        - /spec/replicas
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
