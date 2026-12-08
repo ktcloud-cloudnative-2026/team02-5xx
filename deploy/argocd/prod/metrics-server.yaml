@@ -1,0 +1,20 @@
+# prod metrics-server Application(#508). prod HPA와 `kubectl top`의 전제 조건이다.
+# - 다른 prod Application처럼 자동 동기화를 두지 않는다. 병합 후 Argo CD에서 수동 Sync한다.
+# - 매니페스트: deploy/platform/prod/metrics-server → base/metrics-server(v0.9.1, dev와 같은 설정)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metrics-server-prod
+  namespace: argocd
+  labels:
+    app: metrics-server
+    team: team02
+spec:
+  project: platform-prod
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/prod/metrics-server
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system

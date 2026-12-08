@@ -1,0 +1,22 @@
+# metrics-server dev·prod 공통 구성(#508). HPA와 `kubectl top`이 쓰는 리소스 사용량 API를 제공한다.
+# - 공식 매니페스트(components.yaml)는 그대로 두고, 클러스터 환경에 필요한 설정만 patch로 더한다.
+# - --kubelet-insecure-tls: kubeadm 클러스터 kubelet 인증서가 노드 IP를 담지 않아 필요하다. dev 현재 설치와 같은 설정이다.
+# - 진입점: dev/metrics-server(dev 현재 설치 기록, 직접 적용), prod/metrics-server(Argo CD metrics-server-prod).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - components.yaml
+labels:
+  - pairs:
+      app: metrics-server
+      team: team02
+    includeSelectors: false
+patches:
+  - target:
+      group: apps
+      kind: Deployment
+      name: metrics-server
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --kubelet-insecure-tls
