@@ -153,6 +153,17 @@ Argo CD AppProject:
 - 서비스용 AppProject는 이미 좁게 제한돼 있다. 서비스 전용 ServiceAccount를 추가하려면 `ServiceAccount`를 허용 종류에 넣어야 한다.
 - dev 자동 Sync는 `prune: false`, `selfHeal: false`다. 클러스터에서 직접 바뀐 내용이 Git 상태로 자동 복구되지 않는다.
 
+### 4-1. Pod Security Admission 적용 후 (#529)
+
+| namespace | 강제 | 경고·감사 | 근거(dev `kubectl label --dry-run=server`) |
+| --- | --- | --- | --- |
+| peakorder | restricted | restricted | #516·#527 dev 적용 후 restricted 위반 0건(적용 전에는 Pod 9개 위반) |
+| argocd | restricted | restricted | restricted 통과 |
+| monitoring | 없음 | 없음 | baseline부터 위반(node-exporter·Alloy hostPath·host namespace) |
+
+- PSA 라벨이 있는 namespace: 0 / 3 → 2 / 3(monitoring은 예외로 기록).
+- 기준선 "권한 상승 제한" 항목은 peakorder에서 Kubernetes가 강제한다. 위반 Pod는 생성 단계에서 거부된다.
+
 ## 5. 환경 일원화
 
 | 항목 | 개선 전 |
