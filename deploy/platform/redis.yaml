@@ -25,9 +25,25 @@ spec:
     metadata:
       labels: {app: redis, team: team02}
     spec:
+      # Issue #527: Kubernetes API를 쓰지 않으므로 API 토큰을 마운트하지 않는다.
+      automountServiceAccountToken: false
+      # Issue #527: 이미지는 root로 시작해 entrypoint에서 redis(999)로 바꾼다. 처음부터 999로 실행해 root·capability가 필요 없게 한다.
+      # fsGroup은 두지 않는다: 데이터 볼륨(local-path)은 777이라 999로 쓸 수 있다(RabbitMQ와 같은 기준, dev 실측: /data 777 999:0).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
           image: redis:7.4
+          # Issue #527: 권한 상승·capabilities를 막고 루트 파일시스템을 읽기 전용으로 둔다(쓰기는 데이터 볼륨과 /tmp만).
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: REDIS_PASSWORD
               valueFrom:
@@ -51,6 +67,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -121,6 +121,15 @@ prod 렌더 결과 기준이다. dev도 base가 같아서 결과가 같다(dev �
 - UID·GID는 현재 이미지 실측값(Java `app` 100/101, nginx 101/101)이다. 이미지 파일은 모두 읽기 권한이 열려 있어, 베이스 갱신으로 이미지 쪽 UID가 바뀌어도 기동에는 영향이 없다.
 - 플랫폼 워크로드(RabbitMQ·Redis)와 namespace PSA 라벨은 아직이다.
 
+### 3-2. 플랫폼 워크로드 권한 제한 후 (#527)
+
+RabbitMQ(dev·prod 공통 base)와 Redis(dev)에 서비스와 같은 기준을 적용했다.
+
+- 두 이미지는 root로 시작해 entrypoint에서 UID 999로 바꾸는 구조다. 처음부터 `runAsUser: 999`로 실행하고 `allowPrivilegeEscalation: false`·capabilities `drop: [ALL]`·`readOnlyRootFilesystem`·seccomp `RuntimeDefault`를 적용했다. API 토큰 자동 마운트도 껐다.
+- 로컬에서 같은 제한 조건으로 실행해 Redis `PONG`, RabbitMQ 기동 완료·ping 성공을 확인했다.
+- `fsGroup`은 두지 않았다. dev 데이터 볼륨(local-path)은 `777 999:0`이라 그대로 쓸 수 있다. fsGroup을 주면 kubelet이 기존 볼륨 권한을 일괄 변경해 RabbitMQ `.erlang.cookie`(400)가 그룹에 열리고 기동이 실패한다.
+- 서비스 7개(#516)와 합치면 `peakorder` Pod 9개 모두 securityContext가 적용되고 토큰 자동 마운트가 0이 된다.
+
 ## 4. 계정·권한·정책
 
 | 항목 | dev (클러스터 조회) | prod (매니페스트) |
