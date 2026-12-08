@@ -8,7 +8,10 @@ spec:
     spec:
       containers:
         - name: menu-service
-          # #402: Actuator 지원이 확인된 dev 이미지에만 HTTP probe 적용.
+          env:
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
+        # #402: Actuator 지원이 확인된 dev 이미지에만 HTTP probe 적용.
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
