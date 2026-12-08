@@ -221,6 +221,14 @@ Argo CD AppProject:
 - prod overlay는 digest가 아니라 태그를 쓴다. "dev에서 검증한 그 이미지"인지는 2번 단계를 사람이 했을 때만 확인된다.
 - 7~9번은 팀 규칙(필수 리뷰, Squash and merge, prod 직접 적용 금지)에 따라 사람이 하는 단계로 유지한다.
 
+### 6-1. 승격 PR 자동화 후 (#553)
+
+- 1·2·4·5단계(dev 태그 확인, GHCR digest 확정, prod overlay 수정, 형식 검사)는 수동 실행 워크플로가 대신합니다([docs/ci.md](../ci.md#prod-이미지-승격-pr--issue-553)). 3단계(승격 Issue)는 PR 본문의 `Refs #553`과 승격 표로 대체합니다.
+- prod overlay가 `newTag`와 함께 `digest`를 고정합니다. 승격 PR을 거친 서비스부터 "dev에서 검증한 그 이미지"가 Git에 digest로 남습니다.
+- dev에서 실제로 실행 중인 digest와의 대조는 CI가 dev 클러스터에 접근하지 않으므로 PR 본문의 명령으로 사람이 확인합니다.
+- 6~10단계(PR 검토·승인·병합·prod 수동 Sync·배포 확인)는 그대로 사람이 합니다.
+- 2026-12-08 실측(쓰기 없이 계획만): GHCR digest 7개를 모두 조회했고 기준선 2절 값과 같습니다. dev와 prod 태그가 다른 서비스는 menu·inventory 2개이고, 나머지 5개는 같은 태그에 digest만 추가됩니다.
+
 ## 확인하지 못한 것
 
 - **prod 클러스터 실제 상태.** 이 측정 세션에서 prod 조회를 하지 않았다. prod의 namespace 라벨, admission 설정, ServiceAccount, 실제 실행 digest는 Git 매니페스트 기준으로만 적었다.
