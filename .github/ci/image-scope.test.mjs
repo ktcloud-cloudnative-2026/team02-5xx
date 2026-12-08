@@ -119,6 +119,7 @@ test("PR 변경 범위: 바뀐 서비스만 고르고, 공통 파일이나 판�
     [],
   );
   assert.ok(sharedImageFiles.includes(".github/ci/docker/"));
+  assert.ok(sharedImageFiles.includes(".github/ci/trivyignore.yaml"));
 });
 
 test("변경 범위는 PR 이벤트에서 CI_IMAGE_SCOPE=changed일 때만 적용한다", (t) => {

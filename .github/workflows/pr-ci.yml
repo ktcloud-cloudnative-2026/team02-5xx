@@ -149,6 +149,9 @@ jobs:
     # Issue #307: PR에서는 병합 검증 커밋에서 바뀐 서비스만 이미지를 빌드한다(공통 파일 변경 시 전체).
     env:
       CI_IMAGE_SCOPE: changed
+      # Issue #512: 빌드한 이미지마다 Trivy 취약점 검사(수정 가능한 CRITICAL이면 실패). 설정이 빠지면 통과가 아니라 실패한다.
+      CI_IMAGE_SCAN: required
+      CI_TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     outputs:
       image_results: ${{ steps.report.outputs.image_results }}
     steps:
@@ -167,9 +170,21 @@ jobs:
           package-manager-cache: false
 
       - name: Configure temporary image workspace
+        id: workspace
         run: |
           echo "CI_IMAGE_REPORT=$RUNNER_TEMP/peakorder-image-results.json" >> "$GITHUB_ENV"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/peakorder-ghcr-auth" >> "$GITHUB_ENV"
+          echo "CI_TRIVY_CACHE=$RUNNER_TEMP/trivy-cache" >> "$GITHUB_ENV"
+          echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      # Trivy 취약점 DB는 하루 단위로 캐시한다(같은 날 재실행 시 내려받기 생략).
+      - name: Restore Trivy vulnerability DB cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-${{ steps.workspace.outputs.day }}
+          restore-keys: |
+            trivy-db-
 
       - name: Build registered service images
         run: node .github/ci/image-ci.mjs check
@@ -188,6 +203,10 @@ jobs:
       packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      # Issue #512: 빌드한 이미지마다 Trivy 취약점 검사(수정 가능한 CRITICAL이면 실패). 설정이 빠지면 통과가 아니라 실패한다.
+      CI_IMAGE_SCAN: required
+      CI_TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     outputs:
       image_results: ${{ steps.report.outputs.image_results }}
     steps:
@@ -210,9 +229,21 @@ jobs:
         run: node .github/ci/final-check.mjs
 
       - name: Configure temporary image workspace
+        id: workspace
         run: |
           echo "CI_IMAGE_REPORT=$RUNNER_TEMP/peakorder-image-results.json" >> "$GITHUB_ENV"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/peakorder-ghcr-auth" >> "$GITHUB_ENV"
+          echo "CI_TRIVY_CACHE=$RUNNER_TEMP/trivy-cache" >> "$GITHUB_ENV"
+          echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      # Trivy 취약점 DB는 하루 단위로 캐시한다(같은 날 재실행 시 내려받기 생략).
+      - name: Restore Trivy vulnerability DB cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: trivy-db-${{ steps.workspace.outputs.day }}
+          restore-keys: |
+            trivy-db-
 
       - name: Build all registered service images
         run: node .github/ci/image-ci.mjs check
@@ -251,6 +282,7 @@ jobs:
           CI_NEEDS_JSON: ${{ toJSON(needs) }}
           CI_IMAGE_MODE: ${{ github.event_name == 'push' && 'main' || 'pr' }}
           CI_IMAGE_SCOPE: changed
+          CI_IMAGE_SCAN: required
         run: node .github/ci/final-check.mjs
 
   # Issue #281: main 게시 성공 후 소스가 바뀐 서비스만 dev 태그 갱신 PR을 만든다.

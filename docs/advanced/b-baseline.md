@@ -64,6 +64,13 @@ CRITICAL·HIGH 85건의 출처:
 - 측정 대상은 prod overlay 태그의 digest이며, 측정일 기준 dev 실행 이미지와 같다.
 - Trivy 취약점 DB는 날마다 갱신되므로, 재측정 시 같은 digest라도 수치가 달라질 수 있다. 전후 비교는 측정일과 DB 갱신 시각을 함께 적는다.
 
+### 1-1. CI 검사 도입 후 (#512)
+
+- PR·main 이미지 작업에서 Trivy 검사를 자동 실행한다. 수정 가능한 CRITICAL이 있으면 게시를 차단하고, HIGH 이하는 건수만 보고한다([docs/ci.md](../ci.md#이미지-취약점-검사trivy--issue-512)).
+- web-frontend 베이스를 nginx 1.30.8로 올렸다. 1.30.8 기반 이미지 실측(2026-12-08, 같은 Trivy 0.77.0): CRITICAL 4 → 0, HIGH 13(모두 수정 가능, Alpine 패키지).
+- Java 기반 이미지(`eclipse-temurin:21-jre-alpine`) 실측: CRITICAL 0, HIGH 9. 기준선과 같다.
+- 결과적으로 CRITICAL은 4 → 0이다. HIGH는 아직 남아 있다(베이스 OS 패키지, order·payment `amqp-client` 4건씩).
+
 ## 2. 이미지 신뢰
 
 | 서비스 | prod 태그 | digest | 서명 | SBOM | 압축 크기 |
