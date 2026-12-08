@@ -15,11 +15,14 @@
 3. **수집:** 앱·Gateway → 기존 Alloy(OTLP) → Tempo(`monitoring`, 단일 Pod, 72시간 보관).
 4. **HTTP:** 직접 만드는 RestClient(Order·Inventory·Cooking)에 `.observationRegistry(...)`를 연결한다. 기존 timeout은 유지한다.
 5. **RabbitMQ:** `spring.rabbitmq.template.observation-enabled`와 `spring.rabbitmq.listener.simple.observation-enabled`를 켠다.
-6. **Outbox:** `outbox_events`에 NULL 허용 `trace_parent` 컬럼을 추가한다(Order·Cooking, Flyway). 저장할 때 현재 `traceparent`를 담고, 발행할 때 복원한 span 안에서 publish한다. 메시지 본문과 발행 순서·잠금·재시도·confirm 대기는 바꾸지 않는다.
+6. **Outbox:** `outbox_events`에 NULL 허용 `trace_parent` 컬럼을 추가한다(Flyway: 현재 기준 Order V7, Cooking V4). 저장할 때 현재 `traceparent`를 담고, 발행할 때 복원한 span 안에서 publish한다. 메시지 본문과 발행 순서·잠금·재시도·confirm 대기는 바꾸지 않는다.
 7. **조리 완료:** 타이머가 몇 분 뒤 일으키므로 별도 Trace로 두고 `order.id` 속성으로 함께 찾는다.
 8. **잡음 제거:** `SpanExportingPredicate`로 `/actuator` span과 지정한 주기 작업 span을 내보내지 않는다. Observation은 끄지 않는다.
 9. **샘플링:** 초기 검증은 100%(parent-based). prod 값은 실측 후 정한다.
 10. **켜고 끄기:** `base`는 꺼짐(`management.tracing.export.enabled=false`), 켜는 설정은 `deploy/components/tracing` component로 overlay에서 참조한다.
+    - component의 패치 대상은 백엔드 6개 Deployment로 한정한다(web-frontend 제외).
+    - dev·prod overlay만 참조하고 Local은 기본 꺼짐을 유지한다.
+    - OTLP 주소는 dev·prod가 같으므로 component에 둔다. prod 샘플링 값이 달라질 때만 prod overlay에서 덮어쓴다.
 11. **Istio:** 1차에는 sidecar 자체 span을 설정하지 않는다(#510).
 
 ### 공통 설정 값
@@ -30,7 +33,7 @@
 | `management.tracing.sampling.probability` | `1.0` | 기본값 0.1 |
 | `management.otlp.metrics.export.enabled` | `false` | 끄지 않으면 지표를 OTLP로도 보냄 |
 | `management.logging.export.enabled` | `false` | 로그는 기존 Alloy → Loki 경로 유지 |
-| `management.opentelemetry.tracing.export.otlp.endpoint` | Alloy `/v1/traces` | 켜는 환경에서 지정 |
+| `management.opentelemetry.tracing.export.otlp.endpoint` | Alloy `/v1/traces` | component에서 지정 |
 | `management.opentelemetry.tracing.export.otlp.connect-timeout` | `1s` | 수집기 장애 때 종료 지연 방지 |
 | `management.opentelemetry.tracing.export.otlp.timeout` | `2s` | 위와 같음 |
 | `management.opentelemetry.tracing.export.timeout` | `3s` | 위와 같음 |
@@ -64,7 +67,7 @@ Spring Boot 4.1.2 시험 앱과 RabbitMQ 4.3.7, order-service 복사본 기준.
 
 ## 영향
 
-- 서비스 간 API 경로·응답 형식은 그대로이고 `traceparent` 헤더만 추가된다. RabbitMQ 메시지에도 헤더가 추가되므로 이벤트 명세에 반영한다.
+- 서비스 간 API 경로·응답 형식은 그대로이고 `traceparent` 헤더만 추가된다. RabbitMQ 메시지에도 헤더가 추가되므로 구현 PR에서 `docs/events/notion-draft.md`에 반영한다. Notion 원본은 담당자가 따로 맞춘다.
 - DB: Order·Cooking `outbox_events`에 NULL 허용 컬럼 추가(필수 리뷰). 롤링 업데이트·롤백 중 옛 Pod와 함께 동작한다.
 - 로그에 `traceId`·`spanId`가 추가된다. Loki 라벨은 늘리지 않는다.
 - Alloy에 OTLP 수신용 Service가 필요하다(#323 결정 변경). Alloy 메모리 한도 상향이 필요하다.
@@ -77,6 +80,6 @@ Spring Boot 4.1.2 시험 앱과 RabbitMQ 4.3.7, order-service 복사본 기준.
 - 실제 `trace_parent` 컬럼과 Flyway, Order·Cooking을 따로 띄운 전파
 - 브로커 중단 후 재발행, DLQ 메시지의 헤더 유지
 - 실제 서비스의 주기 작업 span 이름
-- 나머지 5개 서비스의 빌드·테스트, 서비스 이미지 전체의 Trivy 검사
+- 나머지 5개 서비스의 빌드·테스트, 서비스 이미지 전체의 Trivy 검사(구현 PR의 CI에서 자동 확인. 의존성 버전은 따로 올리지 않고 Boot 관리 버전을 유지한다)
 - Gateway tracing, sidecar를 거친 `traceparent` 전달
 - dev에서의 자원·지연 오버헤드
