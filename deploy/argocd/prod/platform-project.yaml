@@ -1,0 +1,35 @@
+# prod 클러스터 공통 구성용 AppProject(#508). 지금은 metrics-server만 쓴다.
+# - 대상은 kube-system 하나이고, metrics-server 공식 매니페스트에 있는 종류만 허용한다.
+# - 클러스터 권한(ClusterRole·ClusterRoleBinding·APIService)을 만들 수 있으므로, 이 프로젝트를 쓰는 경로
+#   (deploy/platform/base/metrics-server 등)의 변경은 필수 리뷰 대상으로 다룬다.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-prod
+  namespace: argocd
+  labels:
+    app: peakorder
+    team: team02
+spec:
+  description: Peak Order prod cluster platform components
+  sourceRepos:
+    - https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: apiregistration.k8s.io
+      kind: APIService
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding

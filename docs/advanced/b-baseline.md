@@ -64,6 +64,13 @@ CRITICAL·HIGH 85건의 출처:
 - 측정 대상은 prod overlay 태그의 digest이며, 측정일 기준 dev 실행 이미지와 같다.
 - Trivy 취약점 DB는 날마다 갱신되므로, 재측정 시 같은 digest라도 수치가 달라질 수 있다. 전후 비교는 측정일과 DB 갱신 시각을 함께 적는다.
 
+### 1-1. CI 검사 도입 후 (#512)
+
+- PR·main 이미지 작업에서 Trivy 검사를 자동 실행한다. 수정 가능한 CRITICAL이 있으면 게시를 차단하고, HIGH 이하는 건수만 보고한다([docs/ci.md](../ci.md#이미지-취약점-검사trivy--issue-512)).
+- web-frontend 베이스를 nginx 1.30.8로 올렸다. 1.30.8 기반 이미지 실측(2026-12-08, 같은 Trivy 0.77.0): CRITICAL 4 → 0, HIGH 13(모두 수정 가능, Alpine 패키지).
+- Java 기반 이미지(`eclipse-temurin:21-jre-alpine`) 실측: CRITICAL 0, HIGH 9. 기준선과 같다.
+- 결과적으로 CRITICAL은 4 → 0이다. HIGH는 아직 남아 있다(베이스 OS 패키지, order·payment `amqp-client` 4건씩).
+
 ## 2. 이미지 신뢰
 
 | 서비스 | prod 태그 | digest | 서명 | SBOM | 압축 크기 |
@@ -98,6 +105,30 @@ prod 렌더 결과 기준이다. dev도 base가 같아서 결과가 같다(dev �
 - `USER`가 숫자가 아닌 이름이라, 나중에 `runAsNonRoot: true`를 켜면 kubelet이 non-root인지 확인하지 못해 Pod가 뜨지 않는다. 숫자 `runAsUser`를 함께 지정하거나 Dockerfile에서 숫자 UID를 써야 한다.
 - 플랫폼 워크로드(RabbitMQ, Redis)도 securityContext가 없다(dev 확인).
 - CI는 공용 템플릿 `.github/ci/docker/*.Dockerfile`로 빌드한다. `services/{inventory,order,payment}-service/Dockerfile`은 CI 이미지 빌드에 쓰이지 않는다.
+
+### 3-1. 워크로드 권한 제한 후 (#516)
+
+서비스 7개 base Deployment에 적용했다(dev·prod 공통). 렌더 결과(dev·prod 14개) 기준이다.
+
+| 항목 | 개선 전 | #516 후 |
+| --- | --- | --- |
+| 컨테이너 `securityContext`가 있는 서비스 | 0 / 7 | 7 / 7 |
+| `runAsNonRoot` + 숫자 UID·GID | 0 / 7 | 7 / 7 (Java 100/101, nginx 101/101: 이미지 실측값) |
+| `allowPrivilegeEscalation: false` · capabilities `drop: [ALL]` · `readOnlyRootFilesystem` · seccomp `RuntimeDefault` | 0 / 7 | 7 / 7 |
+| API 토큰 자동 마운트(서비스 Pod) | 7 / 7 | 0 / 7 (`automountServiceAccountToken: false`) |
+
+- 쓰기가 필요한 `/tmp`만 `emptyDir`(64Mi)로 둔다. 서비스 코드에 파일 쓰기가 없음을 확인했다.
+- UID·GID는 현재 이미지 실측값(Java `app` 100/101, nginx 101/101)이다. 이미지 파일은 모두 읽기 권한이 열려 있어, 베이스 갱신으로 이미지 쪽 UID가 바뀌어도 기동에는 영향이 없다.
+- 플랫폼 워크로드(RabbitMQ·Redis)와 namespace PSA 라벨은 아직이다.
+
+### 3-2. 플랫폼 워크로드 권한 제한 후 (#527)
+
+RabbitMQ(dev·prod 공통 base)와 Redis(dev)에 서비스와 같은 기준을 적용했다.
+
+- 두 이미지는 root로 시작해 entrypoint에서 UID 999로 바꾸는 구조다. 처음부터 `runAsUser: 999`로 실행하고 `allowPrivilegeEscalation: false`·capabilities `drop: [ALL]`·`readOnlyRootFilesystem`·seccomp `RuntimeDefault`를 적용했다. API 토큰 자동 마운트도 껐다.
+- 로컬에서 같은 제한 조건으로 실행해 Redis `PONG`, RabbitMQ 기동 완료·ping 성공을 확인했다.
+- `fsGroup`은 두지 않았다. dev 데이터 볼륨(local-path)은 `777 999:0`이라 그대로 쓸 수 있다. fsGroup을 주면 kubelet이 기존 볼륨 권한을 일괄 변경해 RabbitMQ `.erlang.cookie`(400)가 그룹에 열리고 기동이 실패한다.
+- 서비스 7개(#516)와 합치면 `peakorder` Pod 9개 모두 securityContext가 적용되고 토큰 자동 마운트가 0이 된다.
 
 ## 4. 계정·권한·정책
 

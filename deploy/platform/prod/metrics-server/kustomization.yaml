@@ -1,0 +1,5 @@
+# prod metrics-server (Argo CD metrics-server-prod, #508). 내용은 base/metrics-server를 그대로 쓴다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/metrics-server

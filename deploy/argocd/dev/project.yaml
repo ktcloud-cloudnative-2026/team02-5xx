@@ -37,4 +37,7 @@ spec:
       kind: HorizontalPodAutoscaler
     - group: gateway.envoyproxy.io
       kind: SecurityPolicy
+    # 이중화(PDB)를 위해 허용한다(#507). PDB 매니페스트는 이중화 작업 PR로 들어온다.
+    - group: policy
+      kind: PodDisruptionBudget
       
