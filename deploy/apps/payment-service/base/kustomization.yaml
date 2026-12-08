@@ -4,3 +4,6 @@ namespace: peakorder
 resources:
   - deployment.yaml
   - service.yaml
+
+patches:
+  - path: probes-patch.yaml
