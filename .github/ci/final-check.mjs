@@ -2,6 +2,7 @@ import {
   evaluateImageJobs,
   imagePlan,
   imageSummary,
+  scanRequired,
   scopedToChanges,
 } from "./image-ci.mjs";
 import { appendFileSync, realpathSync } from "node:fs";
@@ -146,7 +147,10 @@ try {
       needs,
       imagePlan(root, process.env),
       process.env.CI_IMAGE_MODE,
-      { scoped: scopedToChanges(process.env) },
+      {
+        scoped: scopedToChanges(process.env),
+        scanRequired: scanRequired(process.env),
+      },
     );
     imageState.normalSkips.forEach((id) => normalSkips.add(id));
     imageReport = { results: imageState.results, error: "" };

@@ -457,6 +457,31 @@ Maven Central `429 Too Many Requests`와 Gradle 배포본 다운로드 timeout�
 
 Gradle 의존성·Wrapper 캐시는 #329로 적용됐다(잠금 파일·gc.properties 제외). 이미지 빌드의 의존성 캐시 재사용은 #520으로 적용됐다. Java CI jar의 이미지 빌드 재사용과 Java·React 코드 CI의 변경 범위 실행은 후속 후보다.
 
+## 이미지 취약점 검사(Trivy) — Issue #512
+
+PR(`image_ci`)과 main(`image_publish`)에서 이미지를 빌드한 직후, 같은 작업 안에서 Trivy로 이미지마다 취약점을 검사한다. 검사를 통과하지 못하면 작업이 실패하므로 main에서는 GHCR 게시와 dev 태그 PR이 실행되지 않는다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 도구 | `aquasec/trivy:0.77.0`, digest 고정(`CI_TRIVY_IMAGE`). 빌드된 로컬 이미지를 Docker 소켓으로 검사(`--image-src docker --scanners vuln`) |
+| 차단 | **수정 버전이 있는 CRITICAL 1건 이상** → 이미지 작업 실패, 게시 차단 |
+| 보고 | HIGH 이하, 수정 버전이 없는 CRITICAL → 건수만 Summary에 표시(`CRITICAL / HIGH (수정 가능)`) |
+| 누락 시 | 워크플로가 `CI_IMAGE_SCAN=required`를 주므로 Trivy 설정이 빠지거나 결과가 없으면 통과가 아니라 실패. GHCR 게시와 CI Final도 검사 결과가 없는 보고서를 거부 |
+| DB | `$RUNNER_TEMP/trivy-cache`를 날짜 키(`trivy-db-YYYYMMDD`)로 캐시. 같은 날 재실행은 DB 내려받기 생략 |
+| 이력 | 실행별 결과는 GitHub Actions Summary와 `image_results` 출력에 남는다. 예외 추가·해제 이력은 `trivyignore.yaml`의 Git 이력(PR)으로 남는다 |
+
+### 예외 절차
+
+1. 차단된 CVE를 당장 고칠 수 없으면(수정판 미배포 등) Issue를 만든다.
+2. `.github/ci/trivyignore.yaml`에 `id`(CVE), `statement`(사유·대응 계획·Issue 번호), `expired_at`(만료일)을 적어 PR로 올린다. 이 파일 변경은 필수 리뷰 대상이다.
+3. 만료일이 지나면 예외가 자동으로 풀려 다시 차단된다. 연장하려면 다시 PR로 사유를 남긴다.
+
+### 도입 시 조치
+
+- web-frontend 베이스를 `nginx:1.30.6-alpine` → `1.30.8-alpine`으로 올려 수정 가능한 CRITICAL 4건(nginx)을 없앴다. 1.30.8 기반 이미지 실측 결과 CRITICAL 0건.
+- 도입 시점 7개 서비스 모두 차단 기준을 통과하므로 예외 목록은 비어 있다.
+- HIGH(베이스 OS 패키지, order·payment `amqp-client`)는 차단하지 않고 보고만 한다. 차단 기준 상향은 후속으로 판단한다.
+
 ## 최종 동작·검증·잔여 범위 (2026-12-01)
 
 기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`의 workflow·스크립트를 대조했다. 기존 테스트 개수는 해당 PR의 실행 기록이며 이번 문서 작업에서 제품/CI 테스트를 다시 실행하지 않는다.

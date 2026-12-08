@@ -16,6 +16,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import {
   checkImages,
+  countVulnerabilities,
   evaluateImageJobs,
   gradleCacheArgs,
   imagePlan,
@@ -92,6 +93,15 @@ function commands(fixture, options = {}) {
           ? "sha256:" + "c".repeat(64)
           : imageId;
         return { ...ok, stdout: options.invalidId ? "invalid" : inspectedId };
+      }
+      if (args[0] === "run") {
+        if (options.scanFailure) return { status: 1 };
+        return {
+          ...ok,
+          stdout:
+            options.trivyOutput ??
+            JSON.stringify(options.trivy ?? { Results: [] }),
+        };
       }
       if (args[0] === "login" && options.loginFailure) return { status: 1 };
       if (args[0] === "push")
@@ -657,30 +667,209 @@ test("실제 CLI는 Docker 준비 실패와 보고서 누락을 실패·미실�
   );
 });
 
-test("현재 이미지 CI는 Docker 빌드·게시만 연결하며 별도 보안 검사기를 요구하지 않는다", (t) => {
+// Issue #512: 빌드한 이미지마다 Trivy 검사를 실행하고 수정 가능한 CRITICAL만 차단한다.
+const scanEnv = {
+  ...env,
+  CI_IMAGE_SCAN: "required",
+  CI_TRIVY_IMAGE: "aquasec/trivy:0.77.0@sha256:" + "d".repeat(64),
+  CI_TRIVY_CACHE: "/tmp/trivy-cache",
+};
+const vulnerability = (Severity, FixedVersion = "") => ({
+  VulnerabilityID: "CVE-0000-" + Severity,
+  Severity,
+  FixedVersion,
+});
+
+test("Trivy 결과는 심각도별 건수와 수정 가능한 CRITICAL·HIGH를 센다", () => {
+  assert.deepEqual(
+    countVulnerabilities({
+      Results: [
+        {
+          Vulnerabilities: [
+            vulnerability("CRITICAL", "1.0.1"),
+            vulnerability("CRITICAL"),
+            vulnerability("HIGH", "2.0.0"),
+            vulnerability("MEDIUM"),
+          ],
+        },
+        {
+          Vulnerabilities: [vulnerability("LOW"), vulnerability("NEGLIGIBLE")],
+        },
+        {},
+      ],
+    }),
+    {
+      CRITICAL: 2,
+      HIGH: 1,
+      MEDIUM: 1,
+      LOW: 1,
+      UNKNOWN: 1,
+      criticalFixable: 1,
+      highFixable: 1,
+    },
+  );
+  assert.equal(countVulnerabilities({}).CRITICAL, 0);
+  assert.throws(() => countVulnerabilities(null), /Trivy 결과 형식 오류/);
+  assert.throws(
+    () => countVulnerabilities({ Results: {} }),
+    /Trivy 결과 형식 오류/,
+  );
+});
+
+test("검사 필수 설정이면 빌드한 이미지마다 고정된 Trivy로 검사하고 HIGH만 있으면 통과한다", (t) => {
+  const f = fixture(t, ["auth", "web-frontend"]);
+  const mock = commands(f, {
+    trivy: {
+      Results: [
+        {
+          Vulnerabilities: [
+            vulnerability("HIGH", "5.32.0"),
+            vulnerability("CRITICAL"),
+          ],
+        },
+      ],
+    },
+  });
+  const report = checkImages(f.root, scanEnv, mock.execute);
+  assert.equal(report.failed, false);
+  const scans = mock.calls.filter(
+    (call) => call.command === "docker" && call.args[0] === "run",
+  );
+  assert.equal(scans.length, 2);
+  for (const [index, call] of scans.entries()) {
+    assert.equal(call.settings.quietStdout, true);
+    assert.ok(call.args.includes(scanEnv.CI_TRIVY_IMAGE));
+    assert.ok(call.args.includes("/tmp/trivy-cache:/root/.cache/trivy"));
+    assert.equal(call.args.at(-1), report.results[index].image);
+    const from = call.args.indexOf("--image-src");
+    assert.deepEqual(call.args.slice(from, from + 4), [
+      "--image-src",
+      "docker",
+      "--scanners",
+      "vuln",
+    ]);
+  }
+  for (const result of report.results) {
+    assert.equal(result.scan.status, "success");
+    assert.equal(result.vulnerabilities.HIGH, 1);
+    assert.equal(result.vulnerabilities.criticalFixable, 0);
+  }
+  validateImageResults(
+    imagePlan(f.root, scanEnv),
+    report.results,
+    false,
+    true,
+  );
+  const summary = imageSummary(report);
+  assert.match(summary, /취약점 검사/);
+  assert.match(summary, /1 \(0\) \/ 1 \(1\)/);
+});
+
+test("수정 가능한 CRITICAL·검사 오류·설정 누락은 실패하고 게시와 최종 통과를 막는다", (t) => {
+  const f = fixture(t, ["auth", "web-frontend"]);
+  const blocked = checkImages(
+    f.root,
+    scanEnv,
+    commands(f, {
+      trivy: {
+        Results: [{ Vulnerabilities: [vulnerability("CRITICAL", "1.2.3")] }],
+      },
+    }).execute,
+  );
+  assert.equal(blocked.failed, true);
+  assert.equal(blocked.results[0].scan.status, "failure");
+  assert.match(blocked.results[0].scan.reason, /수정 가능한 CRITICAL 1건/);
+  assert.throws(
+    () =>
+      validateImageResults(
+        imagePlan(f.root, scanEnv),
+        blocked.results,
+        false,
+      ),
+    /이미지 취약점 검사 미통과/,
+  );
+  assert.match(imageSummary(blocked), /게시 차단/);
+
+  const cases = [
+    [{ scanFailure: true }, scanEnv, /취약점 검사 실패/],
+    [{ trivyOutput: "not json" }, scanEnv, /Trivy 결과 해석 불가/],
+    [{}, { ...scanEnv, CI_TRIVY_IMAGE: "" }, /취약점 검사 설정 누락/],
+    [{}, { ...scanEnv, CI_TRIVY_CACHE: "" }, /취약점 검사 설정 누락/],
+  ];
+  for (const [options, caseEnv, reason] of cases) {
+    const report = checkImages(f.root, caseEnv, commands(f, options).execute);
+    assert.equal(report.failed, true);
+    assert.match(report.results[0].scan.reason, reason);
+  }
+
+  const failedBuild = checkImages(
+    f.root,
+    scanEnv,
+    commands(f, { buildFailure: true }).execute,
+  );
+  assert.equal(failedBuild.results[0].scan.status, "not_run");
+  assert.ok(!failedBuild.results.some((result) => result.vulnerabilities));
+});
+
+test("검사 필수 설정에서는 검사 결과가 없는 보고서를 게시·최종 판정에서 거부한다", (t) => {
+  const f = fixture(t);
+  const plan = imagePlan(f.root, scanEnv);
+  const unscanned = successfulReport(plan);
+  assert.doesNotThrow(() =>
+    validateImageResults(plan, unscanned.results, false),
+  );
+  assert.throws(
+    () => validateImageResults(plan, unscanned.results, false, true),
+    /이미지 취약점 검사 미통과/,
+  );
+  const mainEnv = {
+    ...scanEnv,
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_REF: "refs/heads/main",
+  };
+  const mock = commands(f);
+  const published = publishImages(f.root, mainEnv, unscanned, mock.execute);
+  assert.equal(published.failed, true);
+  assert.ok(
+    !mock.calls.some((call) => ["login", "push"].includes(call.args[0])),
+  );
+  const needs = needsFor(plan, unscanned);
+  assert.throws(
+    () => evaluateImageJobs(needs, plan, "pr", { scanRequired: true }),
+    /이미지 취약점 검사 미통과/,
+  );
+  assert.doesNotThrow(() => evaluateImageJobs(needs, plan, "pr"));
+});
+
+test("워크플로의 이미지 작업·최종 판정은 Trivy 검사를 필수로 설정하고 DB를 캐시한다", () => {
   const workflow = readFileSync(
     new URL("../workflows/pr-ci.yml", import.meta.url),
     "utf8",
-  );
-  const source = readFileSync(
-    new URL("./image-ci.mjs", import.meta.url),
+  ).replace(/\r\n/g, "\n");
+  for (const id of ["image_ci", "image_publish", "final"]) {
+    const job = workflow.split("\n  " + id + ":")[1].split(/\n {2}(?=\S)/)[0];
+    assert.match(job, /CI_IMAGE_SCAN: required/);
+    if (id === "final") continue;
+    assert.match(
+      job,
+      /CI_TRIVY_IMAGE: aquasec\/trivy:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}/,
+    );
+    assert.match(job, /CI_TRIVY_CACHE=\$RUNNER_TEMP\/trivy-cache/);
+    assert.match(
+      job,
+      /key: trivy-db-\$\{\{ steps\.workspace\.outputs\.day \}\}/,
+    );
+    assert.ok(
+      job.indexOf("Restore Trivy vulnerability DB cache") <
+        job.indexOf("image-ci.mjs check"),
+    );
+  }
+  const ignore = readFileSync(
+    new URL("./trivyignore.yaml", import.meta.url),
     "utf8",
   );
-  assert.doesNotMatch(workflow, /trivy|HIGH|CRITICAL/i);
-  assert.doesNotMatch(source, /trivy|scanReport|\.scan\b/i);
-  assert.equal(
-    existsSync(fileURLToPath(new URL("./install-trivy.sh", import.meta.url))),
-    false,
-  );
-  const f = fixture(t);
-  const mock = commands(f);
-  const report = checkImages(f.root, env, mock.execute);
-  assert.equal(report.failed, false);
-  assert.ok(
-    mock.calls.every((call) => ["docker", "git"].includes(call.command)),
-  );
-  assert.equal(Object.hasOwn(report.results[0], "scan"), false);
-  assert.doesNotMatch(imageSummary(report), /Trivy|보안 검사/);
+  assert.match(ignore, /^vulnerabilities:/m);
+  assert.match(ignore, /expired_at/);
 });
 
 // Issue #520: java_ci의 Gradle 의존성 캐시를 Java 이미지 빌드에 읽기 전용으로 넘긴다.
