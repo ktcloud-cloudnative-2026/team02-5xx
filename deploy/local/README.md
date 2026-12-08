@@ -24,6 +24,9 @@
 | StorageClass | local-path (default) |
 | PostgreSQL | 16.16-alpine (외부 Docker 컨테이너) |
 | RabbitMQ | 4.3.7-management |
+| Metrics Server | v0.9.1 (기본) |
+| kube-prometheus-stack | 93.2.2 (선택) |
+| Loki / Alloy | 21.3.1 / 1.15.0 (선택) |
 
 ## 시스템 요구사항 후보
 
@@ -100,6 +103,8 @@ docker exec peakorder-local-worker sysctl fs.inotify.max_user_instances fs.inoti
 - `../platform/local/rabbitmq/kustomization.yaml`: RabbitMQ Local 배포 진입점
 - `apps/kustomization.yaml`: 전체 애플리케이션 Local 배포 진입점
 - `../components/jwt-local/kustomization.yaml`: Local JWT 설정
+- `../platform/local/metrics-server/kustomization.yaml`: 기본 Metrics Server 배포 진입점
+- `../platform/local/monitoring/values.yaml`: Local 관측성 Helm 추가 설정
 
 ## 클러스터 생성 및 삭제
 
@@ -828,6 +833,134 @@ docker exec peakorder-local-worker curl -fsS http://LOADBALANCER_IP/
 
 `LOADBALANCER_IP`는 실제 Gateway IP로 바꾼다. 환경 재개 시 Docker, 노드, PostgreSQL 컨테이너, RabbitMQ 및 Deployment 상태를 확인한다. PostgreSQL IP 변경 시 EndpointSlice를 갱신한다. 코드나 공통 배포 설정 변경 후에는 변경 내용을 확인하고 적절한 Local Overlay를 재적용한다. 기존 DB에 초기화 SQL 또는 Seed를 반복 적용하지 않는다.
 
+## 관측성 구성
+
+Metrics Server는 기본 구성으로 유지하고, 메트릭·대시보드(monitoring)와 로그(loki + alloy)는 필요에 따라 선택 설치한다. Helm으로 Local 클러스터에 직접 설치하며 Dev의 공통 values를 재사용한다. Grafana CPU Limit만 Local values로 1000m를 지정한다. Dev·Prod와 공통 Base는 변경하지 않는다.
+
+### Metrics Server (기본)
+
+```sh
+kubectl --context kind-peakorder-local apply -k deploy/platform/local/metrics-server
+kubectl --context kind-peakorder-local -n kube-system rollout status deployment/metrics-server --timeout=180s
+kubectl --context kind-peakorder-local wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=180s
+kubectl --context kind-peakorder-local top nodes
+kubectl --context kind-peakorder-local -n peakorder top pods
+```
+
+Base의 Metrics Server v0.9.1을 재사용한다. 선택 관측성 구성 제거 시에도 Metrics Server는 유지한다.
+
+### Helm 및 공통 준비
+
+Helm v4.3.1로 검증했다. Helm 설치 및 버전 확인 후 필요한 차트 저장소를 등록한다. 명령은 저장소 루트에서 실행한다.
+
+```sh
+helm version
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo add grafana-community https://grafana-community.github.io/helm-charts
+helm repo add grafana https://grafana.github.io/helm-charts
+helm repo update
+kubectl --context kind-peakorder-local create namespace monitoring
+```
+
+이미 등록된 저장소와 namespace는 재사용한다. `monitoring` namespace는 두 선택 구성에서 공유한다.
+
+### Prometheus 및 Grafana (선택)
+
+`grafana-admin` Secret이 없을 때만 Local 전용 비밀번호로 생성한다. 기존 Secret은 재사용한다. 비밀번호는 명령 인수, Git, 로그에 남기지 않는다.
+
+Windows PowerShell:
+
+```powershell
+$pw = Read-Host 'Grafana Local password' -AsSecureString
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($pw)
+try {
+    $data = @{
+        'admin-user' = 'YWRtaW4='
+        'admin-password' = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)))
+    }
+    @{
+        apiVersion = 'v1'
+        kind = 'Secret'
+        metadata = @{ name = 'grafana-admin'; namespace = 'monitoring' }
+        type = 'Opaque'
+        data = $data
+    } | ConvertTo-Json -Depth 5 -Compress | kubectl --context kind-peakorder-local create -f -
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+    $pw.Dispose()
+    Remove-Variable data,pw,ptr -ErrorAction SilentlyContinue
+}
+```
+
+macOS/Linux Bash:
+
+```bash
+read -rsp 'Grafana Local password: ' GF_PW; echo
+kubectl --context kind-peakorder-local -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin --from-file=admin-password=<(printf '%s' "$GF_PW")
+unset GF_PW
+```
+
+```sh
+kubectl --context kind-peakorder-local -n monitoring get secret grafana-admin
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --kube-context kind-peakorder-local --namespace monitoring --version 93.2.2 -f deploy/platform/monitoring/values.yaml -f deploy/platform/local/monitoring/values.yaml --wait --timeout 8m
+kubectl --context kind-peakorder-local -n monitoring get pods,pvc
+```
+
+Prometheus는 7일/8GB 보관 제한, 10Gi PVC를 사용한다. Alertmanager와 기본 대시보드도 포함한다. Grafana는 영구 저장소를 사용하지 않으므로 사용자 설정은 Pod 교체 시 사라질 수 있다. Loki가 없으면 Grafana의 Loki 데이터 소스는 조회할 수 없다.
+
+### Loki 및 Alloy (선택)
+
+Loki 설치 성공 후 Alloy를 설치한다. 로그 수집만 필요한 경우 monitoring 릴리스 없이도 설치할 수 있다.
+
+```sh
+helm upgrade --install loki grafana-community/loki --kube-context kind-peakorder-local --namespace monitoring --version 21.3.1 -f deploy/platform/logging/loki-values.yaml --wait --timeout 8m
+helm upgrade --install alloy grafana/alloy --kube-context kind-peakorder-local --namespace monitoring --version 1.15.0 -f deploy/platform/logging/alloy-values.yaml --wait --timeout 8m
+kubectl --context kind-peakorder-local -n monitoring get pods,pvc
+```
+
+Loki는 단일 바이너리, 72시간 보관, 5Gi PVC를 사용한다. Alloy는 Worker별 DaemonSet으로 `peakorder` namespace의 Pod 로그를 수집한다. 추적 구성(Tempo 등)은 후속 이슈에서 독립적으로 추가한다.
+
+### 접근 및 확인
+
+각 포트포워딩 명령은 별도 터미널에서 실행한다. 외부 HTTPRoute는 추가하지 않는다.
+
+```sh
+kubectl --context kind-peakorder-local -n monitoring port-forward --address 127.0.0.1 svc/monitoring-kube-prometheus-prometheus 9090:9090
+kubectl --context kind-peakorder-local -n monitoring port-forward --address 127.0.0.1 svc/monitoring-grafana 3000:80
+kubectl --context kind-peakorder-local -n monitoring port-forward --address 127.0.0.1 svc/loki 3100:3100
+```
+
+설치한 구성에 해당하는 명령만 실행한다. Prometheus `http://127.0.0.1:9090/targets`에서 대상 상태를 확인한다. Grafana `http://127.0.0.1:3000`에 Local 관리자 계정으로 로그인하고 Explore에서 조회한다.
+
+| 데이터 소스 | 쿼리 | 확인 항목 |
+| --- | --- | --- |
+| Prometheus | `up{namespace="peakorder"}` | 백엔드 6개 및 RabbitMQ 7/7 UP |
+| Prometheus | `sum by (job) (rate(http_server_requests_seconds_count{namespace="peakorder"}[5m]))` | HTTP 요청률 |
+| Loki | `{namespace="peakorder"}` | 최근 Pod 로그 |
+| Loki | `sum by (app) (count_over_time({namespace="peakorder"}[15m]))` | 앱별 로그 집계 |
+
+Loki 단독 설치 시 `http://127.0.0.1:3100/ready` 및 Loki HTTP API로 확인할 수 있다. Grafana 응답 지연 시 `/api/health`, Pod 이벤트, 재시작, 메모리 및 CPU Throttling을 확인한다. 관측성 설치 전후와 서비스 사용 중 `docker stats --no-stream`, `docker system df`, `kubectl --context kind-peakorder-local top nodes` 및 Pod 상태를 비교한다. 가상화 환경 사양의 최종 확정은 #501에서 수행한다.
+
+검증 완료 후 사용한 포트포워딩을 Ctrl+C로 종료하고 임시 터미널을 닫는다. 클러스터 및 설치된 관측성 구성은 유지한다.
+
+### 선택 제거 및 재설치
+
+해당 포트포워딩을 종료한 후 제거할 릴리스만 선택한다. Loki를 제거할 때는 Alloy를 먼저 제거한다.
+
+```sh
+helm uninstall alloy --kube-context kind-peakorder-local -n monitoring --wait --timeout 3m
+helm uninstall loki --kube-context kind-peakorder-local -n monitoring --wait --timeout 3m
+helm uninstall monitoring --kube-context kind-peakorder-local -n monitoring --wait --timeout 3m
+```
+
+모두 제거할 필요는 없다. namespace, `grafana-admin`, CRD 및 보존된 PVC는 삭제하지 않는다. PVC 상태와 기본 앱 동작을 확인하고 위 설치 명령으로 필요한 릴리스를 복구한다. 보관된 데이터가 필요하지 않을 때도 PVC 삭제는 별도로 판단한다.
+
+```sh
+kubectl --context kind-peakorder-local -n monitoring get pods,pvc
+kubectl --context kind-peakorder-local -n peakorder get pods
+kubectl --context kind-peakorder-local top nodes
+```
+
 ## 주의사항
 
 - Docker 내장 Kubernetes는 사용하지 않는다.
@@ -843,3 +976,4 @@ docker exec peakorder-local-worker curl -fsS http://LOADBALANCER_IP/
 - #497 Local 네트워크 인프라 구축
 - #498 Local 스토리지 및 데이터 인프라 구축
 - #499 Local 애플리케이션 배포 구성
+- #500 Local 관측성 구성
