@@ -7,7 +7,7 @@ spec:
   template:
     spec:
       securityContext:
-        # 이미지 USER의 UID를 고정하지 않고 Secret 읽기용 보조 그룹을 부여한다.
+        # Secret 읽기용 보조 그룹을 부여한다(UID·GID·non-root는 base deployment에서 지정, #516).
         fsGroup: 2000
       containers:
         - name: auth-service
