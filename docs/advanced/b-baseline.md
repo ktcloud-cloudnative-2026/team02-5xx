@@ -99,6 +99,21 @@ prod 렌더 결과 기준이다. dev도 base가 같아서 결과가 같다(dev �
 - 플랫폼 워크로드(RabbitMQ, Redis)도 securityContext가 없다(dev 확인).
 - CI는 공용 템플릿 `.github/ci/docker/*.Dockerfile`로 빌드한다. `services/{inventory,order,payment}-service/Dockerfile`은 CI 이미지 빌드에 쓰이지 않는다.
 
+### 3-1. 워크로드 권한 제한 후 (#516)
+
+서비스 7개 base Deployment에 적용했다(dev·prod 공통). 렌더 결과(dev·prod 14개) 기준이다.
+
+| 항목 | 개선 전 | #516 후 |
+| --- | --- | --- |
+| 컨테이너 `securityContext`가 있는 서비스 | 0 / 7 | 7 / 7 |
+| `runAsNonRoot` + 숫자 UID·GID | 0 / 7 | 7 / 7 (Java 100/101, nginx 101/101: 이미지 실측값) |
+| `allowPrivilegeEscalation: false` · capabilities `drop: [ALL]` · `readOnlyRootFilesystem` · seccomp `RuntimeDefault` | 0 / 7 | 7 / 7 |
+| API 토큰 자동 마운트(서비스 Pod) | 7 / 7 | 0 / 7 (`automountServiceAccountToken: false`) |
+
+- 쓰기가 필요한 `/tmp`만 `emptyDir`(64Mi)로 둔다. 서비스 코드에 파일 쓰기가 없음을 확인했다.
+- UID·GID는 현재 이미지 실측값(Java `app` 100/101, nginx 101/101)이다. 이미지 파일은 모두 읽기 권한이 열려 있어, 베이스 갱신으로 이미지 쪽 UID가 바뀌어도 기동에는 영향이 없다.
+- 플랫폼 워크로드(RabbitMQ·Redis)와 namespace PSA 라벨은 아직이다.
+
 ## 4. 계정·권한·정책
 
 | 항목 | dev (클러스터 조회) | prod (매니페스트) |
