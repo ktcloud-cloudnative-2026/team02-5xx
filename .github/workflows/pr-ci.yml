@@ -43,7 +43,7 @@ jobs:
           package-manager-cache: false
 
       - name: Test CI foundation
-        run: node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs
+        run: node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs .github/ci/prod-promote.test.mjs
 
       - name: Check service registration and required files
         id: services
