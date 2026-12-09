@@ -43,7 +43,7 @@ jobs:
           package-manager-cache: false
 
       - name: Test CI foundation
-        run: node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs
+        run: node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs .github/ci/prod-promote.test.mjs
 
       - name: Check service registration and required files
         id: services
@@ -216,12 +216,16 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Issue #543: cosign keyless 서명용 GitHub OIDC 토큰(이 작업에만 부여).
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       # Issue #512: 빌드한 이미지마다 Trivy 취약점 검사(수정 가능한 CRITICAL이면 실패). 설정이 빠지면 통과가 아니라 실패한다.
       CI_IMAGE_SCAN: required
       CI_TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      # Issue #543: 게시한 이미지 digest에 cosign keyless 서명과 SBOM을 붙인다. 빠지거나 실패하면 작업 실패.
+      CI_IMAGE_SIGN: required
     outputs:
       image_results: ${{ steps.report.outputs.image_results }}
     steps:
@@ -278,6 +282,11 @@ jobs:
       - name: Build all registered service images
         run: node .github/ci/image-ci.mjs check
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
       - name: Publish the built images to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -313,6 +322,7 @@ jobs:
           CI_IMAGE_MODE: ${{ github.event_name == 'push' && 'main' || 'pr' }}
           CI_IMAGE_SCOPE: changed
           CI_IMAGE_SCAN: required
+          CI_IMAGE_SIGN: required
         run: node .github/ci/final-check.mjs
 
   # Issue #281: main 게시 성공 후 소스가 바뀐 서비스만 dev 태그 갱신 PR을 만든다.

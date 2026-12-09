@@ -181,7 +181,7 @@ Node.js 24에서 저장소 루트 기준으로 실행합니다.
 
 ```powershell
 node --version
-node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs
+node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs .github/ci/prod-promote.test.mjs
 node .github/ci/check-services.mjs
 ```
 
@@ -365,7 +365,7 @@ GHCR은 이미지를 하나씩 업로드하므로 중간 실패 시 일부 이�
 ### 검증 방법과 현재 한계
 
 ```sh
-node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs
+node --test .github/ci/ci.test.mjs .github/ci/image-ci.test.mjs .github/ci/dev-image-tags.test.mjs .github/ci/image-scope.test.mjs .github/ci/prod-promote.test.mjs
 node .github/ci/check-services.mjs
 ```
 
@@ -417,6 +417,27 @@ main push에서 `Image build and GHCR`가 성공하면 `Dev image tag PR` 작업
 `.github/ci/dev-image-tags.test.mjs`가 sha 태그 읽기·교체, `latest`·짧은 태그 거부, 게시 성공 이미지만 선택, 소스 변경 유무와
 알 수 없는 이전 커밋 구분, 변경 없음 시 미수정, 토큰 없음 시 PR 미생성, 대체 PR 정리 범위, 워크플로 실행 조건과 권한을 재현합니다.
 기존 211개와 함께 총 227개를 실행합니다. Issue #307의 `.github/ci/image-scope.test.mjs` 12개를 더해 총 239개입니다.
+
+## prod 이미지 승격 PR — Issue #553
+
+`Prod image promotion PR` 워크플로(`.github/workflows/prod-promote.yml`)는 Actions 화면에서 수동으로 실행합니다(main 기준만). dev overlay에서 검증 중인 이미지를 그대로 prod로 올리는 PR만 만들고, 배포 경로(Git PR → 승인 → Squash and merge → prod Argo CD 수동 Sync)는 바꾸지 않습니다.
+
+| 입력 | 내용 |
+| --- | --- |
+| `services` | 승격할 서비스 id(쉼표 구분, 예: `auth,menu`) 또는 `all` |
+| `require_signature` | 켜면 cosign 서명(#543)이 확인되지 않는 이미지에서 실패하고 PR을 만들지 않음. 기본값은 끔(보고만) |
+
+1. 서비스마다 `overlays/dev/kustomization.yaml`의 `sha-<SHA>` 태그를 읽습니다.
+2. GHCR에서 그 태그의 digest를 조회합니다(익명 pull 토큰, 매니페스트 HEAD).
+3. `cosign verify`로 `pr-ci.yml@refs/heads/main` 서명 여부를 확인합니다.
+4. `overlays/prod/kustomization.yaml` 이미지 항목을 `newTag`·`digest`로 바꿉니다. 렌더 결과는 `…:sha-<SHA>@sha256:…`이고 실행 이미지는 digest로 고정됩니다. 이전 승격 설명 주석은 지우고 근거는 PR에 남깁니다.
+5. prod가 이미 같은 태그·digest인 서비스는 건너뜁니다. 태그가 같아도 digest가 없으면 digest를 추가하므로, Sync 시 해당 Deployment가 재시작됩니다.
+6. `infra/auto-prod-promote-<실행 ID>` 브랜치로 PR을 만듭니다. 본문에 이전·새 태그, digest, 서명 여부, dev 실행 digest 대조 명령, 수동 Sync 안내를 적고 `Refs #553`으로 연결합니다.
+
+- 토큰은 dev 태그 PR과 같은 `PEAKORDER_DEV_TAG_TOKEN`(Contents·Pull requests 읽기·쓰기)을 씁니다. 없으면 계획만 Summary에 남기고 PR은 만들지 않습니다.
+- 워크플로 권한은 `contents: read`뿐이고, 입력값은 환경변수로만 스크립트에 넘깁니다.
+- 태그 형식 오류, overlay·이미지 항목 없음, GHCR 조회 실패, 서명 필수인데 서명 없음은 실패로 끝나며 PR을 만들지 않습니다.
+- 검증: `.github/ci/prod-promote.test.mjs` 7개(대상 선택, overlay 교체·CRLF, GHCR 조회, 계획·건너뜀, 서명 필수 실패, PR 본문, 워크플로 권한·입력 전달).
 
 ## 외부 다운로드 실패 줄이기 — Issue #307
 
@@ -481,6 +502,35 @@ PR(`image_ci`)과 main(`image_publish`)에서 이미지를 빌드한 직후, 같
 - web-frontend 베이스를 `nginx:1.30.6-alpine` → `1.30.8-alpine`으로 올려 수정 가능한 CRITICAL 4건(nginx)을 없앴다. 1.30.8 기반 이미지 실측 결과 CRITICAL 0건.
 - 도입 시점 7개 서비스 모두 차단 기준을 통과하므로 예외 목록은 비어 있다.
 - HIGH(베이스 OS 패키지, order·payment `amqp-client`)는 차단하지 않고 보고만 한다. 차단 기준 상향은 후속으로 판단한다.
+
+## 이미지 서명·SBOM(cosign keyless) — Issue #543
+
+main(`image_publish`)에서 GHCR에 게시한 직후, 게시된 이미지의 **digest**에 cosign keyless 서명과 CycloneDX SBOM attestation을 붙인다. PR(`image_ci`)은 게시하지 않으므로 서명하지 않는다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 서명 방식 | GitHub OIDC 토큰으로 Sigstore(Fulcio·Rekor)에서 짧은 수명 인증서를 받는 keyless 방식. 저장소에 서명 키·비밀값을 두지 않는다 |
+| 권한 | `image_publish` 작업에만 `id-token: write`. PR 작업·다른 작업에는 주지 않는다 |
+| 도구 | `sigstore/cosign-installer` 커밋 SHA 고정(v4.1.4), cosign `v3.1.5` |
+| 대상 | `docker push` 후 `RepoDigests`로 확인한 `ghcr.io/…/<서비스>@sha256:…`. 태그가 아니라 digest에 서명 |
+| SBOM | 검사에 쓰는 같은 Trivy 이미지로 CycloneDX를 만들고 `cosign attest --type cyclonedx`로 첨부 |
+| 누락 시 | 워크플로가 `CI_IMAGE_SIGN=required`를 주므로 서명·SBOM 중 하나라도 실패하면 게시 작업이 실패하고 dev 태그 PR이 만들어지지 않는다. CI Final도 서명 결과가 없는 main 게시 보고서를 거부 |
+| 기록 | Summary 표에 `서명·SBOM`, `digest` 열이 추가된다. 서명 기록은 Rekor 공개 로그에 남는다 |
+
+### 검증 방법
+
+```bash
+IMAGE=ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth@sha256:<digest>
+cosign verify "$IMAGE" \
+  --certificate-identity "https://github.com/ktcloud-cloudnative-2026/team02-5xx/.github/workflows/pr-ci.yml@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation "$IMAGE" --type cyclonedx \
+  --certificate-identity "https://github.com/ktcloud-cloudnative-2026/team02-5xx/.github/workflows/pr-ci.yml@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+- 서명은 이 변경이 main에 병합된 뒤 게시되는 이미지부터 붙는다. 이전에 게시된 이미지(현재 prod 태그 포함)는 서명이 없으므로, 클러스터에서 서명을 강제(Kyverno)하기 전에 서비스별로 서명된 이미지가 다시 게시돼야 한다.
+- 클러스터의 서명 검증(Kyverno `verifyImages`)은 별도 작업에서 위 identity·issuer로 설정한다.
 
 ## 최종 동작·검증·잔여 범위 (2026-12-01)
 

@@ -87,6 +87,13 @@ CRITICAL·HIGH 85건의 출처:
 - 매니페스트가 단일 플랫폼(`application/vnd.docker.distribution.manifest.v2+json`)이다. 이미지 index가 아니어서 SBOM·provenance attestation이 붙어 있지 않다. ARM64용 이미지도 없다(Local kind #494의 ARM64 환경과 관련).
 - 빌드 베이스 이미지(`eclipse-temurin:21-jre-alpine`, `node:24-alpine`, `nginx:1.30.6-alpine`)를 digest 없이 태그로만 지정하고 `docker build --pull`로 빌드한다. 같은 커밋이라도 빌드 시점에 따라 베이스가 달라질 수 있다.
 
+### 2-1. CI 서명·SBOM 도입 후 (#543)
+
+- main 게시 작업에서 게시한 이미지 digest마다 cosign keyless 서명과 CycloneDX SBOM attestation을 붙인다. 하나라도 실패하면 게시 작업이 실패한다([docs/ci.md](../ci.md#이미지-서명sbomcosign-keyless--issue-543)).
+- 서명 키를 두지 않는다. 서명 주체는 `pr-ci.yml@refs/heads/main` 워크플로 identity로 고정된다.
+- 병합 후 첫 main 게시에서 서명·SBOM 개수와 `cosign verify` 결과를 실측해 이 절에 추가한다. 이전 게시 이미지(현재 prod 태그 7개)는 여전히 서명이 없다.
+- provenance(SLSA)와 베이스 이미지 digest 고정은 이번 범위에 넣지 않았다.
+
 ## 3. 워크로드 권한
 
 prod 렌더 결과 기준이다. dev도 base가 같아서 결과가 같다(dev 클러스터 조회로 확인).
@@ -220,6 +227,14 @@ Argo CD AppProject:
 - PR 생성부터 병합까지 걸린 시간: #436 1시간 25분, #447 5시간 28분, #474 1시간 16분, #478 1시간 39분. Issue 작성과 Sync는 포함하지 않았다.
 - prod overlay는 digest가 아니라 태그를 쓴다. "dev에서 검증한 그 이미지"인지는 2번 단계를 사람이 했을 때만 확인된다.
 - 7~9번은 팀 규칙(필수 리뷰, Squash and merge, prod 직접 적용 금지)에 따라 사람이 하는 단계로 유지한다.
+
+### 6-1. 승격 PR 자동화 후 (#553)
+
+- 1·2·4·5단계(dev 태그 확인, GHCR digest 확정, prod overlay 수정, 형식 검사)는 수동 실행 워크플로가 대신합니다([docs/ci.md](../ci.md#prod-이미지-승격-pr--issue-553)). 3단계(승격 Issue)는 PR 본문의 `Refs #553`과 승격 표로 대체합니다.
+- prod overlay가 `newTag`와 함께 `digest`를 고정합니다. 승격 PR을 거친 서비스부터 "dev에서 검증한 그 이미지"가 Git에 digest로 남습니다.
+- dev에서 실제로 실행 중인 digest와의 대조는 CI가 dev 클러스터에 접근하지 않으므로 PR 본문의 명령으로 사람이 확인합니다.
+- 6~10단계(PR 검토·승인·병합·prod 수동 Sync·배포 확인)는 그대로 사람이 합니다.
+- 2026-12-08 실측(쓰기 없이 계획만): GHCR digest 7개를 모두 조회했고 기준선 2절 값과 같습니다. dev와 prod 태그가 다른 서비스는 menu·inventory 2개이고, 나머지 5개는 같은 태그에 digest만 추가됩니다.
 
 ## 확인하지 못한 것
 

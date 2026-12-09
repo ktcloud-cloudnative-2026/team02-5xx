@@ -1,0 +1,45 @@
+# dev Tempo values (#552, ADR 0002) — grafana-community/tempo 3.2.1 (deploy/argocd/dev/tracing.yaml에서 버전 고정)
+# 목표: Pod 1개, filesystem 저장, 보관 3일, 앱은 OTLP로 전송, 외부 노출 없음
+fullnameOverride: tempo
+replicas: 1
+
+tempo:
+  tag: "3.1.1"
+  reportingEnabled: false        # 사용 통계 외부 전송 끔
+  retention: 72h                 # Loki와 같은 보관 기간. 하루 Trace 양 실측 후 확정
+  resources:                     # 값은 사용량을 보고 조정
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  # Jaeger 수신은 차트 기본값을 그대로 둔다: 차트 3.2.1의 _ports.tpl이 jaeger.protocols를 조건 없이 참조해 null로 지우면 렌더가 실패한다.
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: "0.0.0.0:4317"
+        http:
+          endpoint: "0.0.0.0:4318"
+
+serviceAccount:
+  automountServiceAccountToken: false   # Kubernetes API를 쓰지 않음
+
+persistence:
+  enabled: true
+  size: 5Gi                      # local-path는 hostPath 방식이라 실제 용량 한도가 아님
+  storageClassName: local-path
+
+# 팀 규칙: 모든 리소스에 app·team 라벨 (CLAUDE.md 8절)
+global:
+  commonLabels:
+    app: tempo
+    team: team02
+podLabels:
+  app: tempo
+  team: team02

@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tracing-dev
+  namespace: argocd
+  labels:
+    app: tracing
+    team: team02
+spec:
+  # #552: Application은 monitoring-dev·logging-dev와 분리(따로 Sync·롤백), AppProject는 monitoring-dev 공유
+  project: monitoring-dev
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: tempo
+      targetRevision: 3.2.1
+      helm:
+        releaseName: tempo
+        valueFiles:
+          - $values/deploy/platform/tracing/tempo-values.yaml
+    - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  # 수동 Sync(automated 없음). monitoring-dev·logging-dev와 같은 적용 방식을 쓴다.
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

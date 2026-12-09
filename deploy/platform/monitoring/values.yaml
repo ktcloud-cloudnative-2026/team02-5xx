@@ -333,6 +333,12 @@ grafana:
       type: loki
       access: proxy
       url: http://loki.monitoring.svc.cluster.local:3100
+    # Tempo 데이터 소스(tracing-dev, #552). 같은 monitoring namespace의 Tempo Service(포트 3200)로 연결한다.
+    - name: Tempo
+      type: tempo
+      uid: tempo
+      access: proxy
+      url: http://tempo.monitoring.svc.cluster.local:3200
 
 # --- kube-state-metrics (Kubernetes 객체 상태: 재시작 수, 복제본 등) ---
 kube-state-metrics:

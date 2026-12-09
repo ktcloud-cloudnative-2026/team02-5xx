@@ -454,3 +454,235 @@ Service 7, Deployment 7, HTTPRoute 10, SecurityPolicy 5를 배포했다. 애플�
 - 브라우저 화면 렌더링 결과는 별도 확보하지 않았다.
 - 최신 Base에서 전체 업무 시나리오를 반복하지 않았다. RabbitMQ 신규 보안 설정 및 전체 환경 재구축은 미검증이다.
 - 최소·권장 사양 확정 및 전체 환경 재구축은 #501에서 수행한다.
+
+## 5. Local 관측성 구축 (#500)
+
+검증일: 2026-12-08. Windows 11 / Docker Desktop WSL2 / AMD64, `kind-peakorder-local` 3노드, 4 vCPU, Swap 2GB. 초기 가상화 메모리 8GB에서 전체 관측성 설치를 시험한 뒤 12GB로 변경했다. #499 병합 기준 `dde9cb1`에서 작업했다.
+
+### 적용 구성
+
+| 항목 | 구성 | 운영 방식 |
+| --- | --- | --- |
+| Metrics Server | v0.9.1, 기존 Base 재사용 | 기본 설치 |
+| kube-prometheus-stack | 93.2.2, Dev values + Local override | 선택 설치 |
+| Loki | 21.3.1, Dev values | 선택 설치 |
+| Alloy | 1.15.0, Dev values, Worker 2대 | Loki와 함께 선택 설치 |
+| Grafana | 13.3.1-distroless, CPU Limit 1000m | Local override |
+| Prometheus / Loki 저장소 | local-path PVC 10Gi / 5Gi | 제거 후에도 보존 |
+
+Argo CD 없이 Helm으로 설치한다. 공통 Base 및 Dev/Prod values는 변경하지 않는다. Metrics Server는 Local Kustomization에서 기존 Base를 참조한다. Prometheus 보관 7일(크기 한도 8GB), Loki 보관 72시간 등 기존 설정을 유지한다.
+
+### 기능 검증
+
+| 항목 | 결과 |
+| --- | --- |
+| Metrics Server | Server Dry-run / Apply / APIService Available / `kubectl top` PASS |
+| Prometheus 초기 수집 | 전체 27/27 UP, 백엔드 6개 및 RabbitMQ 7/7 UP |
+| Grafana | Prometheus·Loki 데이터 소스 조회 PASS |
+| Prometheus HTTP 요청률 | 조회 PASS |
+| Alloy / Loki | peakorder 로그 조회 및 app별 8개 대상 집계 PASS |
+| 실제 서비스 사용 | 고객 주문 수행(실행자 확인), 이후 peakorder 8/8 Ready 및 추가 재시작 없음 |
+| 선택 구성 제거 | Alloy, Loki, monitoring 순 제거 성공, Metrics Server 유지 |
+| 제거 후 기본 서비스 | 7개 Deployment 및 RabbitMQ Ready 복구, Prometheus·Loki PVC Bound 유지 |
+| 전체 관측성 재설치 | 12GB 환경에서 Helm 3개 Release deployed, monitoring Pod 11/11 Ready 확인 |
+
+실제 주문의 ID·최종 조리 상태·재고 수치는 별도 기록하지 않았다. 제거 후 기본 서비스 검증은 Pod 준비 상태와 Metrics Server 수집 확인 범위이며 전체 업무 흐름을 재실행한 결과는 아니다.
+
+### 단계별 리소스 측정
+
+각 열은 단일 시점 측정값이다. CPU 합계는 Docker Stats 기준이며 4 vCPU(400%) 대비 비율로 환산했다. 가상화 메모리 사용량은 MemTotal - MemAvailable 기준이다. PVC 요청 용량과 실제 Docker 디스크 사용량은 다르다.
+
+| 측정 항목 | 8GB 설치 전 | 8GB 전체 설치 | 12GB 전체 설치 (CPU 조정 전) |
+| --- | ---: | ---: | ---: |
+| 가상화 총 메모리(GiB) | 7.76 | 7.76 | 11.68 |
+| 가상화 메모리 사용량 추정(GiB) | 4.75 | 5.98 | 6.36 |
+| 가용 메모리(GiB) | 3.01 | 1.78 | 5.32 |
+| 컨테이너 CPU 합계(%) | 42.77 | 308.85 | 37.34 |
+| 전체 4 vCPU 대비 CPU(%) | 10.69 | 77.21 | 9.34 |
+| Swap 사용량(MiB) | 548.27 | 약 999 | 0.24 |
+| Docker 이미지(GB) | 3.064 | 3.064 | 3.064 |
+| Docker 컨테이너(GB) | 1.787 | 1.800 | 1.827 |
+| Docker 볼륨(GB) | 10.20 | 14.22 | 14.38 |
+
+8GB 및 12GB 시험 사이에 호스트 실행 프로세스와 WSL 실행 상태도 달라졌다. 동일 조건에서 관측성 자체의 순수 오버헤드를 분리한 결과는 아니다. Docker 디스크 수치는 전체 Engine 사용량이며 관측성 전용 사용량이 아니다.
+
+12GB 전체 설치 초기, Metrics Server 제외 관측성 컨테이너의 `kubectl top` 합계:
+
+| 구성 | 메모리(Mi) |
+| --- | ---: |
+| Grafana 및 Sidecar | 555 |
+| Prometheus 및 Reloader | 419 |
+| Alloy 및 Reloader 2세트 | 334 |
+| Loki | 72 |
+| node-exporter 3개 | 53 |
+| Prometheus Operator | 49 |
+| Alertmanager 및 Reloader | 43 |
+| kube-state-metrics | 19 |
+| 합계 | 1544 |
+
+CPU 합계 48m. Grafana 본체 363Mi, Sidecar 2개 192Mi이며 본체의 512Mi Limit과 Pod 전체 사용량을 혼동하지 않는다.
+
+CPU Limit 1000m 적용 후 실제 주문 수행 및 조회가 이루어진 검증 구간의 측정값: Docker CPU 합계 45.38%(4 vCPU 대비 11.35%), 컨테이너 메모리 합계 약 9.23GiB(Docker Stats 기준). 해당 시점에 peakorder 8/8, monitoring 11/11 Ready였다. 주문 처리 중 최대 사용량을 별도로 연속 수집한 결과는 아니다.
+
+### 트러블슈팅
+
+| 현상 | 확인 근거 및 조치 | 결과 |
+| --- | --- | --- |
+| 8GB 전체 관측성 설치 후 응답 지연 및 Pod 재시작 | Memory PSI full avg60 44.05%, Swap 약 999MiB, 호스트 Windows 가용 메모리 0.76GiB까지 감소. 선택 구성 제거 후 회복. 일부 호스트 프로세스 종료 및 WSL 메모리 12GB 변경, CPU·Swap 유지 | 12GB 재설치 초기 Memory PSI full avg60 0.22%, I/O full avg60 0.09%. 노드 및 앱 정상 복구 |
+| 12GB 환경에서 Grafana 화면 응답 불가 | Health API 5초 Timeout, Readiness 반복 실패, Liveness 실패로 kubelet 재시작(Exit 137, Reason Error, OOMKilled 미확인). 이전 컨테이너 최대 working set 491.44Mi/512Mi, 1분 CPU Throttling 비율의 30분 최댓값 100% | Local CPU Limit만 500m → 1000m 변경. Health API 200/6.3ms 및 Prometheus·Loki 조회 정상 복구. 초기 검증 시 신규 Pod Restart 0 |
+
+Grafana의 CPU 제한이 병목 후보임을 확인했으나 Throttling 최댓값만으로 장애의 근본 원인을 확정하지 않는다. 메모리 Limit도 근접 상태였으므로 후속 검증 시 함께 확인한다. Probe 타임아웃이나 메모리 Limit은 변경하지 않았다. 8GB 시험에서 확인한 노드 MemoryPressure는 False였고 OOMKilled는 확인되지 않았다. WSL 재시작으로 인한 기존 Pod 재시작은 장애에 따른 재시작과 구분한다.
+
+### 검증 범위 및 한계
+
+- 12GB / 4 vCPU 환경에서 관측성 전체 설치 및 실제 서비스 사용 가능성을 확인했다. 최소·권장 사양 확정은 #501에서 수행한다.
+- Grafana Local CPU override 적용 후 10분 동안 추가 재시작 없이 동작했으며 Health API HTTP 200/4.9ms를 확인했다. 최종 점검에서 노드 3개 모두 MemoryPressure=False를 확인했다. 이전 장애 발생 시간인 약 17분을 초과하는 안정성 검증은 아직 완료하지 않았다.
+- 12GB 환경에서 선택 구성 제거 후 전체 업무 시나리오, 동일 조건의 설치 전후 반복 측정, ARM64 실제 구동, macOS/Linux 명령 실행 및 전체 재구축은 미검증이다.
+- Tempo·Istio·Kyverno·Falco 등 후속 심화 기술은 #500 검증 범위가 아니다.
+
+## 6. Local 통합 검증 및 재구축 (#501)
+
+검증일: 2026-12-09. 기준 커밋 `af72c01`.
+Windows 11 / Docker Desktop WSL2 / AMD64, 4 vCPU / 가상화 RAM 11.68GiB / Swap 2GiB.
+
+### 공통 설정 기반 재구축
+
+| 항목 | 결과 |
+| --- | --- |
+| kind 삭제·재생성 및 API Server | PASS, 127.0.0.1:16443 |
+| 노드 / CoreDNS / TigeraStatus | 3 Ready / 정상 / 4 Available |
+| Envoy Gateway / MetalLB | PASS, Gateway Programmed=True, IP 172.18.255.200 |
+| Namespace / NetworkPolicy | 공통 설정 적용 성공 |
+| Local Path Provisioner | v0.0.37 교체 및 기본 StorageClass 확인 |
+| 외부 PostgreSQL | 기존 DB 6개 유지, Service / EndpointSlice 복구 |
+| RabbitMQ | Restricted PSA dry-run 및 배포 PASS, 2Gi PVC Bound, ping 성공 |
+| Secret | 9개 재생성 |
+| GHCR 이미지 | 기존 AMD64 이미지 7개, 3노드 로드 |
+| 앱 배포 | 29개 리소스 dry-run 및 적용, Deployment 7/7 Ready |
+| Metrics Server | APIService Available, top 조회 PASS |
+| 관측성 | Helm 3개 Release deployed, Prometheus 10Gi / Loki 5Gi PVC Bound |
+
+기존 PostgreSQL 컨테이너와 Named Volume을 유지하고 Kubernetes 리소스 및 노드 내부 데이터를 초기화했다.
+기존 메뉴 데이터와 계정으로 다시 로그인할 수 있음을 확인했다.
+신규 빈 PostgreSQL에 대한 초기화 SQL 일괄 실행은 수행하지 않았다.
+
+### 핵심 업무 및 관측성 통합 검증
+
+| 항목 | 결과 |
+| --- | --- |
+| 주문 ID / 번호 | 3 / 261209-0001 |
+| 메뉴 / 수량 | 프렌치프라이 / 1개 |
+| 결제 | APPROVED / 3800원 |
+| 재고 예약 | CONFIRMED, 메뉴 ID 7, 수량 1 |
+| 재고 확보·확정 로그 | 확인 |
+| 현재 재고 / 예약 수량 | 2 / 0 |
+| Cooking / Order | DONE / COMPLETED |
+| RabbitMQ | 정상 큐별 소비자 1, ready / unacknowledged / DLQ 0 |
+| Prometheus | 업무 대상 UP 합계 7, HTTP 요청률 조회 성공 |
+| Loki | 주문 ID 3 관련 로그 9건 |
+| 최종 Helm 설정 적용 후 | Prometheus 및 Loki 조회 성공 |
+
+재고 차감 직전 수량은 별도로 측정하지 않았다. 예약 확정 상태, 품목 수량, 현재 재고 및 커밋 후 로그를 확인했다.
+차감 전후 수량의 직접 비교는 #499 기존 검증을 근거로 하며 이번 주문에 대해서는 미검증이다.
+
+### 단계별 리소스 측정 종합
+
+#496-#500의 측정값을 종합한 가상화 RAM 8GB(실측 7.76GiB) 환경의 단계별 기록이다.
+
+| 단계 | 사용 메모리 추정(GiB) | 가용 메모리(GiB) | 4 vCPU 대비 CPU(%) | Docker 이미지(GB) | Docker 컨테이너(GB) | Docker 볼륨(GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| kind | 1.26 | 6.50 | 4.49 | 1.343 | 0.004 | 1.991 |
+| Calico | 2.36 | 5.40 | 6.45 | 1.343 | 1.787 | 4.304 |
+| 전체 네트워크 | 2.85 | 4.91 | 8.70 | 1.350 | 1.787 | 5.573 |
+| 데이터 인프라 | 3.00 | 4.76 | 12.09 | 1.785 | 1.787 | 6.383 |
+| 애플리케이션 | 4.88 | 2.88 | 21.60 | 2.940 | 1.787 | 9.828 |
+| 전체 관측성 | 5.98 | 1.78 | 77.21 | 3.064 | 1.800 | 14.22 |
+
+#501의 가상화 RAM 12GB(실측 11.68GiB) 환경에서 Metrics Server까지 구축한 상태와 전체 선택 관측성 설치 직후를 비교했다.
+
+| 항목 | 09:26:44 설치 전 | 09:32:52 설치 후 |
+| --- | ---: | ---: |
+| 전체 메모리(GiB) | 11.68 | 11.68 |
+| 사용 메모리 추정(GiB) | 4.89 | 6.56 |
+| 가용 메모리(GiB) | 6.80 | 5.12 |
+| Swap 사용량(MiB) | 1.98 | 10.45 |
+| Docker CPU 합계(%) | 59.11 | 47.87 |
+| 전체 4 vCPU 대비 CPU(%) | 14.78 | 11.97 |
+| 업무 Pod 메모리(MiB) | 1967 | 1904 |
+| 관측성 Pod 메모리(MiB) | - | 1597 |
+| Memory PSI full avg60(%) | 0.21 | 0.27 |
+| I/O PSI full avg60(%) | 0.06 | 0.03 |
+| Docker 이미지(GB) | 3.064 | 3.064 |
+| Docker 컨테이너(GB) | 1.787 | 1.794 |
+| Docker 볼륨(GB) | 9.56 | 13.43 |
+| Docker 빌드 캐시(GB) | 1.566 | 1.566 |
+
+메모리 사용량 추정은 MemTotal - MemAvailable 기준이다. 설치 전후 추정 사용량 차이는 약 1.68GiB, Docker 볼륨 차이는 3.87GB이다.
+Grafana 메모리 조정 전 단일 시점의 결과이며, 부하와 캐시가 통제된 비교가 아니다. CPU 감소를 성능 개선으로 해석하지 않는다.
+Docker 디스크 수치는 Engine 전체 사용량으로 실제 SSD 여유 공간과 구분한다.
+
+### 트러블슈팅
+
+#### kind API Server 호스트 포트 충돌
+
+- 현상: 기존 kind 클러스터의 API Server에 Windows 호스트에서 접속할 수 없었다. 노드 내부 readyz는 정상이나 Docker의 실제 호스트 포트 매핑은 존재하지 않았다.
+- 원인: 기존 동적 포트 62654가 Windows TCP 제외 범위 62577-62676에 포함됐다. 해당 포트의 Docker 바인딩 시험도 실패했다. 제외 범위의 변경 원인은 미확정이다.
+- 해결: 사용 가능한 16443을 `kind-config.yaml`의 apiServerPort로 고정한 뒤 클러스터를 재생성했다. 외부 PostgreSQL 데이터는 보존했다.
+- 검증: 127.0.0.1:16443 포트 매핑 및 readyz 정상, 공통 환경 재구축과 실제 서비스 사용 확인. 향후 OS 재시작 후의 고정 포트 충돌 여부는 별도 확인이 필요하다.
+
+#### Grafana Explore 조회 중 OOMKilled
+
+- 현상: Grafana 조회 중 포트포워딩이 끊기고 컨테이너가 재시작됐다. 09:46:27 Prometheus 쿼리는 성공(약 367ms)했으나 09:46:28 Grafana 본체가 종료됐다.
+- 원인: 컨테이너 종료 Reason OOMKilled, Exit Code 137, Memory Limit 512Mi. #500의 CPU Limit 조정만으로 재발을 방지하지 못했다. 이번 장애는 컨테이너 메모리 제한 초과로 확인했으며 이전 장애의 원인까지 소급 확정하지 않는다.
+- 해결: Local Memory Limit 1Gi 임시 적용 후 본체 647Mi(기존 한도 초과), 전체 Pod 804Mi, 재시작 0회를 확인했다. 최종 Local Helm values에 아래 리소스 설정을 반영했다.
+
+| 항목 | 기존 | 최종 |
+| --- | --- | --- |
+| CPU Request | 50m | 50m |
+| CPU Limit | 1000m | 1000m |
+| Memory Request | 256Mi | 512Mi |
+| Memory Limit | 512Mi | 1Gi |
+
+- 검증: Helm Revision 2, GOMEMLIMIT 921MiB, 신규 Grafana Pod 3/3 Ready 및 초기 재시작 0회. 최종 설정에서 Prometheus 업무 대상 UP 합계 7 및 Loki 주문 로그 9건 조회 성공.
+- 한계: 최종 설정의 장시간·고부하 안정성은 별도 시험하지 않았다. Dev/Prod 및 공통 values는 변경하지 않았다.
+
+### 시스템 요구사항 및 확장 기준
+
+| 항목 | 기본 환경 권장 최소 | 전체 관측성 포함 권장 |
+| --- | --- | --- |
+| Host RAM | 16GB | 32GB |
+| Virtual CPU | 4 vCPU | 4 vCPU 이상 (개발·빌드 병행 시 8 vCPU 권장) |
+| Virtual RAM | 8GB | 12GB 이상 |
+| Swap | 2GB | 2GB |
+| 실제 디스크 여유 | 50GB | 80GB 이상 |
+
+8GB 기본 환경은 #496-#500에서 구동을 확인했다. 8GB 전체 관측성 시험에서는 Memory PSI full avg60 44.05%, Swap 약 999MiB 등의 압박이 발생했다.
+12GB 환경에서 전체 구성 재구축 및 업무·관측성 기능을 확인했다. 설치 직후 가용 메모리 5.12GiB는 최종 Grafana 조정 전 수치이며 심화 기술 추가 용량을 보장하지 않는다.
+Host RAM, 디스크 및 개발·빌드 병행 시 CPU 권장값은 여유를 고려한 계획 기준이며 실측한 절대 최소값이 아니다.
+Istio, Tempo, Kyverno, Falco 및 이중화 적용 시 담당자가 설치 전후 CPU·RAM·디스크를 측정하고 요구사항을 갱신한다.
+
+### 상위 이슈 #494 완료 조건 대조
+
+| 완료 조건 | 검증 근거 및 상태 |
+| --- | --- |
+| 노드, DNS, 노드 간 통신, NetworkPolicy | #497 PASS, #501 재구축 확인 |
+| Gateway 외부 접근, HTTPRoute, JWT, 비인가 차단 | #497/#499 PASS, #501 업무 접근 확인 |
+| PVC 및 Pod 재생성 시 데이터 유지 | #498 PASS |
+| 독립 DB, Flyway, Seed, RabbitMQ | #498/#499 PASS, #501 기존 DB 유지 및 업무 연동 확인 |
+| 앱 7개 및 고객·관리자 핵심 흐름 | #499/#501 PASS, 이번 재고 전후 직접 측정 제외 |
+| GHCR 및 로컬 빌드 이미지 | #499 PASS, 로컬 빌드 Menu/Frontend 범위 |
+| 관측성 설치·조회·선택 제거 | #500/#501 PASS |
+| Local context 및 Dev/Prod 격리 | Local 대상 및 전용 설정 사용 |
+| AMD64/ARM64 및 팀원 환경 호환성 | AMD64 PASS, ARM64/macOS 실환경 미검증 |
+| 단계별 실측, 최적화, 요구사항 | #496-#501 실측 및 Local Grafana 조정 |
+| 공통 설정 기반 삭제·초기화·재구축 | kind 재구축 PASS, 외부 DB 보존 및 신규 DB 일괄 초기화 미검증 |
+| Git 반영 및 공유 | #501 PR 리뷰 및 병합 이후 완료 |
+
+### 검증 범위 및 한계
+
+- ARM64 실제 구동, macOS Lima 및 Bash 절차의 실환경 실행은 미검증이다. GHCR 앱 이미지는 AMD64이며 ARM64는 로컬 빌드 대체 절차를 사용한다.
+- 신규 PostgreSQL 초기화 SQL 일괄 실행 및 완전 초기화는 미검증이다. 이번 재구축은 기존 DB를 보존했다.
+- 기존 #497-#500의 개별 시험은 모두 반복하지 않고 기존 검증 기록을 근거로 삼았다.
+- 이번 주문의 차감 직전 재고 실측값은 확보하지 못했다.
+- 최종 Grafana 설정에서 정상 조회를 확인했으나 장시간 및 고부하 안정성, 조정 후 전체 환경의 추가 리소스 증가는 별도 측정하지 않았다.
+- 후속 심화 기술의 실측과 팀원별 환경 구축은 해당 담당자의 작업 범위이다.
