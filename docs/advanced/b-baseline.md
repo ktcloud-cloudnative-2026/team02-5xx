@@ -73,7 +73,7 @@ CRITICAL·HIGH 85건의 출처:
 
 ### 1-2. HIGH 조치 후 (#582)
 
-- 공통 Dockerfile에서 빌드할 때 Alpine 패키지를 갱신하고, order·payment `amqp-client`를 5.34.0으로 올렸다([docs/ci.md](../ci.md#high-조치--issue-582)).
+- 공통 Dockerfile에서 빌드할 때 Alpine 패키지를 갱신하고, order·payment·cooking `amqp-client`를 5.34.0으로 올렸다([docs/ci.md](../ci.md#high-조치--issue-582)).
 - Local 실측(2026-12-09, Trivy 0.77.0, DB 12-09 01:22 UTC, 같은 소스로 변경 전후 빌드):
 
 | 이미지 | 변경 전 CRITICAL / HIGH (수정 가능) | 변경 후 | 변경 전 HIGH 출처 |

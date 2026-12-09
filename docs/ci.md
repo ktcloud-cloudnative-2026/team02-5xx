@@ -508,7 +508,7 @@ PR(`image_ci`)과 main(`image_publish`)에서 이미지를 빌드한 직후, 같
 - 공통 Dockerfile의 실행 단계에서 `apk upgrade --no-cache`로 Alpine 패키지를 빌드 시점 최신 보안 수정판으로 갱신한다. 베이스 이미지가 다시 게시되기 전에도 수정판이 나온 OS 패키지 취약점이 빠진다.
   - 대가: 같은 커밋이라도 빌드 날짜에 따라 패키지 리비전이 달라질 수 있다(이미 `--pull`로 베이스 태그를 쓰고 있어 이전에도 같았다). 이미지 크기는 약 15MB 늘었다.
   - Java 실행 단계의 앱 사용자는 UID 100·GID 101로 고정하고 패키지 갱신보다 먼저 만든다. 갱신된 busybox가 `klogd` 사용자를 추가하면서 자동 번호가 101로 밀려 Deployment `runAsUser: 100`(#516)과 어긋나는 것을 Local 빌드에서 확인했다.
-- order·payment는 `ext['rabbit-amqp-client.version'] = '5.34.0'`으로 Spring Boot 기본값(5.30.0)을 올렸다. Spring Boot가 이 버전 이상을 기본값으로 올리면 지운다.
+- order·payment·cooking은 `ext['rabbit-amqp-client.version'] = '5.34.0'`으로 Spring Boot 기본값(5.30.0)을 올렸다. Spring Boot가 이 버전 이상을 기본값으로 올리면 지운다.
 - Local 실측(2026-12-09, Trivy 0.77.0, DB 12-09 01:22 UTC, 같은 소스로 변경 전후 빌드): 수정 가능한 HIGH auth 12 → 0, order 16 → 0, web-frontend 13 → 0. CRITICAL은 전후 0.
 
 ## 이미지 서명·SBOM(cosign keyless) — Issue #543
