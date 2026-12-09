@@ -16,7 +16,7 @@
 | Pod CIDR | 10.244.0.0/16 |
 | Service CIDR | 10.96.0.0/12 |
 | CNI | Calico v3.33.0 |
-| API Server | 127.0.0.1 |
+| API Server | 127.0.0.1:16443 |
 | Envoy Gateway | v1.9.3 |
 | MetalLB | v0.16.1 (L2) |
 | Host Access | localhost:8080 (port-forward) |
@@ -28,16 +28,23 @@
 | kube-prometheus-stack | 93.2.2 (선택) |
 | Loki / Alloy | 21.3.1 / 1.15.0 (선택) |
 
-## 시스템 요구사항 후보
+## 시스템 요구사항
 
-| 항목 | 최소 | 권장 |
+| 항목 | 기본 환경 권장 최소 | 전체 관측성 포함 권장 |
 | --- | --- | --- |
 | Host RAM | 16GB | 32GB |
-| Virtual CPU | 4 vCPU | 8 vCPU 이상 |
-| Virtual RAM | 8GB | 16GB |
-| Disk | 50GB | 80GB 이상 |
+| Virtual CPU | 4 vCPU | 4 vCPU 이상 (개발·빌드 병행 시 8 vCPU 권장) |
+| Virtual RAM | 8GB | 12GB 이상 |
+| Swap | 2GB | 2GB |
+| 실제 디스크 여유 | 50GB | 80GB 이상 |
 
-실제 환경 구축 및 리소스 측정 후 확정한다.
+기본 환경은 클러스터, 네트워크, PostgreSQL, RabbitMQ, 애플리케이션 7개 및 Metrics Server를 포함한다.
+Windows Docker Desktop WSL2 / AMD64에서 기본 환경 8GB와 전체 관측성 환경 12GB를 검증했다.
+8GB에서 전체 관측성을 설치하면 메모리 압박이 발생할 수 있으므로 필요한 구성만 선택 설치한다.
+가상화 CPU·RAM은 실제 구동과 측정을 근거로 한 권장 기준이며, 절대 최소 사양이나 최대 처리량을 의미하지 않는다.
+Host RAM, 디스크, 개발·빌드 병행 시의 CPU 권장값은 개발 및 데이터 증가 여유를 고려한 계획 기준이다.
+Istio, Tempo, Kyverno, Falco 및 워크로드 이중화의 추가 요구량은 해당 담당자가 설치 전후 실측하여 갱신한다.
+ARM64 및 macOS Lima 실제 구축은 미검증이다.
 
 ### Linux 커널 사전 점검 — inotify
 
@@ -123,6 +130,28 @@ kind delete cluster --name peakorder-local
 ```
 
 클러스터 삭제 시 노드 내부의 데이터와 리소스도 삭제된다.
+
+### 재구축 및 데이터 보존
+
+- kind 삭제 시 Kubernetes Secret 및 노드 내부 PVC 데이터(RabbitMQ, Prometheus, Loki 등)가 삭제된다.
+- 외부 PostgreSQL 컨테이너와 Named Volume은 별도로 보존할 수 있다.
+- 재생성 후 본 문서의 네트워크, 스토리지, DB 연결, Secret, 애플리케이션, 관측성 절차를 순서대로 적용한다.
+- PostgreSQL IP를 재확인하고 EndpointSlice를 갱신한다. 기존 DB에는 초기화 SQL 및 Seed를 반복 실행하지 않는다.
+- 기존 DB 비밀번호와 일치하는 Secret을 재생성한다. JWT 키 재생성 후에는 다시 로그인한다.
+- 신규 DB 초기화는 기존 데이터 보존 재구축과 구분한다. 데이터 삭제 전 대상과 백업 여부를 확인한다.
+
+### API Server 포트 충돌 대응
+
+API Server는 127.0.0.1:16443으로 고정한다. Windows에서 동적 할당 포트가 TCP 제외 범위에 포함되어 호스트 접근에 실패한 사례가 있다.
+클러스터 생성 전 포트 사용 여부 및 제외 범위를 확인한다.
+
+```powershell
+netsh interface ipv4 show excludedportrange protocol=tcp
+Get-NetTCPConnection -LocalPort 16443 -ErrorAction SilentlyContinue
+```
+
+충돌 시 개인용 kind 설정 복사본에서 사용 가능한 포트를 지정한다. OS 제외 범위를 임의로 삭제하지 않는다.
+기존 클러스터에는 설정 파일 변경만으로 적용되지 않으므로 데이터 보존 범위를 확인한 후 재생성 여부를 결정한다.
 
 ## 네트워크 인프라 구성
 
@@ -835,7 +864,7 @@ docker exec peakorder-local-worker curl -fsS http://LOADBALANCER_IP/
 
 ## 관측성 구성
 
-Metrics Server는 기본 구성으로 유지하고, 메트릭·대시보드(monitoring)와 로그(loki + alloy)는 필요에 따라 선택 설치한다. Helm으로 Local 클러스터에 직접 설치하며 Dev의 공통 values를 재사용한다. Grafana CPU Limit만 Local values로 1000m를 지정한다. Dev·Prod와 공통 Base는 변경하지 않는다.
+Metrics Server는 기본 구성으로 유지하고, 메트릭·대시보드(monitoring)와 로그(loki + alloy)는 필요에 따라 선택 설치한다. Helm으로 Local 클러스터에 직접 설치하며 Dev의 공통 values를 재사용한다. Grafana는 Local values로 CPU Limit 1000m, Memory Request 512Mi, Memory Limit 1Gi를 지정한다. Dev·Prod와 공통 Base는 변경하지 않는다.
 
 ### Metrics Server (기본)
 
@@ -939,7 +968,7 @@ kubectl --context kind-peakorder-local -n monitoring port-forward --address 127.
 | Loki | `{namespace="peakorder"}` | 최근 Pod 로그 |
 | Loki | `sum by (app) (count_over_time({namespace="peakorder"}[15m]))` | 앱별 로그 집계 |
 
-Loki 단독 설치 시 `http://127.0.0.1:3100/ready` 및 Loki HTTP API로 확인할 수 있다. Grafana 응답 지연 시 `/api/health`, Pod 이벤트, 재시작, 메모리 및 CPU Throttling을 확인한다. 관측성 설치 전후와 서비스 사용 중 `docker stats --no-stream`, `docker system df`, `kubectl --context kind-peakorder-local top nodes` 및 Pod 상태를 비교한다. 가상화 환경 사양의 최종 확정은 #501에서 수행한다.
+Loki 단독 설치 시 `http://127.0.0.1:3100/ready` 및 Loki HTTP API로 확인할 수 있다. Grafana 응답 지연 시 `/api/health`, Pod 이벤트, 재시작, 메모리 및 CPU Throttling을 확인한다. 관측성 설치 전후와 서비스 사용 중 `docker stats --no-stream`, `docker system df`, `kubectl --context kind-peakorder-local top nodes` 및 Pod 상태를 비교한다. 시스템 요구사항과 실측 결과는 본 문서 및 `verification.md`의 #501 기록을 참고한다. Grafana OOMKilled가 발생하면 본체의 메모리 제한과 사용량을 확인한다. 512Mi 제한에서 발생한 조회 중 종료는 Local Memory Limit 1Gi로 상향하여 정상 조회를 확인했다.
 
 검증 완료 후 사용한 포트포워딩을 Ctrl+C로 종료하고 임시 터미널을 닫는다. 클러스터 및 설치된 관측성 구성은 유지한다.
 
@@ -977,3 +1006,4 @@ kubectl --context kind-peakorder-local top nodes
 - #498 Local 스토리지 및 데이터 인프라 구축
 - #499 Local 애플리케이션 배포 구성
 - #500 Local 관측성 구성
+- #501 Local 통합 검증 및 공통 환경 구성 정리
