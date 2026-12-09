@@ -992,6 +992,18 @@ kubectl --context kind-peakorder-local -n peakorder get pods
 kubectl --context kind-peakorder-local top nodes
 ```
 
+## 사용자 RBAC 역할 (선택)
+
+조회(`team02:viewers`)·장애 시험(`team02:operators`) 역할을 Local에서 확인한다(#579). 역할과 인증서 발급 절차는 [docs/advanced/rbac.md](../../docs/advanced/rbac.md)를 참고한다.
+
+```sh
+kubectl --context kind-peakorder-local apply -k deploy/platform/local/rbac
+kubectl --context kind-peakorder-local auth can-i list secrets -n peakorder --as=test --as-group=team02:viewers
+kubectl --context kind-peakorder-local auth can-i delete pods -n peakorder --as=test --as-group=team02:operators
+```
+
+첫 번째는 `no`, 두 번째는 `yes`가 나와야 한다. 제거는 `delete -k`로 한다.
+
 ## 배포 정책 구성 — Kyverno (선택)
 
 이미지 허용 목록·`latest` 금지·팀 GHCR 서명 검증 정책을 Local에서 검증한다(#570). Dev와 같은 공통 values(`deploy/platform/kyverno/values.yaml`)와 정책 base(`deploy/platform/base/kyverno-policies`)를 쓴다. 정책은 모두 Audit·Warn(보고만)이며, Kyverno가 멈춰도 배포는 막히지 않는다. 운영·전환 조건은 [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md)를 참고한다.

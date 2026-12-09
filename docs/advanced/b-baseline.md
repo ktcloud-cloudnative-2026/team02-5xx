@@ -177,6 +177,12 @@ Argo CD AppProject:
 - Local 매니페스트(앱 7개·RabbitMQ): 허용 목록·latest 위반 0건, 서명 위반 7건(#543 이전 이미지). #543 이후 서명 이미지는 검증 통과.
 - 배포 차단 정책: Dev·Prod 없음(변화 없음). Dev 반영은 검토 후 진행한다.
 
+### 4-3. 사용자 RBAC 역할 Local 검증 (#579)
+
+- 개선 전(dev 조회): 팀원 모두 `kubernetes-admin`(cluster-admin) 하나를 함께 쓴다. 사람별 계정 0개, 역할 구분 0개.
+- `team02:viewers`(조회, Secret 제외)·`team02:operators`(장애 시험용 Pod 삭제·replica 조정) 역할을 만들고 Local kind에서 권한 표와 CSR 발급 인증서 접속으로 확인했다([rbac.md](rbac.md)). 두 역할 모두 Secret 조회·`exec`·RBAC 변경 거부.
+- dev 반영과 팀원 인증서 발급은 병합·팀 합의 후 진행한다.
+
 ## 5. 환경 일원화
 
 | 항목 | 개선 전 |
@@ -246,7 +252,7 @@ Argo CD AppProject:
 
 - **prod 클러스터 실제 상태.** 이 측정 세션에서 prod 조회를 하지 않았다. prod의 namespace 라벨, admission 설정, ServiceAccount, 실제 실행 digest는 Git 매니페스트 기준으로만 적었다.
 - **컨테이너 실제 실행 UID.** `kubectl exec`를 쓰지 않았다. 이미지 설정의 `USER` 값(이름)만 확인했다.
-- **사용자(사람) 계정의 클러스터 권한.** kubeconfig·클러스터 사용자 권한은 조회하지 않았다.
+- **사용자(사람) 계정의 클러스터 권한.** 측정 당시에는 조회하지 않았다. 12-09 조회 결과는 4-3에 적었다.
 
 ## 재측정 방법
 
