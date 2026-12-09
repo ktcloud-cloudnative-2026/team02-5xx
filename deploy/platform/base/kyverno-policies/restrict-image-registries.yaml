@@ -1,0 +1,47 @@
+# 승인된 이미지만 peakorder에서 실행한다(#566).
+# - 팀 GHCR(ghcr.io/ktcloud-cloudnative-2026/team02-5xx/*)
+# - 공통 인프라: RabbitMQ·Redis(매니페스트의 고정 태그 그대로)
+# - Istio(#510 합의): sidecar proxyv2와 istio-system 구성요소, 1.31.5 고정
+# 태그를 올리거나 새 외부 이미지를 쓰려면 이 목록을 바꾸는 PR을 함께 올린다(필수 리뷰 대상).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-image-registries
+spec:
+  validationActions: [Audit, Warn]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: peakorder
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  autogen:
+    podControllers:
+      controllers: ["deployments", "statefulsets"]
+  variables:
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image)
+        + (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+        + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(c, c.image) : [])
+    - name: allowedPrefixes
+      expression: >-
+        ['ghcr.io/ktcloud-cloudnative-2026/team02-5xx/']
+    - name: allowedImages
+      expression: >-
+        ['rabbitmq:4.3.7-management', 'redis:7.4',
+         'docker.io/istio/proxyv2:1.31.5', 'docker.io/istio/install-cni:1.31.5', 'docker.io/istio/pilot:1.31.5']
+    - name: denied
+      expression: >-
+        variables.images.filter(i, !(i in variables.allowedImages
+          || variables.allowedPrefixes.exists(p, i.startsWith(p))))
+  validations:
+    - expression: size(variables.denied) == 0
+      messageExpression: >-
+        '승인되지 않은 이미지: ' + variables.denied.join(', ')

@@ -1,0 +1,36 @@
+# 이미지는 명시적 태그(latest 제외)나 digest로 지정한다(#566, CLAUDE.md 8절 latest 금지).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-latest-tag
+spec:
+  validationActions: [Audit, Warn]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: peakorder
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  autogen:
+    podControllers:
+      controllers: ["deployments", "statefulsets"]
+  variables:
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image)
+        + (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+        + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers.map(c, c.image) : [])
+    - name: denied
+      expression: >-
+        variables.images.filter(i, !(i.contains('@')
+          || (i.substring(i.lastIndexOf('/') + 1).contains(':') && !i.endsWith(':latest'))))
+  validations:
+    - expression: size(variables.denied) == 0
+      messageExpression: >-
+        'latest이거나 태그가 없는 이미지: ' + variables.denied.join(', ')

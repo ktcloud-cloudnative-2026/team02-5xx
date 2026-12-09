@@ -1,0 +1,23 @@
+# Kyverno Helm values(#566). dev·prod 공통. 차트 kyverno 3.10.0(Kyverno v1.20.0).
+# - 정책은 policies.kyverno.io/v1(ValidatingPolicy·ImageValidatingPolicy)로 쓴다. 1.20부터 ClusterPolicy 등 기존 API는 실행되지 않는다.
+# - 도입 단계에서는 정책을 Audit(보고)·Warn으로만 쓰고, Kyverno가 멈춰도 배포를 막지 않도록 webhook 실패 정책을 Ignore로 강제한다.
+#   Enforce(Deny) 전환 시 이 설정을 다시 검토한다(docs/advanced/kyverno.md).
+customLabels:
+  team: team02
+
+crds:
+  customLabels:
+    team: team02
+
+features:
+  forceFailurePolicyIgnore:
+    enabled: true
+
+admissionController:
+  container:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 384Mi

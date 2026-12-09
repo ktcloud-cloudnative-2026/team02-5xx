@@ -164,6 +164,12 @@ Argo CD AppProject:
 - PSA 라벨이 있는 namespace: 0 / 3 → 2 / 3(monitoring은 예외로 기록).
 - 기준선 "권한 상승 제한" 항목은 peakorder에서 Kubernetes가 강제한다. 위반 Pod는 생성 단계에서 거부된다.
 
+### 4-2. 배포 정책 도입 후 (#566)
+
+- Kyverno(v1.20.0)를 platform AppProject로 배포하고, 이미지 레지스트리 허용 목록·latest 금지·팀 GHCR 서명 검증 정책 3개를 Audit·Warn으로 적용한다([운영 문서](kyverno.md)).
+- 배포 차단 정책: 없음 → 3개(Audit). Deny 전환은 서명된 이미지 교체 후 진행한다.
+- dev 적용 후 PolicyReport 위반 수를 이 절에 기록한다.
+
 ## 5. 환경 일원화
 
 | 항목 | 개선 전 |

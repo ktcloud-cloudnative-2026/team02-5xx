@@ -132,6 +132,7 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
   - Falco는 노드 커널 이벤트를 읽는 privileged DaemonSet이다. `falco` namespace에는 PSA `restricted`를 걸지 않는다(`peakorder`·`argocd`만 restricted, #529).
 - 서비스 prod Application 6개(백엔드)는 dev처럼 `/spec/replicas` ignoreDifferences와 `RespectIgnoreDifferences=true`를 둔다(#508). HPA가 정한 Pod 수를 Sync가 되돌리지 않게 하기 위함이다.
 - `prod/rabbitmq.yaml`, `prod/network-policies.yaml`: 공통 인프라 Application. 매니페스트는 `deploy/platform/prod/rabbitmq`·`deploy/platform/prod/network-policies`(Gateway·플랫폼 담당).
+- `dev|prod/kyverno.yaml`, `dev|prod/kyverno-policies.yaml`: Kyverno(차트 3.10.0)와 정책 Application(#566). `platform-<env>` 프로젝트를 쓰고, `kyverno` → `kyverno-policies` 순서로 수동 Sync한다. 운영·Enforce 전환 조건은 `docs/advanced/kyverno.md`.
 - 반영 순서: dev 검증 → prod overlay PR → 리뷰·승인·병합 → GitOps 담당이 Application을 하나씩 수동 Sync → 각 서비스 담당이 기능 확인. 병합만으로는 prod가 바뀌지 않는다.
 
 ### 초기 Prod 준비 기록 (2026-11-27)

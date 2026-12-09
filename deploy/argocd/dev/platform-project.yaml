@@ -1,5 +1,5 @@
 # dev 클러스터 공통 구성용 AppProject(#564). prod `platform-prod`와 같은 허용 범위를 둔다.
-# - Istio(istio-system, #510), Falco(falco)를 Argo CD로 배포할 때 쓴다. dev metrics-server는 직접 설치 상태라 kube-system은 넣지 않았다.
+# - Istio(istio-system, #510), Falco(falco), Kyverno(kyverno, #566)를 Argo CD로 배포할 때 쓴다. dev metrics-server는 직접 설치 상태라 kube-system은 넣지 않았다.
 # - 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2)를 렌더해 나온 종류로 한정했다.
 #   Istio·Falco Application과 values는 각 담당 작업 PR로 들어온다. 이 파일은 허용만 한다.
 # - 클러스터 권한(ClusterRole·ClusterRoleBinding·CRD·admission webhook)을 만들 수 있으므로,
@@ -20,11 +20,15 @@ spec:
     - https://blob.istio.io/istio-release/charts
     # Falco 공식 Helm 차트
     - https://falcosecurity.github.io/charts
+    # Kyverno 공식 Helm 차트(#566)
+    - https://kyverno.github.io/kyverno/
   destinations:
     - server: https://kubernetes.default.svc
       namespace: istio-system
     - server: https://kubernetes.default.svc
       namespace: falco
+    - server: https://kubernetes.default.svc
+      namespace: kyverno
   clusterResourceWhitelist:
     - group: rbac.authorization.k8s.io
       kind: ClusterRole
@@ -37,6 +41,11 @@ spec:
       kind: MutatingWebhookConfiguration
     - group: admissionregistration.k8s.io
       kind: ValidatingWebhookConfiguration
+    # Kyverno 정책(#566). 클러스터 범위 리소스다.
+    - group: policies.kyverno.io
+      kind: ValidatingPolicy
+    - group: policies.kyverno.io
+      kind: ImageValidatingPolicy
   namespaceResourceWhitelist:
     - group: ""
       kind: ServiceAccount
@@ -58,3 +67,6 @@ spec:
       kind: HorizontalPodAutoscaler
     - group: policy
       kind: PodDisruptionBudget
+    # Kyverno 차트의 설치·업그레이드·삭제 hook Job(기존 정책 점검, CRD 이전, webhook 정리)
+    - group: batch
+      kind: Job

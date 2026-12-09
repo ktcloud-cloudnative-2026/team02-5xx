@@ -1,0 +1,18 @@
+# Kyverno 정책 prod Application(#566). kyverno-prod(CRD 포함)를 먼저 Sync한 뒤 수동 Sync한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno-policies-prod
+  namespace: argocd
+  labels:
+    app: kyverno-policies
+    team: team02
+spec:
+  project: platform-prod
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/prod/kyverno-policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
