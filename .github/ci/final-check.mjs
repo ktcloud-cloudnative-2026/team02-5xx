@@ -4,6 +4,7 @@ import {
   imageSummary,
   scanRequired,
   scopedToChanges,
+  signRequired,
 } from "./image-ci.mjs";
 import { appendFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -150,6 +151,7 @@ try {
       {
         scoped: scopedToChanges(process.env),
         scanRequired: scanRequired(process.env),
+        signRequired: signRequired(process.env),
       },
     );
     imageState.normalSkips.forEach((id) => normalSkips.add(id));

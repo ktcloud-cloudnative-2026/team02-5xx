@@ -218,6 +218,87 @@ export function gradleCacheArgs(env, kind) {
   return ["--build-context", "gradle-ro-cache=" + caches];
 }
 
+// Issue #543: main 게시 직후 이미지 digest에 cosign keyless 서명과 CycloneDX SBOM(Trivy 생성)을 붙인다.
+// 워크플로가 CI_IMAGE_SIGN=required를 주면 서명·SBOM이 빠지거나 실패할 때 게시 작업이 실패한다.
+export function signRequired(env) {
+  return env.CI_IMAGE_SIGN === "required";
+}
+
+const digestPattern = /^sha256:[a-f0-9]{64}$/;
+
+export function registryDigest(execute, image) {
+  const repository = image.slice(0, image.lastIndexOf(":"));
+  const raw = requireSuccess(
+    execute(
+      "docker",
+      ["image", "inspect", "--format", "{{json .RepoDigests}}", image],
+      { quietStdout: true },
+    ),
+    "게시 이미지 digest 확인",
+  ).trim();
+  let digests;
+  try {
+    digests = JSON.parse(raw);
+  } catch {
+    throw new Error("게시 이미지 digest 확인 불가");
+  }
+  const found = (Array.isArray(digests) ? digests : [])
+    .filter((entry) => typeof entry === "string")
+    .map((entry) => entry.split("@"))
+    .find(([name, digest]) => name === repository && digestPattern.test(digest));
+  if (!found) throw new Error("게시 이미지 digest 확인 불가");
+  return found[1];
+}
+
+function signImage(env, execute, result, workdir) {
+  if (!env.CI_TRIVY_IMAGE || !env.CI_TRIVY_CACHE)
+    throw new Error("SBOM 생성 설정 누락(CI_TRIVY_IMAGE·CI_TRIVY_CACHE)");
+  const reference =
+    result.image.slice(0, result.image.lastIndexOf(":")) + "@" + result.digest;
+  requireSuccess(
+    execute("cosign", ["sign", "--yes", reference]),
+    "이미지 서명",
+  );
+  const sbom = result.id + ".cdx.json";
+  requireSuccess(
+    execute("docker", [
+      "run",
+      "--rm",
+      "-v",
+      "/var/run/docker.sock:/var/run/docker.sock",
+      "-v",
+      env.CI_TRIVY_CACHE + ":/root/.cache/trivy",
+      "-v",
+      workdir + ":/sbom",
+      env.CI_TRIVY_IMAGE,
+      "image",
+      "--image-src",
+      "docker",
+      "--format",
+      "cyclonedx",
+      "--quiet",
+      "--timeout",
+      "20m",
+      "--output",
+      "/sbom/" + sbom,
+      result.image,
+    ]),
+    "SBOM 생성",
+  );
+  requireSuccess(
+    execute("cosign", [
+      "attest",
+      "--yes",
+      "--type",
+      "cyclonedx",
+      "--predicate",
+      join(workdir, sbom),
+      reference,
+    ]),
+    "SBOM 첨부",
+  );
+}
+
 export function prepareContext(root, service, destination, execute) {
   const tracked = requireSuccess(
     execute("git", ["ls-files", "-z", "--", service.path + "/"], {
@@ -359,6 +440,7 @@ export function validateImageResults(
   results,
   published,
   requireScan = false,
+  requireSign = false,
 ) {
   if (!Array.isArray(results) || results.length !== plan.length)
     throw new Error("서비스별 이미지 결과 개수 불일치");
@@ -401,6 +483,15 @@ export function validateImageResults(
     ) {
       throw new Error("이미지 게시 상태 불일치");
     }
+    // #543: 게시한 결과는 (서명 필수 설정이면) digest 서명·SBOM 첨부까지 끝나야 통과로 본다.
+    if (
+      published &&
+      (requireSign || result.sign !== undefined) &&
+      (result.sign?.status !== "success" ||
+        !digestPattern.test(result.digest ?? ""))
+    ) {
+      throw new Error("이미지 서명·SBOM 미완료");
+    }
   }
 }
 
@@ -439,14 +530,32 @@ export function publishImages(root, env, report, execute = executeCommand) {
       ),
       "GHCR 로그인",
     );
-    for (const result of report.results) {
-      try {
-        requireSuccess(execute("docker", ["push", result.image]), "GHCR 게시");
-        result.publish = step("success", "빌드한 이미지 게시 완료");
-      } catch (cause) {
-        result.publish = step("failure", cause.message);
-        throw cause;
+    const sign = signRequired(env);
+    const workdir = sign ? mkdtempSync(join(tmpdir(), "peakorder-sbom-")) : "";
+    if (sign)
+      for (const result of report.results)
+        result.sign = step("not_run", "GHCR 게시 미완료");
+    try {
+      for (const result of report.results) {
+        try {
+          requireSuccess(execute("docker", ["push", result.image]), "GHCR 게시");
+          result.publish = step("success", "빌드한 이미지 게시 완료");
+        } catch (cause) {
+          result.publish = step("failure", cause.message);
+          throw cause;
+        }
+        if (!sign) continue;
+        try {
+          result.digest = registryDigest(execute, result.image);
+          signImage(env, execute, result, workdir);
+          result.sign = step("success", "digest 서명·SBOM 첨부 완료");
+        } catch (cause) {
+          result.sign = step("failure", cause.message);
+          throw cause;
+        }
       }
+    } finally {
+      if (workdir) rmSync(workdir, { recursive: true, force: true });
     }
   } catch (cause) {
     report.error = cause.message;
@@ -493,6 +602,7 @@ export function evaluateImageJobs(needs, plan, mode, options = {}) {
     results,
     mode === "main",
     options.scanRequired === true,
+    options.signRequired === true,
   );
   return { normalSkips, results };
 }
@@ -516,14 +626,27 @@ export function imageSummary(report) {
     );
   else {
     const scanned = report.results.some((result) => result.scan);
-    const steps = scanned ? ["build", "scan", "publish"] : ["build", "publish"];
+    const signed = report.results.some((result) => result.sign);
+    const steps = [
+      "build",
+      ...(scanned ? ["scan"] : []),
+      "publish",
+      ...(signed ? ["sign"] : []),
+    ];
+    const header = [
+      "서비스",
+      "이미지 빌드",
+      ...(scanned ? ["취약점 검사"] : []),
+      "GHCR 게시",
+      ...(signed ? ["서명·SBOM"] : []),
+      ...(scanned ? ["CRITICAL / HIGH (수정 가능)"] : []),
+      "이미지 태그",
+      ...(signed ? ["digest"] : []),
+      "사유",
+    ];
     lines.push(
-      scanned
-        ? "| 서비스 | 이미지 빌드 | 취약점 검사 | GHCR 게시 | CRITICAL / HIGH (수정 가능) | 이미지 태그 | 사유 |"
-        : "| 서비스 | 이미지 빌드 | GHCR 게시 | 이미지 태그 | 사유 |",
-      scanned
-        ? "| --- | --- | --- | --- | --- | --- | --- |"
-        : "| --- | --- | --- | --- | --- |",
+      "| " + header.join(" | ") + " |",
+      "| " + header.map(() => "---").join(" | ") + " |",
     );
     const counts = (v) =>
       v
@@ -535,8 +658,10 @@ export function imageSummary(report) {
         labels[result.build.status],
         ...(scanned ? [labels[result.scan?.status ?? "not_run"]] : []),
         labels[result.publish.status],
+        ...(signed ? [labels[result.sign?.status ?? "not_run"]] : []),
         ...(scanned ? [counts(result.vulnerabilities)] : []),
         result.image,
+        ...(signed ? [result.digest ?? "-"] : []),
         steps
           .filter((name) => result[name] && result[name].status !== "success")
           .map((name) => result[name].reason)
