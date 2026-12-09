@@ -1,5 +1,5 @@
 # prod 클러스터 공통 구성용 AppProject(#508, #577).
-# - metrics-server(kube-system), Istio(istio-system, #510), Falco(falco)를 이 프로젝트로 배포한다.
+# - metrics-server(kube-system), Istio(istio-system, #510), Falco(falco), Kyverno(kyverno, #590)를 이 프로젝트로 배포한다.
 # - 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick, #575)를 렌더해 나온 종류로 한정했다.
 #   Local kind의 Argo CD v3.6.1에서 시험용 Application을 Sync해 확인했다(docs: deploy/argocd/README.md).
 #   Istio·Falco Application과 values는 각 담당 작업 PR로 들어온다. 이 파일은 허용만 한다.
@@ -22,6 +22,8 @@ spec:
     - https://blob.istio.io/istio-release/charts
     # Falco 공식 Helm 차트
     - https://falcosecurity.github.io/charts
+    # Kyverno 공식 Helm 차트(#570, #590)
+    - https://kyverno.github.io/kyverno/
   destinations:
     - server: https://kubernetes.default.svc
       namespace: kube-system
@@ -29,6 +31,8 @@ spec:
       namespace: istio-system
     - server: https://kubernetes.default.svc
       namespace: falco
+    - server: https://kubernetes.default.svc
+      namespace: kyverno
   clusterResourceWhitelist:
     - group: rbac.authorization.k8s.io
       kind: ClusterRole
@@ -43,10 +47,25 @@ spec:
     - group: ""
       kind: Namespace
       name: falco
+    - group: ""
+      kind: Namespace
+      name: kyverno
     # Istio base: CRD 15개(모두 *.istio.io)와 기본 검증 webhook, istiod: sidecar 주입·검증 webhook(istio-*, istiod-*)
     - group: apiextensions.k8s.io
       kind: CustomResourceDefinition
       name: "*.istio.io"
+    # Kyverno 차트 3.10.0: CRD 22개(*.kyverno.io, PolicyReport *.wgpolicyk8s.io). admission webhook은 Kyverno가 실행 중에 직접 만들므로 허용하지 않는다.
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      name: "*.kyverno.io"
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      name: "*.wgpolicyk8s.io"
+    # Kyverno 정책(deploy/platform/base/kyverno-policies). 클러스터 범위 리소스다.
+    - group: policies.kyverno.io
+      kind: ValidatingPolicy
+    - group: policies.kyverno.io
+      kind: ImageValidatingPolicy
     - group: admissionregistration.k8s.io
       kind: MutatingWebhookConfiguration
       name: "istio*"
@@ -77,3 +96,6 @@ spec:
       kind: HorizontalPodAutoscaler
     - group: policy
       kind: PodDisruptionBudget
+    # Kyverno 차트 helm hook Job(설치·업그레이드 전 기존 정책 확인, 업그레이드 후 리소스 이전)
+    - group: batch
+      kind: Job
