@@ -1,0 +1,47 @@
+# 팀 GHCR 이미지는 main CI(pr-ci.yml)가 cosign keyless로 서명한 것이어야 한다(#543, #570).
+# - #543 이전에 게시된 이미지는 서명이 없으므로 Audit으로 현황만 본다. 서명된 이미지로 교체한 뒤 Deny로 바꾼다.
+# - digest 변환(mutateDigest)은 끈다. Argo CD가 관리하는 Deployment와 실제 Pod 사이 차이를 만들지 않기 위해서다.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-image-signatures
+spec:
+  validationActions: [Audit, Warn]
+  webhookConfiguration:
+    timeoutSeconds: 15
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: peakorder
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  # 다른 정책과 같이 Deployment·StatefulSet에만 규칙을 자동 생성한다(ReplicaSet 중복 보고 방지).
+  autogen:
+    podControllers:
+      controllers: ["deployments", "statefulsets"]
+  matchImageReferences:
+    - glob: "ghcr.io/ktcloud-cloudnative-2026/team02-5xx/*"
+  validationConfigurations:
+    mutateDigest: false
+    verifyDigest: false
+    required: false
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - subject: "https://github.com/ktcloud-cloudnative-2026/team02-5xx/.github/workflows/pr-ci.yml@refs/heads/main"
+              issuer: "https://token.actions.githubusercontent.com"
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        images.containers.filter(i, i.startsWith('ghcr.io/ktcloud-cloudnative-2026/team02-5xx/'))
+          .all(i, verifyImageSignatures(i, [attestors.ci]) > 0)
+      message: 팀 GHCR 이미지에 main CI의 cosign 서명이 없습니다.

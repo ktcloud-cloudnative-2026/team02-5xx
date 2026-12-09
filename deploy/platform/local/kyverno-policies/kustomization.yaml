@@ -1,0 +1,5 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Local Kyverno 정책(#570). dev·prod와 같은 base를 쓴다.
+resources:
+  - ../../base/kyverno-policies

@@ -27,6 +27,7 @@
 | Metrics Server | v0.9.1 (기본) |
 | kube-prometheus-stack | 93.2.2 (선택) |
 | Loki / Alloy | 21.3.1 / 1.15.0 (선택) |
+| Kyverno | 차트 3.10.0 / v1.20.0 (선택) |
 
 ## 시스템 요구사항
 
@@ -44,6 +45,7 @@ Windows Docker Desktop WSL2 / AMD64에서 기본 환경 8GB와 전체 관측성 
 가상화 CPU·RAM은 실제 구동과 측정을 근거로 한 권장 기준이며, 절대 최소 사양이나 최대 처리량을 의미하지 않는다.
 Host RAM, 디스크, 개발·빌드 병행 시의 CPU 권장값은 개발 및 데이터 증가 여유를 고려한 계획 기준이다.
 Istio, Tempo, Kyverno, Falco 및 워크로드 이중화의 추가 요구량은 해당 담당자가 설치 전후 실측하여 갱신한다.
+Kyverno는 컨트롤러 4개 합계 실사용 CPU 약 16m, 메모리 약 190Mi(요청량 CPU 400m, 메모리 320Mi)다(#570).
 ARM64 및 macOS Lima 실제 구축은 미검증이다.
 
 ### Linux 커널 사전 점검 — inotify
@@ -990,6 +992,32 @@ kubectl --context kind-peakorder-local -n peakorder get pods
 kubectl --context kind-peakorder-local top nodes
 ```
 
+## 배포 정책 구성 — Kyverno (선택)
+
+이미지 허용 목록·`latest` 금지·팀 GHCR 서명 검증 정책을 Local에서 검증한다(#570). Dev와 같은 공통 values(`deploy/platform/kyverno/values.yaml`)와 정책 base(`deploy/platform/base/kyverno-policies`)를 쓴다. 정책은 모두 Audit·Warn(보고만)이며, Kyverno가 멈춰도 배포는 막히지 않는다. 운영·전환 조건은 [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md)를 참고한다.
+
+```sh
+helm repo add kyverno https://kyverno.github.io/kyverno/
+helm repo update kyverno
+helm upgrade --install kyverno kyverno/kyverno --kube-context kind-peakorder-local --namespace kyverno --create-namespace --version 3.10.0 -f deploy/platform/kyverno/values.yaml --wait --timeout 8m
+kubectl --context kind-peakorder-local -n kyverno get pods
+kubectl --context kind-peakorder-local apply -k deploy/platform/local/kyverno-policies
+kubectl --context kind-peakorder-local get validatingpolicies,imagevalidatingpolicies
+```
+
+정책 3개가 READY=true인지 확인한다. 위반 리소스를 적용하면 `Warning: Policy ... failed`가 출력되고, 결과는 PolicyReport에 쌓인다.
+
+```sh
+kubectl --context kind-peakorder-local -n peakorder get policyreports -o custom-columns='KIND:.scope.kind,NAME:.scope.name,PASS:.summary.pass,FAIL:.summary.fail'
+```
+
+#543 이전에 게시된 팀 이미지는 서명이 없어 `verify-image-signatures`만 FAIL로 보고된다. 제거할 때는 정책을 먼저 지운다.
+
+```sh
+kubectl --context kind-peakorder-local delete -k deploy/platform/local/kyverno-policies
+helm uninstall kyverno --kube-context kind-peakorder-local -n kyverno --wait --timeout 3m
+```
+
 ## 주의사항
 
 - Docker 내장 Kubernetes는 사용하지 않는다.
@@ -1007,3 +1035,4 @@ kubectl --context kind-peakorder-local top nodes
 - #499 Local 애플리케이션 배포 구성
 - #500 Local 관측성 구성
 - #501 Local 통합 검증 및 공통 환경 구성 정리
+- #570 Kyverno 정책 Local 구성과 검증
