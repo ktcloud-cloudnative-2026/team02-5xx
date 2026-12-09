@@ -18,7 +18,9 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: peakorder
-    # prod는 모니터링 미적용이라 monitoring namespace가 없다. 적용할 때 overlay와 함께 추가한다.
+    # monitoring namespace는 prod에도 있다(모니터링 구성요소는 아직 미적용).
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
     - server: https://kubernetes.default.svc
       namespace: envoy-gateway-system
     - server: https://kubernetes.default.svc

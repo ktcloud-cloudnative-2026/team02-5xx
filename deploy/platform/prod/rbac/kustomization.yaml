@@ -3,14 +3,3 @@ kind: Kustomization
 # 사용자 RBAC 역할(#579). prod 반영: Application rbac-prod(#594, 수동 Sync).
 resources:
   - ../../base/rbac
-patches:
-  # prod는 모니터링 미적용이라 monitoring namespace가 없다(docs/observability.md). 적용할 때 이 patch를 지운다.
-  - target:
-      kind: RoleBinding
-      namespace: monitoring
-    patch: |-
-      $patch: delete
-      apiVersion: rbac.authorization.k8s.io/v1
-      kind: RoleBinding
-      metadata:
-        name: unused

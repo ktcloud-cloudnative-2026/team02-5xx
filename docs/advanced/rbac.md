@@ -109,9 +109,8 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
 
 | 항목 | 위치 | 내용 |
 | --- | --- | --- |
-| AppProject | `deploy/argocd/{dev,prod}/access-project.yaml` | `access-<환경>`: 사용자 RBAC 전용. ClusterRole·ClusterRoleBinding은 이름 `team02-*`만, namespace 범위는 RoleBinding만. 대상 `peakorder`·`monitoring`(dev만)·`envoy-gateway-system`·`kube-system` |
+| AppProject | `deploy/argocd/{dev,prod}/access-project.yaml` | `access-<환경>`: 사용자 RBAC 전용. ClusterRole·ClusterRoleBinding은 이름 `team02-*`만, namespace 범위는 RoleBinding만. 대상 `peakorder`·`monitoring`·`envoy-gateway-system`·`kube-system` |
 | Application | `deploy/argocd/{dev,prod}/rbac.yaml` | `rbac-<환경>`: `deploy/platform/<환경>/rbac`, 수동 Sync |
-| prod overlay | `deploy/platform/prod/rbac` | prod는 모니터링 미적용이라 `monitoring` namespace가 없어 그 RoleBinding 2개를 뺀다. 모니터링을 적용할 때 patch와 AppProject 대상을 함께 되돌린다 |
 
 - **`platform-<환경>`을 쓰지 않은 이유**: 처음 반영안은 `platform-<환경>`에 namespace를 더하는 방식이었다. 그런데 `platform-<환경>`은 Deployment·Secret·DaemonSet 등도 허용해서, `peakorder`를 대상에 넣으면 그 종류까지 배포할 수 있게 된다. 권한을 주는 리소스만 다루는 프로젝트를 따로 둬 범위를 좁혔다.
 - **반영 순서(병합 후)**: AppProject 적용 → Application 등록 → 수동 Sync. 권한을 추가만 하므로 기존 `kubernetes-admin` 접속에는 영향이 없다. prod는 dev 확인 후 같은 순서로 반영한다.
@@ -121,5 +120,5 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
     - web-frontend dev overlay: `apps:Deployment is not permitted` 등
     - metrics-server base: `ClusterRole is not permitted`(이름 `system:metrics-server`)
     - Kyverno 정책: `ValidatingPolicy is not permitted`
-  - prod overlay 렌더에서 `monitoring` RoleBinding이 빠진 것을 확인했다. prod AppProject·Application은 server dry-run으로 형식만 확인했다.
+  - prod AppProject·Application은 server dry-run으로 형식만 확인했다. prod에 대상 namespace 4개가 있는지는 반영할 때 확인한다(11-25 조회에서 `monitoring`은 비어 있지만 있었다).
 - **사용자 전환**: 역할을 배포한 뒤 팀원별 인증서를 발급한다. `kubernetes-admin`의 일상 사용을 멈추는 시점은 팀과 합의한다. 장애 시험·발표 준비 일정과 겹치지 않게 한다.
