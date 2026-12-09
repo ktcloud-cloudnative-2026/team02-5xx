@@ -71,6 +71,20 @@ CRITICAL·HIGH 85건의 출처:
 - Java 기반 이미지(`eclipse-temurin:21-jre-alpine`) 실측: CRITICAL 0, HIGH 9. 기준선과 같다.
 - 결과적으로 CRITICAL은 4 → 0이다. HIGH는 아직 남아 있다(베이스 OS 패키지, order·payment `amqp-client` 4건씩).
 
+### 1-2. HIGH 조치 후 (#582)
+
+- 공통 Dockerfile에서 빌드할 때 Alpine 패키지를 갱신하고, order·payment·cooking `amqp-client`를 5.34.0으로 올렸다([docs/ci.md](../ci.md#high-조치--issue-582)).
+- Local 실측(2026-12-09, Trivy 0.77.0, DB 12-09 01:22 UTC, 같은 소스로 변경 전후 빌드):
+
+| 이미지 | 변경 전 CRITICAL / HIGH (수정 가능) | 변경 후 | 변경 전 HIGH 출처 |
+| --- | --- | --- | --- |
+| auth | 0 / 12 (12) | 0 / 0 | busybox·openssl·libssl3·libcrypto3·sqlite-libs·ssl_client |
+| order | 0 / 16 (16) | 0 / 0 | 위 OS 패키지 12, `amqp-client` 4 |
+| web-frontend | 0 / 13 (13) | 0 / 0 | busybox·libssl3·libcrypto3·libxml2·ssl_client |
+
+- 변경 전 HIGH가 기준선(auth 9, order 13)보다 많은 것은 기준선 측정 뒤 새 CVE가 추가됐기 때문이다. 같은 날 같은 DB로 전후를 비교했다.
+- 나머지 서비스(cooking·inventory·menu·payment)는 같은 Dockerfile을 쓰며 PR CI Trivy 결과로 확인한다.
+
 ## 2. 이미지 신뢰
 
 | 서비스 | prod 태그 | digest | 서명 | SBOM | 압축 크기 |

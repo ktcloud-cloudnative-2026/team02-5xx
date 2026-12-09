@@ -18,6 +18,10 @@ repositories {
 	mavenCentral()
 }
 
+// Issue #582: Spring Boot 4.1.2 기본값 amqp-client 5.30.0의 HIGH 취약점(수정 버전 5.34.0) 조치.
+// Spring Boot가 이 버전 이상을 기본값으로 올리면 이 줄을 지운다.
+ext['rabbit-amqp-client.version'] = '5.34.0'
+
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // REST API
 	implementation 'org.springframework.boot:spring-boot-starter-validation'  // 요청 검증
