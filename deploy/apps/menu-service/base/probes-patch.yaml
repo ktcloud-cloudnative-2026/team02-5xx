@@ -28,7 +28,7 @@ spec:
             httpGet:
               path: /actuator/health/liveness
               port: http
-            periodSeconds: 20            
+            periodSeconds: 20
           env:
             - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
               value: "readinessState,db"
