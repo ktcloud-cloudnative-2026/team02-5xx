@@ -1,0 +1,20 @@
+# prod 사용자 RBAC Application(#594). 역할: team02:viewers(조회), team02:operators(장애 시험·대응). docs/advanced/rbac.md
+# - 수동 Sync. 권한을 추가만 하며 기존 kubernetes-admin 접속에는 영향이 없다.
+# - 인증서 발급(사람별 그룹 O=)은 배포와 별개로 팀 합의 후 진행한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rbac-prod
+  namespace: argocd
+  labels:
+    app: rbac
+    team: team02
+spec:
+  project: access-prod
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/prod/rbac
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: peakorder

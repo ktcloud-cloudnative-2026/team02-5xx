@@ -1,6 +1,6 @@
 # 사용자 RBAC와 ServiceAccount 권한 (#579)
 
-계획서 요구사항 "k8s RBAC 기반 사용자 및 ServiceAccount 최소 권한 적용"을 위한 구성이다. 진행 순서는 **Local kind 검증 → PR 리뷰 → 병합 → dev 반영 → prod 반영**이다. 지금은 Local 검증 단계다.
+계획서 요구사항 "k8s RBAC 기반 사용자 및 ServiceAccount 최소 권한 적용"을 위한 구성이다. 진행 순서는 **Local kind 검증 → PR 리뷰 → 병합 → dev 반영 → prod 반영**이다. 역할은 #579에서 Local 검증 후 병합했고, dev·prod 배포 구성은 #594에서 추가했다.
 
 ## 현재 상태 (dev 읽기 전용 조회, 2026-12-09)
 
@@ -105,7 +105,20 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
 
 설치형 구성요소의 기본 권한은 각 도구의 동작에 필요해 이번에는 바꾸지 않는다. 서비스별 ServiceAccount는 메시 작업(#510)에서 추가하며, RoleBinding 없이 쓴다.
 
-## dev·prod 반영안 (리뷰 대상)
+## dev·prod 배포 구성 (#594)
 
-- **배포 경로**: `platform-dev`·`platform-prod` AppProject(#577)에 대상 namespace(`peakorder`, `monitoring`, `envoy-gateway-system`)를 추가하고, Application `rbac-dev`·`rbac-prod`로 `deploy/platform/{dev,prod}/rbac`를 배포한다. prod는 수동 Sync한다.
+| 항목 | 위치 | 내용 |
+| --- | --- | --- |
+| AppProject | `deploy/argocd/{dev,prod}/access-project.yaml` | `access-<환경>`: 사용자 RBAC 전용. ClusterRole·ClusterRoleBinding은 이름 `team02-*`만, namespace 범위는 RoleBinding만. 대상 `peakorder`·`monitoring`·`envoy-gateway-system`·`kube-system` |
+| Application | `deploy/argocd/{dev,prod}/rbac.yaml` | `rbac-<환경>`: `deploy/platform/<환경>/rbac`, 수동 Sync |
+
+- **`platform-<환경>`을 쓰지 않은 이유**: 처음 반영안은 `platform-<환경>`에 namespace를 더하는 방식이었다. 그런데 `platform-<환경>`은 Deployment·Secret·DaemonSet 등도 허용해서, `peakorder`를 대상에 넣으면 그 종류까지 배포할 수 있게 된다. 권한을 주는 리소스만 다루는 프로젝트를 따로 둬 범위를 좁혔다.
+- **반영 순서(병합 후)**: AppProject 적용 → Application 등록 → 수동 Sync. 권한을 추가만 하므로 기존 `kubernetes-admin` 접속에는 영향이 없다. prod는 dev 확인 후 같은 순서로 반영한다.
+- **Local 검증(2026-12-09)**: Local Argo CD v3.6.1에 `access-dev`·`rbac-dev`를 적용했다(소스는 작업 브랜치). 결과는 다음과 같다.
+  - `rbac-dev` Synced·Healthy: ClusterRole 3, ClusterRoleBinding 2, RoleBinding 6
+  - 같은 프로젝트로 허용 범위 밖 리소스를 Sync하면 모두 거부됐다.
+    - web-frontend dev overlay: `apps:Deployment is not permitted` 등
+    - metrics-server base: `ClusterRole is not permitted`(이름 `system:metrics-server`)
+    - Kyverno 정책: `ValidatingPolicy is not permitted`
+  - prod AppProject·Application은 server dry-run으로 형식만 확인했다. prod에 대상 namespace 4개가 있는지는 반영할 때 확인한다(11-25 조회에서 `monitoring`은 비어 있지만 있었다).
 - **사용자 전환**: 역할을 배포한 뒤 팀원별 인증서를 발급한다. `kubernetes-admin`의 일상 사용을 멈추는 시점은 팀과 합의한다. 장애 시험·발표 준비 일정과 겹치지 않게 한다.
