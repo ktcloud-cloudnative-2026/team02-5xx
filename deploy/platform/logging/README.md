@@ -67,7 +67,7 @@
 | Service | `alloy-otlp` (`extraObjects`, ClusterIP, OTLP 포트만) | #323의 "Service 없음"을 바꾼다. 차트 Service는 `app`·`team` 라벨을 붙일 수 없고 12345가 함께 열려 쓰지 않는다 |
 | 앱 전송 주소 | `http://alloy-otlp.monitoring.svc.cluster.local:4318/v1/traces` | |
 | 처리 | `memory_limiter`(400MiB, spike 100MiB) → `batch` → Tempo `4317`(내부 평문) | Trace가 몰려도 로그 수집이 메모리 부족으로 멈추지 않게 |
-| 자원 | request 128Mi, limit 512Mi (이전 64Mi / 256Mi) | dev 실측 후 조정 |
+| 자원 | request 256Mi, limit 512Mi (이전 64Mi / 256Mi) | 로그 수집만으로 약 250Mi 사용(2026-12-09 dev). 적용 후 사용량과 `memory_limiter`의 Trace 거절 로그를 확인해 조정 |
 
 - Tempo(`tracing-dev`)를 먼저 설치한 뒤 `logging-dev`를 Sync한다. DaemonSet이 롤링 재시작되므로 그동안 로그 수집이 잠깐 늦어질 수 있다.
 - Local은 같은 values를 재사용한다. Tempo를 설치하지 않으면 Trace만 전달에 실패하고 로그 수집 설정은 그대로다.
