@@ -108,13 +108,13 @@ cooking은 이 구간에 `/actuator` 외 HTTP 요청이 없어 값이 없다. �
 |---|---|---|---|---|---|---|---|---|
 | Pod 삭제 | order-service Pod 1개 | `kubectl delete pod` | 14:10:12 | 0 (279건 중) | 0초 | 약 26초 | 316 / 444ms | 변화 없음 (백엔드 6개 w1, HPA로 늘었던 order 2번째 Pod는 w2에 있다가 1개로 복귀) |
 | 노드 장애 (w1) | t2-dev-w1 | `systemctl stop kubelet` (12분) | 15:19:26 (NotReady 15:20:16, eviction 15:25:27) | 223 (2416건 중) | 전체 약 1분, 주문 생성 약 4분 | 백엔드 41~51초 (eviction 뒤) | 316 / 541ms | w1: RabbitMQ·Redis / w2: 백엔드 6개(menu는 HPA로 3개)·web-frontend |
-| Envoy Proxy | Envoy Proxy Pod 1개 | `kubectl delete pod` | 14:28:26 | 6 (58건 중) | 약 6초 (14:28:32~37) | 약 11초 | 1.37s / 5.44s* | Envoy Proxy w1 → w2, MetalLB 외부 IP 노드도 w1 → w2. 앱 배치는 변화 없음 |
+| Envoy Proxy | Envoy Proxy Pod 1개 | `kubectl delete pod` | 14:28:26 | 6 (104건 중) | 약 6초 (14:28:32~37) | 약 11초 | 5.97s / 6.95s (최대 7.04s) | Envoy Proxy w1 → w2, MetalLB 외부 IP 노드도 w1 → w2. 앱 배치는 변화 없음 |
 | CoreDNS | CoreDNS Pod 1개 (2개 중) | `kubectl delete pod` | 14:47:45 | 0 (51건 중) | 0초 | 약 4초 | 314 / 564ms (참고값) | CoreDNS cp 2개 → cp 1개·w2 1개 |
 
 - 부하: dev, k6 v2.4.0, 메뉴 조회 초당 5건, 로그인·주문·결제 각 분당 6건, 10분(노드 장애는 12분). 장애 구간은 장애 시각부터 새 Pod Ready까지(노드 장애는 eviction부터 주문 허용까지).
 - 시험 전 배치: 백엔드 6개·RabbitMQ·Redis 모두 w1, Envoy Proxy 1개(w1), CoreDNS 2개 모두 cp.
 - p95는 메뉴 조회가 요청의 98%라 장애가 잘 드러나지 않는다. 실패 요청 수와 실패가 이어진 시간을 중심으로 본다.
 - Pod 삭제: k6 시작 22초 뒤(14:08:28) HPA가 order를 이미 2개로 늘린 상태였다. 단일 replica 결과가 아니다.
-- Envoy*: 구간을 14:28:38까지 늘리면 몰린 4.9~7초 응답이 들어가 최대 7.03s가 된다. p99는 그 구간 기준으로 다시 계산해 반영한다.
+- Envoy: 장애 구간은 14:28:26~14:28:38이다. k6 시각은 요청이 끝난 시각 기준이라, 14:28:31 무렵 시작해 복구 직후 끝난 느린 응답(4.9~7초)이 14:28:38에 몰려 있다.
 - CoreDNS: 구간 4초·표본 51건이라 참고값이다.
 - 노드 장애: NotReady 뒤 5분 동안은 w1의 옛 Pod로 요청이 계속 가서 실패가 없었고, 503은 eviction 뒤(15:25:29)부터 났다. RabbitMQ·Redis는 StatefulSet + local-path라 다른 노드로 못 옮겨 가 Terminating으로 멈췄고, kubelet 재시작(15:29:40) 뒤 w1에서 다시 떴다(Redis 15:29:53, RabbitMQ 15:30:09). 그동안 order가 Cooking 상태 점검 3회 실패로 신규 주문·결제를 차단했다(15:26:24~15:30:12). 결제 안 된 주문 1건(CREATED, 재고 hold는 만료로 복원)이 남았고 중복·고아 주문은 없다.
