@@ -16,6 +16,16 @@ Secret을 넣을 `peakorder` 네임스페이스가 있어야 다음 단계가 �
 kubectl apply -f namespaces.yaml
 ```
 
+Pod Security Admission(#529): `namespaces.yaml`의 라벨로 namespace별 Pod 권한 기준을 강제합니다.
+
+| namespace | 강제(enforce) | 경고·감사(warn·audit) | 비고 |
+|---|---|---|---|
+| peakorder | restricted | restricted | 서비스·플랫폼 권한 제한(#516·#527) 적용 후. Istio sidecar는 istio-cni 사용이 전제 |
+| argocd | restricted | restricted | |
+| monitoring | 없음 | 없음 | node-exporter·Alloy가 hostPath·host namespace 사용 |
+
+라벨을 바꾸기 전에 `kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=<등급>`으로 기존 Pod 위반 여부를 먼저 확인합니다(경고로 위반 Pod가 표시됨).
+
 ## 3. Secret 만들기
 실제 값은 Git에 올리지 않습니다. 팀 비공개 채널에서 받아 입력하세요.
 ```bash

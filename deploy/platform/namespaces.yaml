@@ -4,6 +4,14 @@ metadata:
   name: peakorder
   labels:
     team: team02
+    # 서비스 7개(#516)·RabbitMQ·Redis(#527) 권한 제한 적용 후 dev dry-run에서 restricted 위반 0건이라 restricted를 강제한다.
+    # Issue #529: Pod Security Admission(Kubernetes 기본 기능). 버전은 dev 클러스터(v1.37)에 고정한다.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
 
 ---
 apiVersion: v1
@@ -12,6 +20,7 @@ metadata:
   name: monitoring
   labels:
     team: team02
+    # Issue #529: PSA를 적용하지 않는다. node-exporter·Alloy가 노드 수집을 위해 hostPath·host namespace를 쓴다(baseline 위반).
 ---
 apiVersion: v1
 kind: Namespace
@@ -19,3 +28,11 @@ metadata:
   name: argocd
   labels:
     team: team02
+    # Argo CD v3.6.1 Pod는 restricted를 만족한다(dev dry-run 확인).
+    # Issue #529: Pod Security Admission(Kubernetes 기본 기능). 버전은 dev 클러스터(v1.37)에 고정한다.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
