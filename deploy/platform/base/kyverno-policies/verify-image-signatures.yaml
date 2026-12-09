@@ -25,6 +25,12 @@ spec:
   autogen:
     podControllers:
       controllers: ["deployments", "statefulsets"]
+  # 팀 GHCR 이미지가 없는 Pod(RabbitMQ, Local 직접 빌드 이미지 등)는 평가하지 않는다.
+  # 평가하면 검사할 이미지가 없어도 pass로 기록돼 서명 현황이 부풀려진다.
+  matchConditions:
+    - name: has-team-ghcr-image
+      expression: >-
+        object.spec.containers.exists(c, c.image.startsWith('ghcr.io/ktcloud-cloudnative-2026/team02-5xx/'))
   matchImageReferences:
     - glob: "ghcr.io/ktcloud-cloudnative-2026/team02-5xx/*"
   validationConfigurations:

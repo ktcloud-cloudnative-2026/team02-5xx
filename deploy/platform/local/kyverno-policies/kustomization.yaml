@@ -3,3 +3,16 @@ kind: Kustomization
 # Local Kyverno 정책(#570). dev·prod와 같은 base를 쓴다.
 resources:
   - ../../base/kyverno-policies
+patches:
+  # Local은 직접 빌드한 이미지(peakorder/<서비스>:<태그>, README "로컬 이미지 빌드 및 반영")도 허용한다.
+  # ARM64처럼 GHCR 이미지를 쓸 수 없는 환경에서 Deny를 먼저 확인할 때 배포가 막히지 않게 하기 위해서다.
+  - target:
+      kind: ValidatingPolicy
+      name: restrict-image-registries
+    patch: |-
+      - op: test
+        path: /spec/variables/1/name
+        value: allowedPrefixes
+      - op: replace
+        path: /spec/variables/1/expression
+        value: "['ghcr.io/ktcloud-cloudnative-2026/team02-5xx/', 'peakorder/']"

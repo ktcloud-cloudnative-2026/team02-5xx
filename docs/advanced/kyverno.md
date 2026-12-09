@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 공통 values | `deploy/platform/kyverno/values.yaml` | 차트 3.10.0(v1.20.0), 컨트롤러 4개 각 1개, webhook 실패 정책 Ignore 강제 |
 | 정책 base | `deploy/platform/base/kyverno-policies/` | 아래 3개. 대상은 `peakorder` Pod, Deployment·StatefulSet 규칙 자동 생성 |
-| Local | `deploy/platform/local/kyverno-policies/`, `deploy/local/README.md` | Helm 직접 설치 + Kustomize 정책 적용 |
+| Local | `deploy/platform/local/kyverno-policies/`, `deploy/local/README.md` | Helm 직접 설치 + Kustomize 정책 적용. 직접 빌드 이미지 `peakorder/*` 허용 추가 |
 
 Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `policies.kyverno.io/v1`(CEL)로 작성했다.
 
@@ -16,7 +16,7 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 | --- | --- | --- |
 | `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Redis `7.4`, Istio `proxyv2·install-cni·pilot:1.31.5`(#510)만 허용 |
 | `disallow-latest-tag` | ValidatingPolicy | `latest` 또는 태그 없는 이미지 금지(digest 지정은 허용) |
-| `verify-image-signatures` | ImageValidatingPolicy | 팀 GHCR 이미지만 대상으로 `pr-ci.yml@refs/heads/main` cosign keyless 서명 확인(#543). Istio `proxyv2` 등 외부 이미지는 대상 아님 |
+| `verify-image-signatures` | ImageValidatingPolicy | 팀 GHCR 이미지만 대상으로 `pr-ci.yml@refs/heads/main` cosign keyless 서명 확인(#543). 팀 GHCR 이미지가 없는 Pod(RabbitMQ, Istio 구성요소, Local 직접 빌드 이미지)는 평가하지 않음 |
 
 모두 `validationActions: [Audit, Warn]`이다. 배포는 막지 않고, 위반은 적용 시 경고와 PolicyReport로 남는다.
 
@@ -30,7 +30,9 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 | Local 매니페스트(앱 7개·RabbitMQ) | 허용 목록·latest 정책 모두 통과 |
 | 서명 정책: #543 이전 이미지(앱 7개) | FAIL "no signatures found"(예상) |
 | 서명 정책: #543 이후 main `eed8008` 서명 이미지(auth) | 정책 3개 모두 PASS. cosign v3 서명을 Kyverno 1.20이 검증 |
-| 자원 실사용 | 컨트롤러 4개 합계 CPU 약 16m, 메모리 약 190Mi |
+| 자원 실사용 | 컨트롤러 4개 합계 CPU 약 16m, 메모리 약 190Mi (리뷰어 macOS ARM64 설치 직후 측정: 약 70m, 210Mi) |
+| 리뷰 반영 후 재검증 | 직접 빌드 이미지(`peakorder/web-frontend`)·RabbitMQ는 서명 정책 결과 없음, 허용 목록 통과. 서명 이미지(auth)는 3개 모두 PASS |
+| 제거 | `helm uninstall` 후 CRD 5개·`kyverno` namespace가 남음. 완전 제거 후 webhook·CRD·ClusterRole 0개, 재설치 정상 |
 
 같은 날 별도 kind 시험에서 `nginx:latest`·`busybox`(태그 없음) Pod가 경고 2건과 함께 생성되고, admission controller가 0개일 때도 Pod 생성이 막히지 않는 것(Ignore)을 확인했다.
 
@@ -44,7 +46,7 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 | 정책 | 조건 |
 | --- | --- |
 | 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 |
-| 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후 검증 성공 확인 |
+| 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후, 팀 GHCR 이미지를 쓰는 Deployment 7개 각각의 `verify-image-signatures` 결과가 pass인지 확인. pass 건수 합계로 판단하지 않는다 |
 | 공통 | admission controller 2~3개와 PDB, webhook 실패 정책 Ignore 강제 해제 여부 결정 |
 
 전환은 `validationActions`를 `[Deny]`로 바꾸는 PR로 한다(필수 리뷰 대상). Local에서 먼저 확인한다.

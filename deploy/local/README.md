@@ -45,7 +45,7 @@ Windows Docker Desktop WSL2 / AMD64에서 기본 환경 8GB와 전체 관측성 
 가상화 CPU·RAM은 실제 구동과 측정을 근거로 한 권장 기준이며, 절대 최소 사양이나 최대 처리량을 의미하지 않는다.
 Host RAM, 디스크, 개발·빌드 병행 시의 CPU 권장값은 개발 및 데이터 증가 여유를 고려한 계획 기준이다.
 Istio, Tempo, Kyverno, Falco 및 워크로드 이중화의 추가 요구량은 해당 담당자가 설치 전후 실측하여 갱신한다.
-Kyverno는 컨트롤러 4개 합계 실사용 CPU 약 16m, 메모리 약 190Mi(요청량 CPU 400m, 메모리 320Mi)다(#570).
+Kyverno는 컨트롤러 4개 합계 실사용 CPU 약 16~70m(설치 직후가 높음), 메모리 약 190~210Mi(요청량 CPU 400m, 메모리 320Mi)다(#570, Windows x86_64·macOS ARM64 실측).
 ARM64 및 macOS Lima 실제 구축은 미검증이다.
 
 ### Linux 커널 사전 점검 — inotify
@@ -1011,11 +1011,22 @@ kubectl --context kind-peakorder-local get validatingpolicies,imagevalidatingpol
 kubectl --context kind-peakorder-local -n peakorder get policyreports -o custom-columns='KIND:.scope.kind,NAME:.scope.name,PASS:.summary.pass,FAIL:.summary.fail'
 ```
 
-#543 이전에 게시된 팀 이미지는 서명이 없어 `verify-image-signatures`만 FAIL로 보고된다. 제거할 때는 정책을 먼저 지운다.
+#543 이전에 게시된 팀 이미지는 서명이 없어 `verify-image-signatures`만 FAIL로 보고된다. 서명 정책은 팀 GHCR 이미지가 있는 Pod만 평가하므로 RabbitMQ와 직접 빌드 이미지(`peakorder/<서비스>`)는 결과에 나오지 않는다. Local overlay는 직접 빌드 이미지를 허용 목록에 추가한다.
+
+정책을 바꾼 뒤에는 이전 결과가 PolicyReport에 남을 수 있다. 판정이 의심되면 해당 리소스의 PolicyReport를 지우고 리소스를 다시 적용해 새로 생성한다.
+
+제거할 때는 정책을 먼저 지운다.
 
 ```sh
 kubectl --context kind-peakorder-local delete -k deploy/platform/local/kyverno-policies
 helm uninstall kyverno --kube-context kind-peakorder-local -n kyverno --wait --timeout 3m
+```
+
+`helm uninstall` 후에도 차트가 보존하도록 지정한 CRD 5개와 `kyverno` namespace(ConfigMap, 인증서 Secret)가 남는다. 다시 설치할 예정이면 그대로 둔다. 완전히 지울 때만 다음을 실행한다.
+
+```sh
+kubectl --context kind-peakorder-local delete namespace kyverno
+kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clustercleanuppolicies.kyverno.io clusterpolicies.kyverno.io policies.kyverno.io policyexceptions.kyverno.io
 ```
 
 ## 주의사항
