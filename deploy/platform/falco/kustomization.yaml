@@ -1,0 +1,52 @@
+# Local/향후 Argo CD 모두 동일한 Helm 생성 → Kustomize 패치를 사용한다.
+# 빌드에는 --enable-helm과 Helm 실행 파일이 필요하다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+helmGlobals:
+  chartHome: .helm-cache/9.2.2
+helmCharts:
+  - name: falco
+    repo: https://falcosecurity.github.io/charts
+    version: 9.2.2
+    releaseName: falco
+    namespace: falco
+    kubeVersion: 1.37.0
+    valuesFile: values.yaml
+labels:
+  - pairs:
+      app: falco
+      team: team02
+    includeSelectors: false
+    includeTemplates: true
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: DaemonSet
+      name: falco
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: falco
+      spec:
+        template:
+          spec:
+            # Runtime 라벨에서 메타데이터를 얻으므로 Kubernetes API token 불필요.
+            automountServiceAccountToken: false
+            volumes:
+              # loader가 없는 modern_ebpf에서도 차트가 남기는 미사용 hostPath.
+              - name: boot-fs
+                $patch: delete
+              - name: lib-modules
+                $patch: delete
+              - name: usr-fs
+                $patch: delete
+            containers:
+              - name: falco
+                volumeMounts:
+                  - name: container-engine-socket-0
+                    mountPath: /host/run/containerd
+                    readOnly: true
