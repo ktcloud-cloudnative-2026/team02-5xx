@@ -1,5 +1,5 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# 사용자 RBAC 역할(#579). 반영 방식은 docs/advanced/rbac.md의 반영안을 따른다.
+# 사용자 RBAC 역할(#579). dev 반영: Application rbac-dev(#594, 수동 Sync).
 resources:
   - ../../base/rbac
