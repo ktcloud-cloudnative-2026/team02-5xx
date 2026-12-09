@@ -1,5 +1,6 @@
 # dev Alloy values (#323, #293 결정) — grafana/alloy 1.15.0 (deploy/argocd/dev/logging.yaml에서 버전 고정)
 # 목표: 워커에만 DaemonSet, /var/log/pods 읽기 전용만 마운트, peakorder Pod 로그만, CRD 0개, 최소 RBAC
+# 추적(#563, ADR 0002): 앱·Gateway의 Trace를 OTLP로 받아 Tempo로 전달한다.
 crds:
   create: false                  # PodLogs 등 CRD 설치 안 함(11/23 장애 교훈)
 
@@ -26,12 +27,21 @@ alloy:
       drop: ["ALL"]
     seccompProfile:
       type: RuntimeDefault
-  resources:                     # 값은 사용량을 보고 조정
+  resources:                     # 값은 사용량을 보고 조정. #563: Trace 수신이 더해져 64Mi/256Mi에서 올림. request는 로그만으로 약 250Mi 사용(12/9 dev)에 맞춤
     requests:
       cpu: 50m
-      memory: 64Mi
-    limits:
       memory: 256Mi
+    limits:
+      memory: 512Mi
+  extraPorts:                    # OTLP 수신(컨테이너 포트). Service는 아래 extraObjects에서 만든다
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
   configMap:
     create: true
     content: |
@@ -96,6 +106,45 @@ alloy:
         }
       }
 
+      // --- Trace (#563) ---
+      // 로그 수집과 연결되지 않은 별도 경로. Tempo가 없거나 내려가면 Trace만 버려진다.
+      otelcol.receiver.otlp "default" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+        http {
+          endpoint = "0.0.0.0:4318"
+        }
+        output {
+          traces = [otelcol.processor.memory_limiter.default.input]
+        }
+      }
+
+      // Trace가 몰려도 같은 프로세스의 로그 수집이 메모리 부족으로 죽지 않게, 한도에 가까우면 Trace를 거절한다
+      otelcol.processor.memory_limiter "default" {
+        check_interval = "1s"
+        limit          = "400MiB"
+        spike_limit    = "100MiB"
+        output {
+          traces = [otelcol.processor.batch.default.input]
+        }
+      }
+
+      otelcol.processor.batch "default" {
+        output {
+          traces = [otelcol.exporter.otlp.tempo.input]
+        }
+      }
+
+      otelcol.exporter.otlp "tempo" {
+        client {
+          endpoint = "tempo.monitoring.svc.cluster.local:4317"
+          tls {
+            insecure = true      // 클러스터 내부 평문. Tempo에 TLS를 두지 않음
+          }
+        }
+      }
+
 controller:
   type: daemonset                # tolerations 없음 → control-plane taint가 있는 cp에는 뜨지 않음
   podLabels:
@@ -126,10 +175,35 @@ rbac:
       resources: ["namespaces"]
       verbs: ["get", "list", "watch"]
 
-# Alloy 자체 UI·지표(포트 12345)용 Service는 끈다. 로그는 Alloy가 Loki로 보내는 방식이라 필요 없고,
-# Alloy 지표 수집은 합의된 범위가 아니다(#323). 필요해지면 켜고 라벨 예외 범위를 다시 정한다.
+# Alloy 자체 UI·지표(포트 12345)용 차트 Service는 계속 끈다(#323).
 service:
   enabled: false
+
+# OTLP 수신용 Service(#563). 차트 Service에는 app·team 라벨을 붙일 수 없고 12345가 함께 열려, 필요한 포트만 직접 정의한다.
+# 앱 전송 주소: http://alloy-otlp.monitoring.svc.cluster.local:4318/v1/traces
+extraObjects:
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: alloy-otlp
+      namespace: monitoring
+      labels:
+        app: alloy
+        team: team02
+    spec:
+      type: ClusterIP
+      selector:
+        app.kubernetes.io/name: alloy
+        app.kubernetes.io/instance: alloy
+      ports:
+        - name: otlp-grpc
+          port: 4317
+          targetPort: 4317
+          protocol: TCP
+        - name: otlp-http
+          port: 4318
+          targetPort: 4318
+          protocol: TCP
 
 # ServiceAccount 라벨(차트 지원). ConfigMap·ClusterRole·ClusterRoleBinding은 차트에 추가 라벨 키가 없어 팀장님 예외 승인 대상(#323)
 serviceAccount:
