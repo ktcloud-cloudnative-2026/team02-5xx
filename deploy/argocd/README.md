@@ -126,7 +126,18 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
 
 - `prod/project.yaml`: AppProject `peakorder-prod`. 허용 종류는 Deployment·Service·HTTPRoute·SecurityPolicy(서비스), StatefulSet·NetworkPolicy(공통 인프라). PodDisruptionBudget(#507)과 HorizontalPodAutoscaler(#508, 이중화 작업의 prod HPA용)도 허용한다. HPA는 처음에 prod 범위에서 제외했다가(11/26) 12/8 이중화 협의로 바뀌었다.
 - `prod/*-service.yaml`, `prod/web-frontend.yaml`: 서비스 Application 7개.
-- `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`, metrics-server에 필요한 종류만)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
+- `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`·`istio-system`·`falco`)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
+- `platform-prod`·`dev/platform-project.yaml`(`platform-dev`)은 Istio(#510)·Falco(#575) 설치를 미리 허용한다(#577). Application과 values는 각 담당 PR로 들어온다.
+  - 저장소: `https://blob.istio.io/istio-release/charts`(`istio-release.r2.istio.io`로 redirect되지만 repoURL은 이 주소 그대로 쓴다), `https://falcosecurity.github.io/charts`
+  - 허용 종류: 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick) 렌더 결과로 한정했다. ConfigMap, Secret, Service, ServiceAccount, Deployment, DaemonSet, Role·RoleBinding, HPA, PDB(istiod 2개 이상일 때), ClusterRole·ClusterRoleBinding이다.
+  - 클러스터 범위는 이름으로 좁혔다. Namespace는 `istio-system`·`falco`만(Application의 `CreateNamespace=true`용), CRD는 `*.istio.io`, admission webhook은 `istio*`만 허용한다. Kyverno 등 다른 구성요소를 이 프로젝트로 배포할 때는 해당 이름을 추가한다.
+  - ClusterRole·ClusterRoleBinding은 이름 제한이 없고, prod의 namespace 범위 허용은 기존 `kube-system`에도 적용된다. 그래서 이 프로젝트의 Application은 PR로만 추가·변경하고(필수 리뷰 대상), Argo CD UI·CLI에서 직접 만들거나 고치지 않는다.
+  - Secret 허용은 Falcosidekick 차트가 설정 Secret을 만들기 때문이다. 알림 webhook 주소는 Git(values)에 넣지 않고 수동으로 만든 Secret을 `existingSecret`으로 참조한다.
+  - Local 검증(2026-12-09, Local kind + Argo CD v3.6.1 임시 설치): `platform-dev`로 Istio 3개·Falco Application을 Sync해 4개 모두 Synced·Healthy. 허용 전에는 `resource :Namespace is not permitted`로 거부됐다. DaemonSet 허용을 빼면 `resource apps:DaemonSet is not permitted`로 거부되는 것도 확인했다. Falcosidekick의 helm test Pod는 Argo CD가 만들지 않는다.
+  - Istio Application을 만들 때: istiod가 webhook의 `caBundle`·`failurePolicy`를 실행 중에 바꾸므로 `istio-base`·`istiod` Application 모두에 `ignoreDifferences`(`MutatingWebhookConfiguration`·`ValidatingWebhookConfiguration`에 `jqPathExpressions: [".webhooks[]?.clientConfig.caBundle", ".webhooks[]?.failurePolicy"]`)를 두어야 OutOfSync가 반복되지 않는다. `istio-base`에도 필요한 이유는 base 차트의 `istiod-default-validator`를 istiod가 바꾸기 때문이다(차트 값 `failurePolicy: Ignore`·caBundle 없음 → 실행 중 `Fail`·caBundle 있음, ekimje Local 확인). CRD는 `base` 차트를 `istiod`보다 먼저 Sync한다. Local에서 istiod의 `ignoreDifferences`를 빼면 `istio-validator-istio-system`이 OutOfSync가 되는 것을 확인했다. `istio-base` Application을 지워도 CRD 15개는 차트의 `helm.sh/resource-policy: keep` 때문에 남는다.
+  - `istio-system`·`falco` namespace에는 PSA를 걸지 않는다(`peakorder`·`argocd`만 restricted, #529).
+    - Istio: `istio-cni-node`가 root 실행, `SYS_ADMIN`·`NET_ADMIN` 추가, hostPath(`/opt/cni/bin`, `/etc/cni/net.d` 등)를 써서 `privileged: false`여도 restricted·baseline 모두 위반이다.
+    - Falco: 노드 커널 이벤트를 수집하려고 host 접근(eBPF, hostPath)이 필요한 DaemonSet이다. #575는 modern eBPF와 `leastPrivileged` 구성을 우선 검증한다(전체 privileged 실행이 아님). 그래도 hostPath·추가 capability가 남아 restricted·baseline을 만족하지 않는다.
 - 서비스 prod Application 6개(백엔드)는 dev처럼 `/spec/replicas` ignoreDifferences와 `RespectIgnoreDifferences=true`를 둔다(#508). HPA가 정한 Pod 수를 Sync가 되돌리지 않게 하기 위함이다.
 - `prod/rabbitmq.yaml`, `prod/network-policies.yaml`: 공통 인프라 Application. 매니페스트는 `deploy/platform/prod/rabbitmq`·`deploy/platform/prod/network-policies`(Gateway·플랫폼 담당).
 - 반영 순서: dev 검증 → prod overlay PR → 리뷰·승인·병합 → GitOps 담당이 Application을 하나씩 수동 Sync → 각 서비스 담당이 기능 확인. 병합만으로는 prod가 바뀌지 않는다.
