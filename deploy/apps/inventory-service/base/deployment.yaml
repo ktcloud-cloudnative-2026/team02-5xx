@@ -78,6 +78,8 @@ spec:
             # docs/observability.md 3-1 (#459): Spring Boot 내장 ECS JSON 로그(stdout 한 줄에 JSON 하나).
             - name: LOGGING_STRUCTURED_FORMAT_CONSOLE
               value: ecs
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
           lifecycle:
             preStop:
               # Pod가 Service 엔드포인트에서 빠져 Gateway·Service가 새 요청 보내기를 멈출 때까지
@@ -102,6 +104,7 @@ spec:
               path: /actuator/health/readiness
               port: http
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness

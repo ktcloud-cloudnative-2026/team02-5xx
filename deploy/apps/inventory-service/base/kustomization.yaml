@@ -10,5 +10,3 @@ resources:
   - admin-securitypolicy.yaml
 patches:
   - path: admin-enabled-patch.yaml
-  - path: probes-patch.yaml
-  

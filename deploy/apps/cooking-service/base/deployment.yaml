@@ -100,6 +100,8 @@ spec:
               value: "4"
             - name: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
               value: "1"
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
           lifecycle:
             preStop:
               # Pod가 Service 엔드포인트에서 빠져 Gateway·Service가 새 요청 보내기를 멈출 때까지
@@ -113,7 +115,7 @@ spec:
             limits:
               cpu: "1"
               memory: 768Mi
-          # DB·RabbitMQ 상태는 검사에 넣지 않는다(일시 단절로 재시작이 반복되지 않게).
+          # DB는 readiness에만 넣는다(#536). liveness·startup에는 넣지 않아 DB가 잠깐 끊겨도 재시작이 반복되지 않는다. RabbitMQ는 넣지 않는다(메시지 소비가 주 업무).
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
@@ -125,6 +127,7 @@ spec:
               path: /actuator/health/readiness
               port: http
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
