@@ -13,11 +13,11 @@
 
 | 그룹 | 대상 | 권한 |
 | --- | --- | --- |
-| `team02:viewers` | 팀원 전원 | 기본 `view`(namespace 리소스, Secret 제외)와 `team02-viewer`(노드·namespace·PV·StorageClass·CRD·webhook·Argo CD Application·Gateway·모니터링 CR·metrics 조회) |
+| `team02:viewers` | 팀원 전원 | 기본 `view`(namespace 리소스, Secret 제외)와 `team02-viewer`(노드·namespace·PV·StorageClass·CRD·webhook·Argo CD Application·Gateway·모니터링 CR·Istio 설정·metrics 조회) |
 | `team02:operators` | 장애 시험·대응 담당 | `peakorder`·`monitoring`: Pod 삭제·eviction·port-forward, Deployment·StatefulSet replica 조정(scale 하위 리소스). `envoy-gateway-system`·`kube-system`: Pod 삭제·eviction·port-forward |
 | `kubernetes-admin` (기존) | 비상용·GitOps 담당 | 변경 없음. 일상 사용에서 빼는 시점은 팀 합의 후 정한다 |
 
-operators 인증서에는 `team02:viewers`도 함께 넣는다(조회 권한은 viewers에서 받는다).
+operators 인증서에는 `team02:viewers`도 함께 넣는다(조회 권한은 viewers에서 받는다). Istio 설치 후 `istio-system`의 Pod 삭제 권한(istiod 장애 시험)은 메시 작업(#510)에서 RoleBinding을 추가한다.
 
 넣지 않은 권한과 이유:
 

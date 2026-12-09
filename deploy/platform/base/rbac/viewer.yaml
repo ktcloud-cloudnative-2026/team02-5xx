@@ -26,6 +26,10 @@ rules:
   - apiGroups: ["monitoring.coreos.com"]
     resources: ["servicemonitors", "podmonitors", "prometheusrules", "prometheuses", "alertmanagers"]
     verbs: ["get", "list", "watch"]
+  # 메시(#510) 설정 조회. 기본 view에 Istio 그룹이 집계되지 않는다(ekimje 리뷰).
+  - apiGroups: ["networking.istio.io", "security.istio.io", "telemetry.istio.io"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods", "nodes"]
     verbs: ["get", "list"]
