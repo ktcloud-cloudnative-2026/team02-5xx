@@ -391,8 +391,9 @@ main push에서 `Image build and GHCR`가 성공하면 `Dev image tag PR` 작업
 배포 경로(Git PR → Argo CD)와 `latest` 금지는 그대로이며, 사람이 만들던 dev 태그 PR 작성만 자동화합니다.
 
 1. 이번 main 실행에서 게시에 성공한 이미지만 대상으로 합니다.
-2. 서비스마다 현재 dev 태그의 커밋에서 새 main 커밋까지 `services/<서비스>/`가 바뀌었는지 비교합니다.
-   main push마다 등록 이미지 전체를 다시 게시하므로, 소스가 바뀌지 않은 서비스는 불필요한 Pod 재시작을 막기 위해 건너뜁니다.
+2. 서비스마다 현재 dev 태그의 커밋에서 새 main 커밋까지 `services/<서비스>/` 또는 공통 Dockerfile(`.github/ci/docker/`)이 바뀌었는지 비교합니다.
+   main push마다 등록 이미지 전체를 다시 게시하므로, 둘 다 바뀌지 않은 서비스는 불필요한 Pod 재시작을 막기 위해 건너뜁니다.
+   공통 Dockerfile을 넣은 것은 #598부터입니다. #583(베이스 패키지 갱신)은 Dockerfile만 바꿔서, 자동 PR #595에서 auth·web-frontend가 빠졌습니다. CI 스크립트·Trivy 예외 파일은 이미지 내용을 바꾸지 않아 비교하지 않습니다.
 3. 바뀐 서비스의 `deploy/apps/<서비스>/overlays/dev/kustomization.yaml` `newTag`만 `sha-<main 커밋 전체 SHA>`로 바꿉니다. base·prod는 바꾸지 않습니다.
 4. `infra/auto-dev-image-tags-<짧은 SHA>` 브랜치로 PR을 만들고, 이전에 열린 자동 PR은 대체 안내 후 닫습니다. 강제 push는 하지 않습니다.
 5. PR 본문에 서비스별 이전·새 태그와 Argo CD 자동 Sync 여부를 적고 `Refs #281`로 추적 Issue를 연결합니다.
