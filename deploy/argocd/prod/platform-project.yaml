@@ -1,7 +1,11 @@
-# prod 클러스터 공통 구성용 AppProject(#508). 지금은 metrics-server만 쓴다.
-# - 대상은 kube-system 하나이고, metrics-server 공식 매니페스트에 있는 종류만 허용한다.
-# - 클러스터 권한(ClusterRole·ClusterRoleBinding·APIService)을 만들 수 있으므로, 이 프로젝트를 쓰는 경로
-#   (deploy/platform/base/metrics-server 등)의 변경은 필수 리뷰 대상으로 다룬다.
+# prod 클러스터 공통 구성용 AppProject(#508, #577).
+# - metrics-server(kube-system), Istio(istio-system, #510), Falco(falco)를 이 프로젝트로 배포한다.
+# - 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick, #575)를 렌더해 나온 종류로 한정했다.
+#   Local kind의 Argo CD v3.6.1에서 시험용 Application을 Sync해 확인했다(docs: deploy/argocd/README.md).
+#   Istio·Falco Application과 values는 각 담당 작업 PR로 들어온다. 이 파일은 허용만 한다.
+# - 클러스터 범위 리소스 중 Namespace·CRD·admission webhook은 이름(name, Argo CD v3.6 지원)으로 Istio·Falco 것만 허용한다.
+# - 클러스터 권한(ClusterRole·ClusterRoleBinding·APIService·CRD·admission webhook)을 만들 수 있으므로,
+#   이 프로젝트를 쓰는 경로의 변경은 필수 리뷰 대상으로 다룬다.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -14,9 +18,17 @@ spec:
   description: Peak Order prod cluster platform components
   sourceRepos:
     - https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    # Istio 공식 Helm 차트(#510 합의)
+    - https://blob.istio.io/istio-release/charts
+    # Falco 공식 Helm 차트
+    - https://falcosecurity.github.io/charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: istio-system
+    - server: https://kubernetes.default.svc
+      namespace: falco
   clusterResourceWhitelist:
     - group: rbac.authorization.k8s.io
       kind: ClusterRole
@@ -24,12 +36,44 @@ spec:
       kind: ClusterRoleBinding
     - group: apiregistration.k8s.io
       kind: APIService
+    # Application의 CreateNamespace=true로 대상 namespace를 만든다. 이름을 지정해 다른 namespace는 만들 수 없게 한다.
+    - group: ""
+      kind: Namespace
+      name: istio-system
+    - group: ""
+      kind: Namespace
+      name: falco
+    # Istio base: CRD 15개(모두 *.istio.io)와 기본 검증 webhook, istiod: sidecar 주입·검증 webhook(istio-*, istiod-*)
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+      name: "*.istio.io"
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: "istio*"
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      name: "istio*"
   namespaceResourceWhitelist:
     - group: ""
       kind: ServiceAccount
     - group: ""
       kind: Service
+    - group: ""
+      kind: ConfigMap
+    # Falcosidekick 설정. 알림 webhook 등 비밀값은 Git에 두지 않고 수동 생성 Secret(existingSecret)으로 넣는다.
+    - group: ""
+      kind: Secret
     - group: apps
       kind: Deployment
+    # istio-cni 노드 에이전트, Falco. Deployment는 istiod·Falcosidekick
+    - group: apps
+      kind: DaemonSet
+    - group: rbac.authorization.k8s.io
+      kind: Role
     - group: rbac.authorization.k8s.io
       kind: RoleBinding
+    # istiod 자동 확장·중단 예산
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
