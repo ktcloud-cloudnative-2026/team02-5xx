@@ -1,0 +1,60 @@
+# dev 클러스터 공통 구성용 AppProject(#564). prod `platform-prod`와 같은 허용 범위를 둔다.
+# - Istio(istio-system, #510), Falco(falco)를 Argo CD로 배포할 때 쓴다. dev metrics-server는 직접 설치 상태라 kube-system은 넣지 않았다.
+# - 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2)를 렌더해 나온 종류로 한정했다.
+#   Istio·Falco Application과 values는 각 담당 작업 PR로 들어온다. 이 파일은 허용만 한다.
+# - 클러스터 권한(ClusterRole·ClusterRoleBinding·CRD·admission webhook)을 만들 수 있으므로,
+#   이 프로젝트를 쓰는 경로의 변경은 필수 리뷰 대상으로 다룬다.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-dev
+  namespace: argocd
+  labels:
+    app: peakorder
+    team: team02
+spec:
+  description: Peak Order dev cluster platform components
+  sourceRepos:
+    - https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    # Istio 공식 Helm 차트(#510 합의)
+    - https://blob.istio.io/istio-release/charts
+    # Falco 공식 Helm 차트
+    - https://falcosecurity.github.io/charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: istio-system
+    - server: https://kubernetes.default.svc
+      namespace: falco
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    # Istio base: CRD 15개와 기본 검증 webhook, istiod: sidecar 주입·검증 webhook
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ConfigMap
+    - group: apps
+      kind: Deployment
+    # istio-cni 노드 에이전트, Falco
+    - group: apps
+      kind: DaemonSet
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    # istiod 자동 확장·중단 예산
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget

@@ -126,7 +126,10 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
 
 - `prod/project.yaml`: AppProject `peakorder-prod`. 허용 종류는 Deployment·Service·HTTPRoute·SecurityPolicy(서비스), StatefulSet·NetworkPolicy(공통 인프라). PodDisruptionBudget(#507)과 HorizontalPodAutoscaler(#508, 이중화 작업의 prod HPA용)도 허용한다. HPA는 처음에 prod 범위에서 제외했다가(11/26) 12/8 이중화 협의로 바뀌었다.
 - `prod/*-service.yaml`, `prod/web-frontend.yaml`: 서비스 Application 7개.
-- `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`, metrics-server에 필요한 종류만)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
+- `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`·`istio-system`·`falco`)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
+- `platform-prod`·`dev/platform-project.yaml`(`platform-dev`)은 Istio(#510)·Falco 설치를 미리 허용한다(#564). 저장소는 `blob.istio.io/istio-release/charts`·`falcosecurity.github.io/charts`, 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2) 렌더 결과로 한정했다(CRD, admission webhook, DaemonSet, ConfigMap, Role, HPA, PDB 등). Application과 values는 각 담당 PR로 들어온다.
+  - Istio Application을 만들 때: istiod가 webhook의 `caBundle`·`failurePolicy`를 실행 중에 바꾸므로 `ignoreDifferences`(`MutatingWebhookConfiguration`·`ValidatingWebhookConfiguration`에 `jqPathExpressions: [".webhooks[]?.clientConfig.caBundle", ".webhooks[]?.failurePolicy"]`)를 두어야 OutOfSync가 반복되지 않는다. CRD는 `base` 차트를 `istiod`보다 먼저 Sync한다.
+  - Falco는 노드 커널 이벤트를 읽는 privileged DaemonSet이다. `falco` namespace에는 PSA `restricted`를 걸지 않는다(`peakorder`·`argocd`만 restricted, #529).
 - 서비스 prod Application 6개(백엔드)는 dev처럼 `/spec/replicas` ignoreDifferences와 `RespectIgnoreDifferences=true`를 둔다(#508). HPA가 정한 Pod 수를 Sync가 되돌리지 않게 하기 위함이다.
 - `prod/rabbitmq.yaml`, `prod/network-policies.yaml`: 공통 인프라 Application. 매니페스트는 `deploy/platform/prod/rabbitmq`·`deploy/platform/prod/network-policies`(Gateway·플랫폼 담당).
 - 반영 순서: dev 검증 → prod overlay PR → 리뷰·승인·병합 → GitOps 담당이 Application을 하나씩 수동 Sync → 각 서비스 담당이 기능 확인. 병합만으로는 prod가 바뀌지 않는다.
