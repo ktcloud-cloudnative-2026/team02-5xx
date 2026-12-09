@@ -56,10 +56,25 @@
 | 전송 | `http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push` | 같은 namespace. NetworkPolicy 변경 없음(`monitoring`에는 기본 차단이 없다, #293) |
 | `crds.create` | `false` | CRD를 설치하지 않는다(11/23 cp 장애 교훈) |
 | RBAC | ClusterRole: `pods`·`namespaces`의 `get`·`list`·`watch`만 | #293 **B안**(이태훈 님). 기본값은 `secrets`·`configmaps`를 포함한 넓은 권한이다. 차트 템플릿이 빈 `clusterRules`를 처리하지 못해 `namespaces` 읽기를 둔다 |
-| `service.enabled` | `false` | Alloy UI·지표용 Service. 로그는 Alloy가 Loki로 보내는 방식이라 필요 없고, Alloy 지표 수집은 합의 범위가 아니다 |
+| `service.enabled` | `false` | Alloy UI·지표용 Service. 로그는 Alloy가 Loki로 보내는 방식이라 필요 없고, Alloy 지표 수집은 합의 범위가 아니다. OTLP 수신용 Service는 아래처럼 따로 둔다 |
 | `enableReporting` | `false` | Grafana Labs로 익명 사용 통계를 보내지 않는다 |
 
-## 렌더링 결과 (12개)
+### Trace 수신·전달 (#563, [ADR 0002](../../../docs/adr/0002-distributed-tracing.md))
+
+| 설정 | 값 | 이유 |
+|---|---|---|
+| 수신 | OTLP gRPC 4317, HTTP 4318 | 앱·Gateway가 보내는 Trace |
+| Service | `alloy-otlp` (`extraObjects`, ClusterIP, OTLP 포트만) | #323의 "Service 없음"을 바꾼다. 차트 Service는 `app`·`team` 라벨을 붙일 수 없고 12345가 함께 열려 쓰지 않는다 |
+| 앱 전송 주소 | `http://alloy-otlp.monitoring.svc.cluster.local:4318/v1/traces` | |
+| 처리 | `memory_limiter`(400MiB, spike 100MiB) → `batch` → Tempo `4317`(내부 평문) | Trace가 몰려도 로그 수집이 메모리 부족으로 멈추지 않게 |
+| 자원 | request 128Mi, limit 512Mi (이전 64Mi / 256Mi) | dev 실측 후 조정 |
+
+- Tempo(`tracing-dev`)를 먼저 설치한 뒤 `logging-dev`를 Sync한다. DaemonSet이 롤링 재시작되므로 그동안 로그 수집이 잠깐 늦어질 수 있다.
+- Local은 같은 values를 재사용한다. Tempo를 설치하지 않으면 Trace만 전달에 실패하고 로그 수집 설정은 그대로다.
+
+로컬 Docker 확인(2026-12-09, Alloy v1.21.3, Tempo 3.1.1): 설정 `validate` 통과, Spring Boot 시험 앱 → Alloy → Tempo 저장·조회, Tempo 없이 Alloy 기동, Tempo 중단 중에도 앱 요청 정상. 중단 후 복구한 재시험에서는 받은 span 218개가 모두 전달됐다. 첫 시험(중단 중 요청 2만 건)에서는 확인용 Trace 1건이 복구 후 조회되지 않았고 원인은 확인하지 못했다. 로그 수집 경로와 Kubernetes 적용은 이 시험에 포함되지 않는다.
+
+## 렌더링 결과 (13개)
 
 ```bash
 helm template loki grafana-community/loki --version 21.3.1 -n monitoring -f deploy/platform/logging/loki-values.yaml
@@ -69,7 +84,7 @@ helm template alloy grafana/alloy --version 1.15.0 -n monitoring -f deploy/platf
 | 차트 | 종류 (개수) |
 |---|---|
 | Loki (7) | StatefulSet (1), Service (3), ConfigMap (2), ServiceAccount (1) |
-| Alloy (5) | DaemonSet (1), ServiceAccount (1), ConfigMap (1), ClusterRole (1), ClusterRoleBinding (1) |
+| Alloy (6) | DaemonSet (1), Service (1, `alloy-otlp`), ServiceAccount (1), ConfigMap (1), ClusterRole (1), ClusterRoleBinding (1) |
 
 - **CRD 0개**(`--include-crds`로도 0개). Webhook·Job 없음.
 - 모든 리소스는 `monitoring` namespace(ClusterRole·Binding은 클러스터 단위).
