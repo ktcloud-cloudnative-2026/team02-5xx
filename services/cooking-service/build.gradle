@@ -26,6 +26,7 @@ dependencies {
 	implementation 'org.flywaydb:flyway-database-postgresql'
 	implementation 'org.springframework.boot:spring-boot-starter-amqp'        // RabbitMQ
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'    // health, metrics
+	implementation 'org.springframework.boot:spring-boot-starter-opentelemetry' // 분산 추적(#580)
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'  // Swagger UI
 	runtimeOnly 'org.postgresql:postgresql'
 	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'                // /actuator/prometheus
