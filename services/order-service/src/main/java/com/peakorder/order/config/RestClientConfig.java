@@ -1,5 +1,6 @@
 package com.peakorder.order.config;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,12 @@ public class RestClientConfig {
   private static final Duration HEALTH_CONNECT_TIMEOUT = Duration.ofSeconds(1);
 
   private static final Duration HEALTH_TIMEOUT = Duration.ofSeconds(2);
+
+  private final ObservationRegistry observationRegistry;
+
+  public RestClientConfig(ObservationRegistry observationRegistry) {
+    this.observationRegistry = observationRegistry;
+  }
 
   @Bean
   public RestClient menuRestClient(@Value("${clients.menu.base-url}") String baseUrl) {
@@ -62,6 +69,10 @@ public class RestClientConfig {
         new JdkClientHttpRequestFactory(
             HttpClient.newBuilder().connectTimeout(connectTimeout).build());
     factory.setReadTimeout(readTimeout);
-    return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    return RestClient.builder()
+        .baseUrl(baseUrl)
+        .requestFactory(factory)
+        .observationRegistry(observationRegistry) // traceparent 전파(#580)
+        .build();
   }
 }

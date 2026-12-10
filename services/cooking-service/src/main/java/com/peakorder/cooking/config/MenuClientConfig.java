@@ -1,5 +1,6 @@
 package com.peakorder.cooking.config;
 
+import io.micrometer.observation.ObservationRegistry;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,11 +20,16 @@ public class MenuClientConfig {
   public RestClient menuRestClient(
       @Value("${menu.base-url:http://localhost:8081}") String baseUrl,
       @Value("${menu.connect-timeout-ms:1000}") long connectTimeoutMs,
-      @Value("${menu.read-timeout-ms:2000}") long readTimeoutMs) {
+      @Value("${menu.read-timeout-ms:2000}") long readTimeoutMs,
+      ObservationRegistry observationRegistry) {
     HttpClient httpClient =
         HttpClient.newBuilder().connectTimeout(Duration.ofMillis(connectTimeoutMs)).build();
     JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
     requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-    return RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+    return RestClient.builder()
+        .baseUrl(baseUrl)
+        .requestFactory(requestFactory)
+        .observationRegistry(observationRegistry) // traceparent 전파(#580)
+        .build();
   }
 }
