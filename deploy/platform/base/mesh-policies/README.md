@@ -69,7 +69,7 @@ base는 항상 안전한 값으로 둔다. 차단은 **환경 진입점에 patch
 | 단계 | 바꾸는 것 | 조건 |
 |---|---|---|
 | 1. STRICT | PeerAuthentication `mode: STRICT` | 백엔드 6개·web-frontend·Envoy Gateway가 **모두** 메시에 편입됨. 메시 밖 호출자가 있으면 그 요청은 503 |
-| 2. dry-run 해제 | AuthorizationPolicy 6개의 `istio.io/dry-run` 제거(**6개 한 번에**) | 1단계 확인 후, dry-run 기간 동안 기능 회귀(k6·주요 API)에서 shadow denied가 없음(또는 원인 확인). **Prometheus 수집 정상(PodMonitor `peakorder-mesh` 대상 6개 up)** |
+| 2. dry-run 해제 | AuthorizationPolicy 6개의 `istio.io/dry-run` 제거(**6개 한 번에**) | 1단계 확인 후, dry-run 기간 동안 기능 회귀(k6·주요 API)에서 shadow denied가 없음(또는 원인 확인). **Prometheus 수집 정상: 편입한 서비스마다 `count(up{namespace="peakorder", job="<서비스>"})` = 그 시점 Ready Pod 수(PodMonitor `peakorder-mesh`, 대상이 0개면 TargetDown도 울리지 않음)** |
 
 - 두 단계는 **따로** 한다. 한 번에 하나씩 바꿔야 문제가 생겼을 때 원인을 구분할 수 있다.
 - 정책 변경은 sidecar 반영까지 시간이 걸린다. 적용 후 30초 이상 기다린 뒤 확인한다.
