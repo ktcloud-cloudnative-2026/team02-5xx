@@ -49,6 +49,7 @@ runtimeOnly 'io.micrometer:micrometer-registry-prometheus'                // /ac
 | order, cooking     | 있음             | 있음                           |
 
 - 2026-12-01 코드 기준 6개 백엔드 모두 Actuator·Prometheus 의존성·application 라벨·HTTP histogram 설정이 있다. ServiceMonitor 6개와 RabbitMQ 수집은 #401 포함 Dev 반영·#412 O-01/O-05 확인. 의존성 존재와 실제 수집은 각각 검증한다.
+- 메시를 켠 Pod(`sidecar.istio.io/inject: "true"`, #510)는 ServiceMonitor(8080)에서 빠지고 PodMonitor `peakorder-mesh`가 15020(`/stats/prometheus`)에서 수집한다(#589). 15020은 Istio가 앱 지표와 Envoy 지표를 합쳐 내보내는 포트이고, `job`은 Pod의 `app` 라벨(서비스 이름)이라 기존 쿼리·알림은 그대로다. 앱 지표가 합쳐지려면 Pod에 `prometheus.io/scrape`·`port`(8080)·`path`(`/actuator/prometheus`) 어노테이션이 있어야 하며, 메시 편입 component가 붙인다. NetworkPolicy `allow-monitoring-mesh-metrics`가 monitoring → 15020을 연다. 메시가 없는 환경(Local)과 메시 전 서비스는 지금처럼 8080에서 수집한다.
 
 `application.yml`을 쓰는 서비스:
 
