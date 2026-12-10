@@ -5,6 +5,6 @@ resources:
   - hpa.yaml
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/payment
-    newTag: sha-664de73895e2707472efc3d3b1735886764b6774
+    newTag: sha-e50daa526e4e97dbc26e6bb4a43b4d8306449226
 patches:
   - path: hikari-patch.yaml
