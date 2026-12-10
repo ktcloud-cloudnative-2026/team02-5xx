@@ -1,0 +1,38 @@
+# dev Istio base Application(#616, #510). 차트 istio/base 1.31.5 — CRD와 istiod-default-validator webhook.
+# - 수동 Sync. istio-base-dev → istio-cni-dev → istiod-dev 순서로 Sync한다(CRD가 이 차트에 있다).
+# - 공통 values 없음(차트 기본값). releaseName은 Local Helm 설치(deploy/local/README.md)와 같게 istio-base.
+# - istiod가 실행 중에 istiod-default-validator의 caBundle·failurePolicy를 바꾸므로 ignoreDifferences를 둔다(deploy/argocd/README.md).
+# - istio-system에는 PSA 라벨을 걸지 않는다(istio-cni가 root·hostPath 사용, #529).
+# - Application을 지워도 CRD 15개는 차트의 helm.sh/resource-policy: keep 때문에 남는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio-base-dev
+  namespace: argocd
+  labels:
+    app: istio
+    team: team02
+spec:
+  project: platform-dev
+  source:
+    repoURL: https://blob.istio.io/istio-release/charts
+    chart: base
+    targetRevision: 1.31.5
+    helm:
+      releaseName: istio-base
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[]?.clientConfig.caBundle
+        - .webhooks[]?.failurePolicy
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        app: istio
+        team: team02
+    syncOptions:
+      - CreateNamespace=true
