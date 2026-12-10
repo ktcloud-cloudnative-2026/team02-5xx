@@ -1105,4 +1105,4 @@ kubectl --context kind-peakorder-local delete namespace istio-system
 - #500 Local 관측성 구성
 - #501 Local 통합 검증 및 공통 환경 구성 정리
 - #570 Kyverno 정책 Local 구성과 검증
-- #586 Istio 설치 values와 Local·dev 설치 절차
+- #586 Istio 설치 values와 Local 설치 절차

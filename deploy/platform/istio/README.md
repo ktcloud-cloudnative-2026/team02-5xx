@@ -4,9 +4,9 @@
 
 ## 설치 방식
 
-- dev: **Helm 직접 설치**(#510 합의). 차트 버전을 고정하고 values와 설치 명령을 이 문서에 기록한다.
-- Local: 같은 공통 values에 Local values를 겹쳐 Helm으로 설치한다.
-- prod: `platform-prod` AppProject(#577)로 Argo CD 배포 예정(별도 Issue).
+- Local: 공통 values에 Local values를 겹쳐 Helm으로 직접 설치한다([`deploy/local/README.md`](../../local/README.md#서비스-메시--istio-선택)).
+- dev: Git PR → Argo CD(CLAUDE.md 8절). `platform-dev` AppProject(#577)에 Application 3개(`istio-base-dev` → `istio-cni-dev` → `istiod-dev`, 수동 Sync)를 추가한다(별도 Issue). Application은 이 디렉터리의 values를 쓴다.
+- prod: `platform-prod` AppProject로 같은 방식(별도 Issue).
 
 ## 파일
 
@@ -40,40 +40,30 @@
 
 ## dev 설치
 
-사전 확인:
-- 노드의 inotify 한도(`fs.inotify.max_user_instances` 512 이상, `max_user_watches` 524288 이상). 부족하면 istio-cni가 `too many open files`로 실패한다(#510 사전 검증).
-- `istio-system` namespace에 PSA 라벨을 걸지 않는다. istio-cni는 root·`NET_ADMIN`·`SYS_ADMIN`·hostPath(`/opt/cni/bin`, `/etc/cni/net.d`)를 쓴다.
+dev는 Argo CD Application으로 설치한다(별도 Issue). 이 PR은 values만 둔다.
 
-저장소 루트에서 실행한다. `DEV_CONTEXT`는 dev 클러스터 context로 바꾼다.
-
-```sh
-CTX=DEV_CONTEXT
-kubectl config get-contexts "$CTX"
-helm repo add istio https://blob.istio.io/istio-release/charts
-helm repo update istio
-helm --kube-context "$CTX" install istio-base istio/base --version 1.31.5 -n istio-system --create-namespace
-helm --kube-context "$CTX" install istio-cni istio/cni --version 1.31.5 -n istio-system \
-  -f deploy/platform/istio/cni-values.yaml --wait --timeout 5m
-helm --kube-context "$CTX" install istiod istio/istiod --version 1.31.5 -n istio-system \
-  -f deploy/platform/istio/istiod-values.yaml --wait --timeout 5m
-```
-
-설치 순서는 base(CRD) → cni → istiod로 고정한다.
+- 순서: `istio-base-dev`(CRD) → `istio-cni-dev` → `istiod-dev`. 수동 Sync.
+- `istio-base`·`istiod` Application 모두 webhook `ignoreDifferences`가 필요하다([`deploy/argocd/README.md`](../../argocd/README.md)의 Istio 항목).
+- `istio-system`에는 PSA 라벨을 걸지 않는다. istio-cni는 root·`NET_ADMIN`·`SYS_ADMIN`·hostPath(`/opt/cni/bin`, `/etc/cni/net.d`)를 쓴다.
+- 노드 inotify 한도(`fs.inotify.max_user_instances` 512 이상, `max_user_watches` 524288 이상)를 먼저 확인한다. 부족하면 istio-cni가 `too many open files`로 실패한다(#510 사전 검증).
 
 ## 확인
 
+`CTX`는 대상 클러스터 context다(Local은 `kind-peakorder-local`).
+
 ```sh
-helm --kube-context "$CTX" ls -n istio-system
 kubectl --context "$CTX" -n istio-system get pods -o wide
 kubectl --context "$CTX" -n istio-system logs -l k8s-app=istio-cni-node --prefix --tail=-1 | grep "Wrote CNI config"
 ```
 
-- 릴리스 3개가 `deployed`이다.
+- Local은 `helm --kube-context "$CTX" ls -n istio-system`에서 릴리스 3개가 `deployed`, dev는 Application 3개가 Synced·Healthy이다.
 - istio-cni Pod가 노드마다 1개(control-plane 포함), istiod가 dev 2개(다른 노드)·Local 1개 Running이다.
 - `Wrote CNI config`가 노드 수만큼 나온다. `-l`은 기본 10줄만 보여 주므로 `--tail=-1`을 붙인다.
 - 서비스에 sidecar를 넣기 전이라 기존 Pod는 재시작되지 않는다.
 
 ## 제거
+
+Local(Helm 설치):
 
 ```sh
 helm --kube-context "$CTX" uninstall istiod -n istio-system
@@ -81,6 +71,7 @@ helm --kube-context "$CTX" uninstall istio-cni -n istio-system
 helm --kube-context "$CTX" uninstall istio-base -n istio-system
 ```
 
+- dev는 Application을 istiod → cni → base 순서로 지운다(Application을 추가하는 Issue에서 정리).
 - 서비스에 sidecar가 붙어 있으면 먼저 편입을 해제한다.
 - base 차트의 CRD 15개는 `helm.sh/resource-policy: keep`이라 남는다. 완전히 지울 때만 `kubectl --context "$CTX" get crd -o name | grep istio.io`로 확인 후 삭제한다.
 
