@@ -23,8 +23,10 @@ spring:
     publisher-returns: true
     template:
       mandatory: true
+      observation-enabled: true # 발행 span과 traceparent 헤더(#617)
     listener:
       simple:
+        observation-enabled: true # 수신 span(#617)
         default-requeue-rejected: false # 재시도 정책은 RabbitConfig.listenerRetryCustomizer 참고
 
 management:

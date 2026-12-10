@@ -22,8 +22,10 @@ spring:
     publisher-returns: true # 바인딩된 큐가 없어 되돌아온 메시지 감지
     template:
       mandatory: true
+      observation-enabled: true # 발행 span과 traceparent 헤더(#617)
     listener:
       simple:
+        observation-enabled: true # 수신 span(#617)
         default-requeue-rejected: false # 실패 메시지는 재큐잉하지 않고 DLQ로 (재시도 정책은 RabbitConfig 참고)
 
 # Order의 COOKING_SERVICE_URL 로컬 기본값(localhost:8084)과 맞춤 (PR #56 리뷰). K8s에서는 환경 변수 SERVER_PORT로 바꿀 수 있음

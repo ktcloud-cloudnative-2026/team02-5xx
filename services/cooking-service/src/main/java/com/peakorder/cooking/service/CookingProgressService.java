@@ -5,6 +5,7 @@ import com.peakorder.cooking.entity.CookingTicket;
 import com.peakorder.cooking.entity.OutboxEvent;
 import com.peakorder.cooking.entity.TicketStatus;
 import com.peakorder.cooking.messaging.CookingCompletedEvent;
+import com.peakorder.cooking.messaging.OutboxTracing;
 import com.peakorder.cooking.repository.CookingTicketRepository;
 import com.peakorder.cooking.repository.OutboxEventRepository;
 import java.time.Clock;
@@ -42,18 +43,21 @@ public class CookingProgressService {
   private final JsonMapper jsonMapper;
   private final Clock clock;
   private final CookingMetrics metrics;
+  private final OutboxTracing outboxTracing;
 
   public CookingProgressService(
       CookingTicketRepository ticketRepository,
       OutboxEventRepository outboxEventRepository,
       JsonMapper jsonMapper,
       Clock clock,
-      CookingMetrics metrics) {
+      CookingMetrics metrics,
+      OutboxTracing outboxTracing) {
     this.ticketRepository = ticketRepository;
     this.outboxEventRepository = outboxEventRepository;
     this.jsonMapper = jsonMapper;
     this.clock = clock;
     this.metrics = metrics;
+    this.outboxTracing = outboxTracing;
   }
 
   @Transactional
@@ -90,7 +94,11 @@ public class CookingProgressService {
             eventId, ticket.getOrderId(), now.atZone(ClockConfig.ZONE).toOffsetDateTime());
     outboxEventRepository.save(
         OutboxEvent.create(
-            eventId, CookingCompletedEvent.EVENT_TYPE, jsonMapper.writeValueAsString(event), now));
+                eventId,
+                CookingCompletedEvent.EVENT_TYPE,
+                jsonMapper.writeValueAsString(event),
+                now)
+            .withTraceParent(outboxTracing.startCompletionTrace(ticket.getOrderId())));
     log.info(
         "조리를 완료했습니다 orderId={} orderNo={} eventId={}",
         ticket.getOrderId(),

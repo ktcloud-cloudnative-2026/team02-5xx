@@ -39,7 +39,7 @@ class SchedulerIsolationTest {
     /** 발행: RabbitMQ 확인 대기를 흉내 내 풀어 줄 때까지 붙잡혀 있는다 */
     @Bean
     OutboxRelayService relayService() {
-      return new OutboxRelayService(null, null, null, 50) {
+      return new OutboxRelayService(null, null, null, 50, null) {
         @Override
         public int relayPending() {
           RELAY_STARTED.countDown();

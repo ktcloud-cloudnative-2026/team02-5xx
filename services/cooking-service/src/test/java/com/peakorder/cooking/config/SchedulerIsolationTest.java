@@ -51,7 +51,7 @@ class SchedulerIsolationTest {
     @Bean
     @Primary
     CookingProgressService fakeProgressService() {
-      return new CookingProgressService(null, null, null, null, null) {
+      return new CookingProgressService(null, null, null, null, null, null) {
         @Override
         public void tick() {
           PROGRESS_CALLS.incrementAndGet();
@@ -63,7 +63,7 @@ class SchedulerIsolationTest {
     @Bean
     @Primary
     OutboxRelayService fakeRelayService() {
-      return new OutboxRelayService(null, null, null, 50) {
+      return new OutboxRelayService(null, null, null, 50, null) {
         @Override
         public int relayPending() {
           RELAY_STARTED.countDown();

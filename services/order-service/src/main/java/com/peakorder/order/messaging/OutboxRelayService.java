@@ -24,16 +24,19 @@ public class OutboxRelayService {
   private final EventPublisher eventPublisher;
   private final Clock clock;
   private final int batchSize;
+  private final OutboxTracing outboxTracing;
 
   public OutboxRelayService(
       OutboxEventRepository outboxEventRepository,
       EventPublisher eventPublisher,
       Clock clock,
-      @Value("${events.outbox.batch-size:50}") int batchSize) {
+      @Value("${events.outbox.batch-size:50}") int batchSize,
+      OutboxTracing outboxTracing) {
     this.outboxEventRepository = outboxEventRepository;
     this.eventPublisher = eventPublisher;
     this.clock = clock;
     this.batchSize = batchSize;
+    this.outboxTracing = outboxTracing;
   }
 
   /**
@@ -45,7 +48,7 @@ public class OutboxRelayService {
     int sent = 0;
     for (PendingEvent event : pending) {
       try {
-        eventPublisher.publish(event);
+        outboxTracing.publishWithin(event.traceParent(), () -> eventPublisher.publish(event));
       } catch (RuntimeException e) {
         // 순서를 지키기 위해 실패한 이벤트 뒤의 것은 이번 주기에 보내지 않는다.
         log.warn(

@@ -24,7 +24,7 @@ class RabbitEventPublisherTest {
   private final RabbitEventPublisher publisher =
       new RabbitEventPublisher(template, "peakorder.events", "order.confirmed");
   private final PendingEvent event =
-      new PendingEvent(1L, UUID.randomUUID(), "OrderConfirmed", "{\"orderId\":1}");
+      new PendingEvent(1L, UUID.randomUUID(), "OrderConfirmed", "{\"orderId\":1}", null);
 
   private void brokerResponds(boolean ack, boolean returned) {
     doAnswer(
@@ -49,7 +49,7 @@ class RabbitEventPublisherTest {
     ArgumentCaptor<Message> message = ArgumentCaptor.forClass(Message.class);
     verify(template).send(eq("peakorder.events"), eq("order.confirmed"), message.capture(), any());
     assertThat(new String(message.getValue().getBody(), StandardCharsets.UTF_8))
-        .isEqualTo("{\"orderId\":1}");
+        .isEqualTo("{\"orderId\":1}", null);
     assertThat(message.getValue().getMessageProperties().getMessageId())
         .isEqualTo(event.eventId().toString());
     assertThat(message.getValue().getMessageProperties().getDeliveryMode())
@@ -76,7 +76,7 @@ class RabbitEventPublisherTest {
 
   @Test
   void unknown_event_type_is_rejected() {
-    PendingEvent unknown = new PendingEvent(2L, UUID.randomUUID(), "Other", "{}");
+    PendingEvent unknown = new PendingEvent(2L, UUID.randomUUID(), "Other", "{}", null);
 
     assertThatThrownBy(() -> publisher.publish(unknown))
         .isInstanceOf(IllegalArgumentException.class);
