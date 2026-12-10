@@ -19,6 +19,13 @@
 - 서비스 간 허용 목록은 호출자를 ServiceAccount 이름(`cluster.local/ns/peakorder/sa/<서비스>`)으로 구분한다. 각 서비스의 ServiceAccount는 #588에서 추가한다.
 - 공통 라벨 `app: mesh-policies`, `team: team02`는 base `kustomization.yaml`에서 붙인다(selector에는 붙이지 않음).
 
+## 편입 대상
+
+- 대상: 백엔드 6개, web-frontend, Envoy Gateway. 이 문서의 정책은 이 Pod들을 기준으로 한다.
+- **편입하지 않음**: 같은 namespace의 RabbitMQ·Redis(플랫폼 StatefulSet). sidecar를 붙이면 `allow-nothing` 대상이 되기 때문이다.
+  - RabbitMQ: 서비스 쪽 sidecar는 `traffic.sidecar.istio.io/excludeOutboundPorts`로 5672(와 PostgreSQL 5432)를 우회한다. 메시와 무관하게 평문으로 연결한다.
+  - Redis: 지금 사용하는 서비스가 없다(NetworkPolicy도 기본 차단). 사용 서비스가 생기면 편입 여부를 다시 정한다.
+
 ## 서비스 간 허용 목록
 
 | 받는 쪽 | 호출자 | 허용 |
@@ -62,11 +69,13 @@ base는 항상 안전한 값으로 둔다. 차단은 **환경 진입점에 patch
 | 단계 | 바꾸는 것 | 조건 |
 |---|---|---|
 | 1. STRICT | PeerAuthentication `mode: STRICT` | 백엔드 6개·web-frontend·Envoy Gateway가 **모두** 메시에 편입됨. 메시 밖 호출자가 있으면 그 요청은 503 |
-| 2. dry-run 해제 | AuthorizationPolicy 6개의 `istio.io/dry-run` 제거(**6개 한 번에**) | 1단계 확인 후, dry-run 기간 동안 기능 회귀(k6·주요 API)에서 shadow denied가 없음(또는 원인 확인) |
+| 2. dry-run 해제 | AuthorizationPolicy 6개의 `istio.io/dry-run` 제거(**6개 한 번에**) | 1단계 확인 후, dry-run 기간 동안 기능 회귀(k6·주요 API)에서 shadow denied가 없음(또는 원인 확인). **Prometheus 수집 정상(PodMonitor `peakorder-mesh` 대상 6개 up)** |
 
 - 두 단계는 **따로** 한다. 한 번에 하나씩 바꿔야 문제가 생겼을 때 원인을 구분할 수 있다.
 - 정책 변경은 sidecar 반영까지 시간이 걸린다. 적용 후 30초 이상 기다린 뒤 확인한다.
 - 되돌리기: 해당 patch를 뺀 PR(또는 Local은 진입점에서 patch를 지우고 다시 `apply -k`).
+- **Prometheus 지표 수집**: Prometheus는 메시 밖(평문)이라 `from.source.namespaces`로 허용할 수 없고, STRICT에서는 요청 자체가 거부된다. 그래서 편입된 Pod는 8080 직접 수집 대신 sidecar의 지표 병합 포트 15020(PodMonitor `peakorder-mesh`)으로 수집한다(#589). 15020은 sidecar가 직접 응답하므로 AuthorizationPolicy·STRICT의 영향을 받지 않는다(#510 편입 후 Local에서 확인 예정). 앱 지표가 병합되려면 Pod에 `prometheus.io/port`·`prometheus.io/path` 어노테이션이 있어야 하며, 편입 component에서 붙인다.
+- **shadow 기록 해석**: `allow-gateway`도 상대 namespace(mTLS identity)로 판정한다. Envoy Gateway가 편입되기 **전**에는 외부 요청이 모두 shadow denied로 남으므로, 그 기간의 `allow-gateway` 기록은 판단에 쓰지 않는다.
 
 진입점 patch 예시(단계마다 하나씩 추가):
 
@@ -94,3 +103,4 @@ patches:
 - #586 Istio 설치
 - #587 메시 공통 정책
 - #588 서비스 ServiceAccount
+- #589 메시 Pod 지표 수집(15020)
