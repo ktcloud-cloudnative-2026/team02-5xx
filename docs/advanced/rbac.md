@@ -113,6 +113,7 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
 | Application | `deploy/argocd/{dev,prod}/rbac.yaml` | `rbac-<환경>`: `deploy/platform/<환경>/rbac`, 수동 Sync |
 
 - **`platform-<환경>`을 쓰지 않은 이유**: 처음 반영안은 `platform-<환경>`에 namespace를 더하는 방식이었다. 그런데 `platform-<환경>`은 Deployment·Secret·DaemonSet 등도 허용해서, `peakorder`를 대상에 넣으면 그 종류까지 배포할 수 있게 된다. 권한을 주는 리소스만 다루는 프로젝트를 따로 둬 범위를 좁혔다.
+- **리뷰 기준**: `access-<환경>`은 이름(`team02-*`)과 종류만 제한하고 내용은 보지 않는다. 그래서 `team02-*` ClusterRoleBinding이 `cluster-admin`을 가리켜도 막지 못한다. Argo CD controller가 cluster-admin이므로, 이 경로(`deploy/platform/*/rbac`, `deploy/argocd/*/access-project.yaml`)를 바꾸는 PR은 `roleRef`와 대상 namespace를 확인하는 필수 리뷰로 다룬다(#597 리뷰).
 - **반영 순서(병합 후)**: AppProject 적용 → Application 등록 → 수동 Sync. 권한을 추가만 하므로 기존 `kubernetes-admin` 접속에는 영향이 없다. prod는 dev 확인 후 같은 순서로 반영한다.
 - **Local 검증(2026-12-09)**: Local Argo CD v3.6.1에 `access-dev`·`rbac-dev`를 적용했다(소스는 작업 브랜치). 결과는 다음과 같다.
   - `rbac-dev` Synced·Healthy: ClusterRole 3, ClusterRoleBinding 2, RoleBinding 6

@@ -541,6 +541,14 @@ cosign verify-attestation "$IMAGE" --type cyclonedx \
 - 서명은 이 변경이 main에 병합된 뒤 게시되는 이미지부터 붙는다. 이전에 게시된 이미지(현재 prod 태그 포함)는 서명이 없으므로, 클러스터에서 서명을 강제(Kyverno)하기 전에 서비스별로 서명된 이미지가 다시 게시돼야 한다.
 - 클러스터의 서명 검증(Kyverno `verifyImages`)은 별도 작업에서 위 identity·issuer로 설정한다.
 
+### Sigstore 장애로 서명이 실패할 때
+
+- 서명·SBOM이 실패하면 게시 작업이 실패하고 dev 태그 PR이 만들어지지 않는다. 이미지는 GHCR에 올라갔을 수 있지만 서명이 없다.
+- 서명을 건너뛰는 임시 경로는 두지 않는다. [Sigstore 상태](https://status.sigstore.dev)에서 장애가 풀린 것을 확인한 뒤, 실패한 main 실행을 다시 실행한다(Actions의 Re-run failed jobs).
+  - 재실행은 이미지를 다시 빌드하므로 digest가 바뀔 수 있다. 서명은 새로 게시된 digest에 붙고, dev 태그 PR도 그 실행에서 만들어진다.
+- 급한 수정이 있어도 서명 없는 이미지를 dev에 올리지 않는다. dev Kyverno는 지금 Audit이라 막지는 않지만, Enforce로 바꾼 뒤에는 서명 없는 이미지가 거부된다.
+- 클러스터 쪽 검증(Kyverno)도 Rekor 등 외부 서비스에 접근한다. 지금은 webhook 실패 정책이 Ignore라 장애가 배포를 막지 않는다. Enforce 전환 때 이 동작을 함께 정한다([kyverno.md](advanced/kyverno.md#enforcedeny-전환-조건)).
+
 ## 최종 동작·검증·잔여 범위 (2026-12-01)
 
 기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`의 workflow·스크립트를 대조했다. 기존 테스트 개수는 해당 PR의 실행 기록이며 이번 문서 작업에서 제품/CI 테스트를 다시 실행하지 않는다.
@@ -550,7 +558,7 @@ cosign verify-attestation "$IMAGE" --type cyclonedx \
 | PR        | Java·React 코드 검사는 등록 서비스 전체. 이미지 빌드는 변경 서비스만, 공통 빌드 입력 변경/판정 불가면 전체. 문서/배포만 변경한 PR의 이미지 빌드 생략은 정상 분기 |
 | main      | 코드 검사 뒤 등록된 7개 이미지를 전체 빌드·GHCR 게시. 고정 sha 태그, 일부 게시 후 실패 가능성을 결과 Summary와 구분                                              |
 | Auth DB   | #334의 runner PostgreSQL 16 서비스에서 Auth 통합 테스트 실행. 다른 서비스 DB 시험이 자동으로 같은 범위 실행되는 뜻은 아님                                        |
-| 자동 태그 | 게시 성공 이미지·현재 태그부터 services/<서비스>/ 경로 변경을 보고 Dev newTag PR 생성. 토큰 없으면 계획만 남김, CI Final 판정 대상 아님                          |
+| 자동 태그 | 게시 성공 이미지·현재 태그부터 services/<서비스>/ 또는 공통 Dockerfile(.github/ci/docker/, #600) 변경을 보고 Dev newTag PR 생성. 토큰 없으면 계획만 남김, CI Final 판정 대상 아님 |
 | 배포      | 자동 PR도 외부 승인·병합 후 Dev Argo 자동 Sync. 이미지 게시만으로 배포되지 않음. Prod는 검증 이미지 승격 PR·순차 수동 Sync                                       |
 | 실증      | [#415](integration-test/auth-cicd.md): 순차 배포·자동 태그 PR·GHCR 확인·CT-09 Frontend Dev 롤백61초/복원2분50초. 기존 결과 재사용 범위 보존                      |
 

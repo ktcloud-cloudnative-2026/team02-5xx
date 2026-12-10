@@ -55,6 +55,20 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
   - prod AppProject·Application은 server dry-run으로 형식만 확인했다.
 - 반영 후 dev PolicyReport 위반 수를 기준선에 기록한다.
 
+### dev 반영 결과 (2026-12-09 반영, 12-10 측정)
+
+- 정책 결과: [b-baseline 4-2](b-baseline.md#4-2-배포-정책-local-검증-570). 허용 목록·latest 위반 0, 서명 검증 fail 2(#543 이전 이미지인 auth·web-frontend)
+- 컨트롤러 자원(12-10, 노드 재부팅으로 재시작된 지 약 30분 뒤 `kubectl top`):
+
+| 컨트롤러 | CPU | 메모리 | 요청 / 한도 |
+| --- | --- | --- | --- |
+| admission | 5m | 143Mi | 128Mi / 384Mi |
+| background | 3m | 99Mi | 64Mi / 128Mi |
+| cleanup | 2m | 92Mi | 64Mi / 128Mi |
+| reports | 11m | 88Mi | 64Mi / 128Mi |
+
+- background·cleanup·reports는 차트 기본 한도(128Mi)의 70~77%를 쓴다. admission은 요청보다 많이 쓴다. Enforce 전환(admission 이중화)과 함께 공통 values의 요청·한도를 다시 정한다. 반영 직후(12-09)에는 reports가 첫 검사로 CPU 216m를 썼다.
+
 ## Enforce(Deny) 전환 조건
 
 | 정책 | 조건 |
