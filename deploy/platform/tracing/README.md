@@ -1,6 +1,6 @@
 # 분산 추적 저장소 (Tempo, dev)
 
-#552, [ADR 0002](../../../docs/adr/0002-distributed-tracing.md). 이 단계는 저장소와 조회 화면만 만든다. 앱 → Alloy → Tempo 연결(#517 작업 4·5) 전에는 Trace가 들어오지 않는다.
+#552, [ADR 0002](../../../docs/adr/0002-distributed-tracing.md). 이 단계는 저장소와 조회 화면만 만든다. Trace는 Alloy 수신(#563)과 앱 계측(#580)이 반영돼야 들어온다. dev는 백엔드 6개 overlay가 `deploy/components/tracing`을 참조해 전송을 켠다(#610). prod와 Local은 꺼짐이며, dev에서 끄려면 overlay의 component 참조를 지운다.
 
 ## 파일
 
