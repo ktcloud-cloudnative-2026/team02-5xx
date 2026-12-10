@@ -8,7 +8,7 @@
 
 `dev/project.yaml`은 이 저장소와 현재 dev 클러스터의 `peakorder` namespace를 허용한다. 최초 Auth 구성에 필요한 Deployment·Service를 허용하며, 서비스 종류가 늘어나면 필요한 리소스를 리뷰로 추가한다.
 
-dev·prod 서비스 AppProject(`peakorder-dev`·`peakorder-prod`)는 서비스별 ServiceAccount와 Istio 메시 설정(PeerAuthentication·AuthorizationPolicy·DestinationRule·VirtualService)도 허용한다(#510). Istio 설치(`istio-system`·CRD·webhook)는 별도 platform AppProject로 둔다. dev 모니터링 AppProject(`monitoring-dev`)는 메시 적용 후 sidecar Pod의 15020 포트를 수집하는 PodMonitor도 허용한다(#521). AppProject는 Argo CD가 관리하지 않으므로 병합 후 위 절차대로 수동 적용해야 반영된다.
+dev·prod 서비스 AppProject(`peakorder-dev`·`peakorder-prod`)는 서비스별 ServiceAccount와 Istio 메시 설정(PeerAuthentication·AuthorizationPolicy·DestinationRule·VirtualService)도 허용한다(#510). Istio 설치(`istio-system`·CRD·webhook)는 별도 platform AppProject로 둔다. dev 모니터링 AppProject(`monitoring-dev`)는 메시 적용 후 sidecar Pod의 15020 포트를 수집하는 PodMonitor도 허용한다(#521). AppProject는 Argo CD가 관리하지 않으므로 병합 후 위 절차대로 수동 적용해야 반영된다. 메시 정책은 Application `mesh-policies-dev`(`dev/mesh-policies.yaml`, #628)로 `peakorder-dev`에서 수동 Sync한다(`istiod-dev` 다음).
 
 `dev/auth-service.yaml`은 main의 `deploy/apps/auth-service/overlays/dev`를 읽는다. Argo CD 관리 리소스의 namespace는 설치 위치인 `argocd`다. 최초 연결은 수동 동기화로 검증했다. Issue #209에서는 당시 등록된 Auth·Cooking·Order·Payment dev Application에 자동 동기화를 설정했다. 실제 활성화는 PR 승인·병합 후 Application 관리 객체를 갱신한 시점부터이며, prod·모니터링은 변경하지 않는다.
 
