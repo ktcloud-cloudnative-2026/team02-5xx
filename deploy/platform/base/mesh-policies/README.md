@@ -15,7 +15,7 @@
 | `local/mesh-policies/kustomization.yaml` | | Local 진입점(base만 포함) |
 | `dev/mesh-policies/kustomization.yaml` | | dev 진입점(base만 포함) |
 
-- AuthorizationPolicy 6개에는 모두 `istio.io/dry-run: "true"`가 붙어 있다. **실제로 막지 않고** sidecar 로그에 "막았을 것(shadow denied)"만 남긴다.
+- AuthorizationPolicy 6개에는 모두 `istio.io/dry-run: "true"`가 붙어 있다. **실제로 막지 않고** sidecar 로그에 "막았을 것(shadow denied)"만 남긴다. 이 기록은 기본 로그 레벨에서는 보이지 않는다(아래 "shadow 기록 보기").
 - 서비스 간 허용 목록은 호출자를 ServiceAccount 이름(`cluster.local/ns/peakorder/sa/<서비스>`)으로 구분한다. 각 서비스의 ServiceAccount는 #588에서 추가한다.
 - 공통 라벨 `app: mesh-policies`, `team: team02`는 base `kustomization.yaml`에서 붙인다(selector에는 붙이지 않음).
 
@@ -74,8 +74,10 @@ base는 항상 안전한 값으로 둔다. 차단은 **환경 진입점에 patch
 - 두 단계는 **따로** 한다. 한 번에 하나씩 바꿔야 문제가 생겼을 때 원인을 구분할 수 있다.
 - 정책 변경은 sidecar 반영까지 시간이 걸린다. 적용 후 30초 이상 기다린 뒤 확인한다.
 - 되돌리기: 해당 patch를 뺀 PR(또는 Local은 진입점에서 patch를 지우고 다시 `apply -k`).
-- **Prometheus 지표 수집**: Prometheus는 메시 밖(평문)이라 `from.source.namespaces`로 허용할 수 없고, STRICT에서는 요청 자체가 거부된다. 그래서 편입된 Pod는 8080 직접 수집 대신 sidecar의 지표 병합 포트 15020(PodMonitor `peakorder-mesh`)으로 수집한다(#589). 15020은 sidecar가 직접 응답하므로 AuthorizationPolicy·STRICT의 영향을 받지 않는다(#510 편입 후 Local에서 확인 예정). 앱 지표가 병합되려면 Pod에 `prometheus.io/port`·`prometheus.io/path` 어노테이션이 있어야 하며, 편입 component에서 붙인다.
+- **Prometheus 지표 수집**: Prometheus는 메시 밖(평문)이라 `from.source.namespaces`로 허용할 수 없고, STRICT에서는 요청 자체가 거부된다. 그래서 편입된 Pod는 8080 직접 수집 대신 sidecar의 지표 병합 포트 15020(PodMonitor `peakorder-mesh`)으로 수집한다(#589). 15020은 sidecar가 직접 응답하므로 AuthorizationPolicy·STRICT의 영향을 받지 않는다(12/10 팀 Local 확인: order 편입 후 STRICT·dry-run 해제 상태에서 15020 수집은 그대로, 메시 밖 평문 8080 요청은 연결 거부). 앱 지표가 병합되려면 Pod에 `prometheus.io/port`·`prometheus.io/path` 어노테이션이 있어야 하며, 편입 component에서 붙인다.
 - **shadow 기록 해석**: `allow-gateway`도 상대 namespace(mTLS identity)로 판정한다. Envoy Gateway가 편입되기 **전**에는 외부 요청이 모두 shadow denied로 남으므로, 그 기간의 `allow-gateway` 기록은 판단에 쓰지 않는다.
+- **shadow 기록 보기**: sidecar 기본 로그 레벨(`warning`)에서는 RBAC 판정이 남지 않는다. 판단 기간에만 대상 Deployment의 Pod 템플릿에 어노테이션 `sidecar.istio.io/componentLogLevel: "rbac:debug"`를 붙이고(Pod 재시작됨), `kubectl logs <Pod> -c istio-proxy | grep 'shadow denied'`로 확인한다. 로그의 `sourceIP`로 호출한 쪽을 구분한다. 판단이 끝나면 어노테이션을 뺀다(로그 양 증가).
+  - 토큰 없는 외부 요청은 Gateway의 JWT 검사에서 401로 끝나 sidecar까지 오지 않는다. 회귀 확인은 토큰이 있는 요청(k6·주요 API)으로 한다.
 
 진입점 patch 예시(단계마다 하나씩 추가):
 
