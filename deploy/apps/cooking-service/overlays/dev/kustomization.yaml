@@ -8,4 +8,4 @@ components:
   - ../../../../components/tracing
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/cooking
-    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
+    newTag: sha-f5565e9e477c7e548a15eb92884de0841b3267dd
