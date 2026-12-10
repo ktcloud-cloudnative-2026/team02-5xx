@@ -1,0 +1,108 @@
+# 메시 정책 (mTLS·인가)
+
+`peakorder` namespace에 적용하는 Istio 보안 정책이다(#510 작업 4, #587). 처음에는 **아무것도 막지 않는 안전한 값**으로 둔다. 서비스가 메시에 편입되면 정책 판정 기록을 모으고, 확인이 끝난 단계만 환경 진입점에서 켠다.
+
+선행: Istio 설치(`deploy/platform/istio/`, #586). Istio CRD가 없으면 적용되지 않는다.
+
+## 파일
+
+| 파일 | 리소스 | 내용 |
+|---|---|---|
+| `base/mesh-policies/peer-authentication.yaml` | PeerAuthentication `default` | mTLS **PERMISSIVE**: 암호화 연결과 평문 연결을 모두 받는다 |
+| `base/mesh-policies/authz-common.yaml` | AuthorizationPolicy `allow-nothing` | 기본 거부: 아래 ALLOW에 맞지 않는 요청은 거부 대상 |
+| | AuthorizationPolicy `allow-gateway` | Envoy Gateway → 서비스: 공개 경로 허용, `/internal/*`·`/actuator/*` 제외 |
+| `base/mesh-policies/authz-services.yaml` | AuthorizationPolicy `allow-to-menu`·`allow-to-inventory`·`allow-to-payment`·`allow-to-cooking` | 서비스 간 내부 호출: 받는 쪽마다 호출자(ServiceAccount)·메서드·경로 허용 목록 |
+| `local/mesh-policies/kustomization.yaml` | | Local 진입점(base만 포함) |
+| `dev/mesh-policies/kustomization.yaml` | | dev 진입점(base만 포함) |
+
+- AuthorizationPolicy 6개에는 모두 `istio.io/dry-run: "true"`가 붙어 있다. **실제로 막지 않고** sidecar 로그에 "막았을 것(shadow denied)"만 남긴다. 이 기록은 기본 로그 레벨에서는 보이지 않는다(아래 "shadow 기록 보기").
+- 서비스 간 허용 목록은 호출자를 ServiceAccount 이름(`cluster.local/ns/peakorder/sa/<서비스>`)으로 구분한다. 각 서비스의 ServiceAccount는 #588에서 추가한다.
+- 공통 라벨 `app: mesh-policies`, `team: team02`는 base `kustomization.yaml`에서 붙인다(selector에는 붙이지 않음).
+
+## 편입 대상
+
+- 대상: 백엔드 6개, web-frontend, Envoy Gateway. 이 문서의 정책은 이 Pod들을 기준으로 한다.
+- **편입하지 않음**: 같은 namespace의 RabbitMQ·Redis(플랫폼 StatefulSet). sidecar를 붙이면 `allow-nothing` 대상이 되기 때문이다.
+  - RabbitMQ: 서비스 쪽 sidecar는 `traffic.sidecar.istio.io/excludeOutboundPorts`로 5672(와 PostgreSQL 5432)를 우회한다. 메시와 무관하게 평문으로 연결한다.
+  - Redis: 지금 사용하는 서비스가 없다(NetworkPolicy도 기본 차단). 사용 서비스가 생기면 편입 여부를 다시 정한다.
+
+## 서비스 간 허용 목록
+
+| 받는 쪽 | 호출자 | 허용 |
+|---|---|---|
+| menu | order, cooking | `POST /internal/v1/menus/validate-purchase` |
+| menu | inventory | `GET /internal/v1/menus/{id}/existence` |
+| inventory | order | `POST /internal/v1/inventory/holds`, `.../holds/{id}/confirm`, `.../restorations` · `DELETE .../holds/{id}` |
+| payment | order | `POST /internal/v1/payments`, `.../payments/{id}/refund` |
+| cooking | order | `GET /internal/v1/cooking/orders/{id}`, `GET /actuator/health` · `POST .../orders/{id}/cancel` |
+
+서비스 간 API가 추가·변경되면 이 표와 `authz-services.yaml`을 같은 PR에서 고친다. 빠뜨리면 차단을 켠 뒤 그 호출이 403이 된다.
+
+## Local 적용
+
+저장소 루트에서 실행한다. Istio가 설치된 팀 Local이어야 한다(`deploy/local/README.md`).
+
+```sh
+kubectl --context kind-peakorder-local diff -k deploy/platform/local/mesh-policies
+kubectl --context kind-peakorder-local apply -k deploy/platform/local/mesh-policies --dry-run=server
+kubectl --context kind-peakorder-local apply -k deploy/platform/local/mesh-policies
+kubectl --context kind-peakorder-local -n peakorder get peerauthentication,authorizationpolicy -l app=mesh-policies
+```
+
+- 기대값: PeerAuthentication 1개(PERMISSIVE), AuthorizationPolicy 6개. `allow-nothing`은 규칙이 없어 ACTION 칸이 비어 있다.
+- 편입 전이라 앱 Pod는 재시작되지 않고 동작도 그대로다.
+
+제거:
+
+```sh
+kubectl --context kind-peakorder-local delete -k deploy/platform/local/mesh-policies
+```
+
+## dev 적용
+
+dev는 Git PR → Argo CD로만 반영한다. 진입점은 `deploy/platform/dev/mesh-policies`이고, Argo CD Application은 별도 Issue에서 추가한다.
+
+## 차단 켜기 (STRICT·dry-run 해제)
+
+base는 항상 안전한 값으로 둔다. 차단은 **환경 진입점에 patch를 추가하는 PR**로 켜고, Local → dev → prod 순서로 한다.
+
+| 단계 | 바꾸는 것 | 조건 |
+|---|---|---|
+| 1. STRICT | PeerAuthentication `mode: STRICT` | 백엔드 6개·web-frontend·Envoy Gateway가 **모두** 메시에 편입됨. 메시 밖 호출자가 있으면 그 요청은 503 |
+| 2. dry-run 해제 | AuthorizationPolicy 6개의 `istio.io/dry-run` 제거(**6개 한 번에**) | 1단계 확인 후, dry-run 기간 동안 기능 회귀(k6·주요 API)에서 shadow denied가 없음(또는 원인 확인). **Prometheus 수집 정상: 편입한 서비스마다 `count(up{namespace="peakorder", job="<서비스>"})` = 그 시점 Ready Pod 수(PodMonitor `peakorder-mesh`, 대상이 0개면 TargetDown도 울리지 않음)** |
+
+- 두 단계는 **따로** 한다. 한 번에 하나씩 바꿔야 문제가 생겼을 때 원인을 구분할 수 있다.
+- 정책 변경은 sidecar 반영까지 시간이 걸린다. 적용 후 30초 이상 기다린 뒤 확인한다.
+- 되돌리기: 해당 patch를 뺀 PR(또는 Local은 진입점에서 patch를 지우고 다시 `apply -k`).
+- **Prometheus 지표 수집**: Prometheus는 메시 밖(평문)이라 `from.source.namespaces`로 허용할 수 없고, STRICT에서는 요청 자체가 거부된다. 그래서 편입된 Pod는 8080 직접 수집 대신 sidecar의 지표 병합 포트 15020(PodMonitor `peakorder-mesh`)으로 수집한다(#589). 15020은 sidecar가 직접 응답하므로 AuthorizationPolicy·STRICT의 영향을 받지 않는다(12/10 팀 Local 확인: order 편입 후 STRICT·dry-run 해제 상태에서 15020 수집은 그대로, 메시 밖 평문 8080 요청은 연결 거부). 앱 지표가 병합되려면 Pod에 `prometheus.io/port`·`prometheus.io/path` 어노테이션이 있어야 하며, 편입 component에서 붙인다.
+- **shadow 기록 해석**: `allow-gateway`도 상대 namespace(mTLS identity)로 판정한다. Envoy Gateway가 편입되기 **전**에는 외부 요청이 모두 shadow denied로 남으므로, 그 기간의 `allow-gateway` 기록은 판단에 쓰지 않는다.
+- **shadow 기록 보기**: sidecar 기본 로그 레벨(`warning`)에서는 RBAC 판정이 남지 않는다. 판단 기간에만 대상 Deployment의 Pod 템플릿에 어노테이션 `sidecar.istio.io/componentLogLevel: "rbac:debug"`를 붙이고(Pod 재시작됨), `kubectl logs <Pod> -c istio-proxy | grep 'shadow denied'`로 확인한다. 로그의 `sourceIP`로 호출한 쪽을 구분한다. 판단이 끝나면 어노테이션을 뺀다(로그 양 증가).
+  - 토큰 없는 외부 요청은 Gateway의 JWT 검사에서 401로 끝나 sidecar까지 오지 않는다. 회귀 확인은 토큰이 있는 요청(k6·주요 API)으로 한다.
+
+진입점 patch 예시(단계마다 하나씩 추가):
+
+```yaml
+patches:
+  # 단계 1: STRICT
+  - target:
+      kind: PeerAuthentication
+      name: default
+    patch: |-
+      - op: replace
+        path: /spec/mtls/mode
+        value: STRICT
+  # 단계 2: dry-run 해제(kind만 지정 → 6개 모두)
+  - target:
+      kind: AuthorizationPolicy
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/istio.io~1dry-run
+```
+
+## 관련 이슈
+
+- #510 Service Mesh
+- #586 Istio 설치
+- #587 메시 공통 정책
+- #588 서비스 ServiceAccount
+- #589 메시 Pod 지표 수집(15020)
