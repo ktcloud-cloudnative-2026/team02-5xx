@@ -17,6 +17,7 @@ import com.peakorder.order.entity.OrderItemOption;
 import com.peakorder.order.entity.OrderStatus;
 import com.peakorder.order.exception.BusinessException;
 import com.peakorder.order.exception.ErrorCode;
+import com.peakorder.order.messaging.OutboxTracing;
 import com.peakorder.order.repository.OrderNoRepository;
 import com.peakorder.order.repository.OrderRepository;
 import com.peakorder.order.repository.OutboxEventRepository;
@@ -42,19 +43,25 @@ class OrderTxServiceTest {
   private OutboxEventRepository outboxRepository;
   private final JsonMapper jsonMapper = JsonMapper.builder().build();
   private OrderTxService service;
+  private OutboxTracing outboxTracing;
+  private static final String TRACE_PARENT =
+      "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
   @BeforeEach
   void setUp() {
     orderRepository = mock(OrderRepository.class);
     orderNoRepository = mock(OrderNoRepository.class);
     outboxRepository = mock(OutboxEventRepository.class);
+    outboxTracing = mock(OutboxTracing.class);
+    when(outboxTracing.capture(any())).thenReturn(TRACE_PARENT);
     service =
         new OrderTxService(
             orderRepository,
             orderNoRepository,
             outboxRepository,
             jsonMapper,
-            Clock.fixed(now.toInstant(), ZoneId.of("Asia/Seoul")));
+            Clock.fixed(now.toInstant(), ZoneId.of("Asia/Seoul")),
+            outboxTracing);
   }
 
   private List<ValidatedMenu> menus() {
@@ -118,7 +125,7 @@ class OrderTxServiceTest {
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CREATED);
     assertThat(order.getPaymentRequestedAt()).isNull();
     assertThat(order.getPaymentId()).isNull();
-    verify(outboxRepository, never()).insertPending(any(), any(), any(), any());
+    verify(outboxRepository, never()).insertPending(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -330,7 +337,8 @@ class OrderTxServiceTest {
     ArgumentCaptor<UUID> eventId = ArgumentCaptor.forClass(UUID.class);
     ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
     verify(outboxRepository)
-        .insertPending(eventId.capture(), eq("OrderConfirmed"), payload.capture(), eq(now));
+        .insertPending(
+            eventId.capture(), eq("OrderConfirmed"), payload.capture(), eq(now), eq(TRACE_PARENT));
     JsonNode json = jsonMapper.readTree(payload.getValue());
     assertThat(json.get("eventId").asString()).isEqualTo(eventId.getValue().toString());
     assertThat(json.get("orderNo").asString()).isEqualTo("261113-0007");
@@ -354,7 +362,7 @@ class OrderTxServiceTest {
 
     assertThat(response.orderNo()).isEqualTo("261113-0001");
     verify(orderNoRepository, never()).nextSequence(any());
-    verify(outboxRepository, never()).insertPending(any(), any(), any(), any());
+    verify(outboxRepository, never()).insertPending(any(), any(), any(), any(), any());
   }
 
   private ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>

@@ -36,6 +36,8 @@ dependencies {
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus' // /actuator/prometheus 지표 노출
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // 이미 실행 클래스패스에 있는 추적 브리지를 테스트에서 직접 쓴다(#617). 새 라이브러리는 아니다.
+    testImplementation 'io.micrometer:micrometer-tracing-bridge-otel'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
