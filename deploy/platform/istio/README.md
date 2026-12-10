@@ -5,7 +5,7 @@
 ## 설치 방식
 
 - Local: 공통 values에 Local values를 겹쳐 Helm으로 직접 설치한다([`deploy/local/README.md`](../../local/README.md#서비스-메시--istio-선택)).
-- dev: Git PR → Argo CD(CLAUDE.md 8절). `platform-dev` AppProject(#577)에 Application 3개(`istio-base-dev` → `istio-cni-dev` → `istiod-dev`, 수동 Sync)를 추가한다(별도 Issue). Application은 이 디렉터리의 values를 쓴다.
+- dev: Git PR → Argo CD(CLAUDE.md 8절). `platform-dev` AppProject(#577)에 Application 3개(`istio-base-dev` → `istio-cni-dev` → `istiod-dev`, 수동 Sync)로 설치한다(#616, 아래 "dev 설치"). Application은 이 디렉터리의 values를 쓴다.
 - prod: `platform-prod` AppProject로 같은 방식(별도 Issue).
 
 ## 파일
@@ -40,12 +40,30 @@
 
 ## dev 설치
 
-dev는 Argo CD Application으로 설치한다(별도 Issue). 이 PR은 values만 둔다.
+Argo CD Application 3개(`deploy/argocd/dev/istio-base.yaml`·`istio-cni.yaml`·`istiod.yaml`, #616)로 설치한다. AppProject는 `platform-dev`(#577), 모두 수동 Sync다.
 
-- 순서: `istio-base-dev`(CRD) → `istio-cni-dev` → `istiod-dev`. 수동 Sync.
-- `istio-base`·`istiod` Application 모두 webhook `ignoreDifferences`가 필요하다([`deploy/argocd/README.md`](../../argocd/README.md)의 Istio 항목).
+사전 확인:
+- 노드 inotify 한도(`fs.inotify.max_user_instances` 512 이상, `max_user_watches` 524288 이상). 부족하면 istio-cni가 `too many open files`로 실패한다(#510 사전 검증).
 - `istio-system`에는 PSA 라벨을 걸지 않는다. istio-cni는 root·`NET_ADMIN`·`SYS_ADMIN`·hostPath(`/opt/cni/bin`, `/etc/cni/net.d`)를 쓴다.
-- 노드 inotify 한도(`fs.inotify.max_user_instances` 512 이상, `max_user_watches` 524288 이상)를 먼저 확인한다. 부족하면 istio-cni가 `too many open files`로 실패한다(#510 사전 검증).
+
+등록(dev 서버에서, 승인·병합된 커밋 기준 — `deploy/argocd/README.md` 최초 등록과 같은 방식):
+
+```bash
+hostname
+kubectl config current-context
+GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
+GITOPS_RAW_ROOT="https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${GITOPS_REVISION}/deploy/argocd/dev"
+for f in istio-base istio-cni istiod; do kubectl apply --dry-run=server -f "${GITOPS_RAW_ROOT}/${f}.yaml"; done
+for f in istio-base istio-cni istiod; do kubectl apply -f "${GITOPS_RAW_ROOT}/${f}.yaml"; done
+```
+
+Sync는 Argo CD UI·CLI로 **순서대로** 한다. 앞의 것이 Synced·Healthy가 된 뒤 다음으로 넘어간다.
+
+1. `istio-base-dev`(CRD 15개, `istio-system` 생성)
+2. `istio-cni-dev`(노드마다 1개)
+3. `istiod-dev`(2개, 다른 노드)
+
+- webhook `caBundle`·`failurePolicy`는 istiod가 실행 중에 바꾸므로 `istio-base-dev`·`istiod-dev`에 `ignoreDifferences`를 두었다. Sync 후 OutOfSync가 반복되지 않는지 확인한다.
 
 ## 확인
 
@@ -71,7 +89,7 @@ helm --kube-context "$CTX" uninstall istio-cni -n istio-system
 helm --kube-context "$CTX" uninstall istio-base -n istio-system
 ```
 
-- dev는 Application을 istiod → cni → base 순서로 지운다(Application을 추가하는 Issue에서 정리).
+- dev는 Argo CD에서 Application을 `istiod-dev` → `istio-cni-dev` → `istio-base-dev` 순서로 지운다(리소스까지 삭제되는 방식으로).
 - 서비스에 sidecar가 붙어 있으면 먼저 편입을 해제한다.
 - base 차트의 CRD 15개는 `helm.sh/resource-policy: keep`이라 남는다. 완전히 지울 때만 `kubectl --context "$CTX" get crd -o name | grep istio.io`로 확인 후 삭제한다.
 
