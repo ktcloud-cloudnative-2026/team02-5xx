@@ -16,6 +16,7 @@ import {
   BRANCH_PREFIX,
   closeSuperseded,
   gitChanged,
+  IMAGE_TEMPLATE_DIR,
   imageName,
   planUpdates,
   prBody,
@@ -154,10 +155,11 @@ test("소스가 바뀐 서비스만 갱신하고 나머지는 이유와 함께 �
     repository,
     sha: shaB,
     published: new Set(["auth", "menu", "cooking", "payment", "web-frontend"]),
-    changed: (from, to, path) => {
+    changed: (from, to, paths) => {
       assert.equal(to, shaB);
       assert.match(from, /^[a-f0-9]{40}$/);
-      return states[path];
+      assert.equal(paths[1], IMAGE_TEMPLATE_DIR);
+      return states[paths[0]];
     },
   });
   assert.deepEqual(
@@ -175,7 +177,7 @@ test("소스가 바뀐 서비스만 갱신하고 나머지는 이유와 함께 �
   assert.deepEqual(
     Object.fromEntries(skipped.map(({ id, reason }) => [id, reason])),
     {
-      menu: "이전 dev 태그 이후 서비스 소스 변경 없음",
+      menu: "이전 dev 태그 이후 서비스 소스·공통 Dockerfile 변경 없음",
       order: "이번 main 실행에서 게시된 이미지 없음",
       cooking: "이미 최신 태그",
       payment: "dev overlay 없음",
@@ -206,6 +208,31 @@ test("git 비교는 서비스 경로의 변경 여부와 알 수 없는 이전 �
   assert.equal(
     gitChanged(root, "d".repeat(40), second, "services/auth-service"),
     "unknown",
+  );
+});
+
+test("공통 Dockerfile만 바뀌어도 모든 서비스를 변경으로 본다 (#598)", (t) => {
+  const root = fixture(t, [
+    { id: "auth", dir: "auth-service", tag: shaA, auto: true },
+  ]);
+  write(root, `${IMAGE_TEMPLATE_DIR}/java.Dockerfile`, "FROM a\n");
+  git(root, "init", "-q", "-b", "main");
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "first");
+  const first = git(root, "rev-parse", "HEAD");
+  write(root, `${IMAGE_TEMPLATE_DIR}/java.Dockerfile`, "FROM b\n");
+  git(root, "commit", "-q", "-am", "second");
+  const second = git(root, "rev-parse", "HEAD");
+  assert.equal(
+    gitChanged(root, first, second, "services/auth-service"),
+    "unchanged",
+  );
+  assert.equal(
+    gitChanged(root, first, second, [
+      "services/auth-service",
+      IMAGE_TEMPLATE_DIR,
+    ]),
+    "changed",
   );
 });
 
@@ -348,7 +375,7 @@ test("PR 본문은 추적 Issue를 Refs로 연결하고 필수 리뷰와 수동 
       },
     ],
     skipped: [
-      { id: "order", reason: "이전 dev 태그 이후 서비스 소스 변경 없음" },
+      { id: "order", reason: "이전 dev 태그 이후 서비스 소스·공통 Dockerfile 변경 없음" },
     ],
   });
   assert.match(body, /Refs #281/);

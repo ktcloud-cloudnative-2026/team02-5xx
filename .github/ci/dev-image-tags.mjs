@@ -1,4 +1,5 @@
 // Issue #281: main에서 게시한 이미지 중 소스가 바뀐 서비스만 dev overlay 태그 갱신 PR로 만든다.
+// Issue #598: 공통 Dockerfile(.github/ci/docker/)이 바뀌어도 이미지 내용이 바뀌므로 갱신 대상에 넣는다.
 // 배포 경로(Git PR → Argo CD)는 그대로 두고, 사람이 만들던 태그 PR 작성만 자동화한다.
 // base·prod overlay는 변경하지 않으며 latest 같은 고정 태그를 쓰지 않는다.
 import { spawnSync } from "node:child_process";
@@ -15,6 +16,8 @@ import { loadServices } from "./service-config.mjs";
 export const BRANCH_PREFIX = "infra/auto-dev-image-tags-";
 export const TRACKING_ISSUE = 281;
 const SHA = /^[a-f0-9]{40}$/;
+// 서비스 폴더 외에 이미지 내용을 바꾸는 경로. CI 스크립트·Trivy 예외 파일은 이미지 내용을 바꾸지 않아 넣지 않는다.
+export const IMAGE_TEMPLATE_DIR = ".github/ci/docker";
 const BOT_NAME = "github-actions[bot]";
 const BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com";
 
@@ -69,7 +72,7 @@ export function publishedIds(imageResultsJson, sha) {
   );
 }
 
-export function gitChanged(root, fromSha, toSha, path) {
+export function gitChanged(root, fromSha, toSha, paths) {
   const known = spawnSync("git", ["cat-file", "-e", `${fromSha}^{commit}`], {
     cwd: root,
     encoding: "utf8",
@@ -77,7 +80,7 @@ export function gitChanged(root, fromSha, toSha, path) {
   if (known.status !== 0) return "unknown";
   const diff = spawnSync(
     "git",
-    ["diff", "--quiet", fromSha, toSha, "--", path],
+    ["diff", "--quiet", fromSha, toSha, "--", ...[paths].flat()],
     { cwd: root, encoding: "utf8" },
   );
   if (diff.status === 0) return "unchanged";
@@ -125,9 +128,12 @@ export function planUpdates({ root, repository, sha, published, changed }) {
       skip("이미 최신 태그");
       continue;
     }
-    const state = changed(oldTag.slice(4), sha, service.path);
+    const state = changed(oldTag.slice(4), sha, [
+      service.path,
+      IMAGE_TEMPLATE_DIR,
+    ]);
     if (state === "unchanged") {
-      skip("이전 dev 태그 이후 서비스 소스 변경 없음");
+      skip("이전 dev 태그 이후 서비스 소스·공통 Dockerfile 변경 없음");
       continue;
     }
     updates.push({
@@ -154,7 +160,7 @@ export function prBody({ sha, repository, updates, skipped }) {
   const lines = [
     "## 무엇을 바꿨나",
     "",
-    `main \`${sha.slice(0, 7)}\`에서 GHCR에 게시된 이미지 중, 이전 dev 태그 이후 **소스가 바뀐 서비스만** dev overlay 태그를 갱신합니다. CI가 자동으로 만든 PR입니다.`,
+    `main \`${sha.slice(0, 7)}\`에서 GHCR에 게시된 이미지 중, 이전 dev 태그 이후 **서비스 소스나 공통 Dockerfile이 바뀐 서비스만** dev overlay 태그를 갱신합니다. CI가 자동으로 만든 PR입니다.`,
     "",
     "| 서비스 | 이전 태그 | 새 태그 | Argo CD 반영 |",
     "| --- | --- | --- | --- |",
@@ -292,7 +298,7 @@ function plan(root, env) {
     repository,
     sha,
     published,
-    changed: (from, to, path) => gitChanged(root, from, to, path),
+    changed: (from, to, paths) => gitChanged(root, from, to, paths),
   });
   for (const update of result.updates) {
     writeFileSync(join(root, update.overlay), update.content, "utf8");
