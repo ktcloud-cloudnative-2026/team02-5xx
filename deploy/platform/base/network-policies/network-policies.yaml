@@ -249,5 +249,30 @@ spec:
               kubernetes.io/metadata.name: monitoring
       ports:
         - port: 15692
+---
+# #510(#589): 메시를 켠 Pod의 병합 지표 포트(15020)를 Prometheus(monitoring)에만 연다.
+# 주입 라벨로 고르므로 메시 전에는 대상 Pod가 없다. 기존 allow-<서비스>(8080)는 그대로 둔다(Local·롤백).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-monitoring-mesh-metrics
+  namespace: peakorder
+  labels:
+    app: network-policy
+    team: team02
+spec:
+  podSelector:
+    matchLabels:
+      sidecar.istio.io/inject: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 15020
+          protocol: TCP
 # Redis: 지금 사용하는 서비스가 없어 허용 규칙을 두지 않는다(기본 차단).
 # 사용하는 서비스가 생기면 같은 형식으로 allow-redis를 추가한다.

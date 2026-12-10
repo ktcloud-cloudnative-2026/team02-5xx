@@ -189,6 +189,12 @@ prometheus:
         - port: http
           path: /actuator/prometheus
           interval: 30s
+          relabelings:
+            # #510(#589): 메시를 켠 Pod는 PodMonitor peakorder-mesh(15020)가 수집한다 → 여기서는 빼서 중복 수집을 막는다.
+            # 메시가 없는 환경(Local)·메시 전 서비스는 그대로 8080에서 수집한다.
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
     # Order 서비스 지표(#276·#135): order_outbox_pending, order_cancel_follow_up_manual_required, HTTP histogram, Hikari, JVM.
     # NetworkPolicy allow-order-service가 monitoring → 8080 허용(#166). /actuator는 Gateway에 열지 않는다.
     - name: order-service
@@ -202,6 +208,12 @@ prometheus:
         - port: http
           path: /actuator/prometheus
           interval: 30s
+          relabelings:
+            # #510(#589): 메시를 켠 Pod는 PodMonitor peakorder-mesh(15020)가 수집한다 → 여기서는 빼서 중복 수집을 막는다.
+            # 메시가 없는 환경(Local)·메시 전 서비스는 그대로 8080에서 수집한다.
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
     # Auth·Inventory·Payment·Menu 서비스 지표(#400): HTTP histogram, Hikari, JVM.
     # 4개 모두 Service 라벨 app: <서비스>, 포트 이름 http(8080). NetworkPolicy allow-*-service가 monitoring → 8080 허용.
     # /actuator는 Gateway에 열지 않는다. 11/26 monitoring namespace에서 4개 모두 200 확인.
@@ -216,6 +228,12 @@ prometheus:
         - port: http
           path: /actuator/prometheus
           interval: 30s
+          relabelings:
+            # #510(#589): 메시를 켠 Pod는 PodMonitor peakorder-mesh(15020)가 수집한다 → 여기서는 빼서 중복 수집을 막는다.
+            # 메시가 없는 환경(Local)·메시 전 서비스는 그대로 8080에서 수집한다.
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
     - name: inventory-service
       selector:
         matchLabels:
@@ -227,6 +245,12 @@ prometheus:
         - port: http
           path: /actuator/prometheus
           interval: 30s
+          relabelings:
+            # #510(#589): 메시를 켠 Pod는 PodMonitor peakorder-mesh(15020)가 수집한다 → 여기서는 빼서 중복 수집을 막는다.
+            # 메시가 없는 환경(Local)·메시 전 서비스는 그대로 8080에서 수집한다.
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
     - name: payment-service
       selector:
         matchLabels:
@@ -238,6 +262,12 @@ prometheus:
         - port: http
           path: /actuator/prometheus
           interval: 30s
+          relabelings:
+            # #510(#589): 메시를 켠 Pod는 PodMonitor peakorder-mesh(15020)가 수집한다 → 여기서는 빼서 중복 수집을 막는다.
+            # 메시가 없는 환경(Local)·메시 전 서비스는 그대로 8080에서 수집한다.
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
     - name: menu-service
       selector:
         matchLabels:
@@ -249,6 +279,32 @@ prometheus:
         - port: http
           path: /actuator/prometheus
           interval: 30s
+          relabelings:
+            # #510(#589): 메시를 켠 Pod는 PodMonitor peakorder-mesh(15020)가 수집한다 → 여기서는 빼서 중복 수집을 막는다.
+            # 메시가 없는 환경(Local)·메시 전 서비스는 그대로 8080에서 수집한다.
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
+  # #510(#589): 메시를 켠 Pod(주입 라벨)만 15020에서 수집한다. 15020 = Istio가 앱 지표(/actuator/prometheus)와
+  # Envoy 지표를 합쳐 내보내는 포트(metrics merging). STRICT에서도 평문으로 읽힌다.
+  # 앱 지표가 합쳐지려면 Pod에 prometheus.io/port·path 어노테이션이 있어야 한다 → 편입 component(deploy/components/mesh)가 붙인다.
+  # 15020은 컨테이너 포트 이름이 없어 portNumber로 지정한다. 메시 전에는 대상이 없어 TargetDown이 나지 않는다.
+  additionalPodMonitors:
+    - name: peakorder-mesh
+      selector:
+        matchLabels:
+          sidecar.istio.io/inject: "true"
+      namespaceSelector:
+        matchNames:
+          - peakorder
+      podMetricsEndpoints:
+        - portNumber: 15020
+          path: /stats/prometheus
+          interval: 30s
+          relabelings:
+            # job을 서비스 이름으로 맞춘다(ServiceMonitor 때 job = Service 이름 = app 라벨). 알림 요약·기존 쿼리 유지
+            - sourceLabels: [__meta_kubernetes_pod_label_app]
+              targetLabel: job
   prometheusSpec:
     # 차트가 만든 것만이 아니라 다른 namespace(peakorder)의 ServiceMonitor·PodMonitor·규칙도 읽는다.
     serviceMonitorSelectorNilUsesHelmValues: false
