@@ -59,7 +59,7 @@ Pod가 내려갈 때(롤링 업데이트, 이후 HPA 축소) 진행 중인 요�
 - `preStop`: `sleep 10`. Pod가 종료를 시작해도 Service·Gateway가 엔드포인트에서 이 Pod를 빼기까지 시간이 걸려, 그 사이 새 요청이 올 수 있다. 앱이 새 연결을 바로 거절하므로 종료 신호를 10초 늦춰 그 시간을 번다. 이미지가 `eclipse-temurin:21-jre-alpine`이라 `sleep`을 쓸 수 있다.
 - `terminationGracePeriodSeconds: 50` = preStop 10초 + 앱 정상 종료 대기 30초 + 여유 10초. 이 시간이 지나면 강제 종료(SIGKILL)된다.
 - 이 값을 바꾸면 Pod 템플릿이 바뀌어 Pod가 롤링 교체된다(replicas 1). 여러 서비스를 동시에 롤링하지 않는다(DB 연결 예산, #186).
-- Application(`deploy/argocd/dev/inventory-service.yaml`)은 Deployment의 `/spec/replicas`를 비교에서 제외하고 `RespectIgnoreDifferences=true`로 Sync가 그 값을 되돌리지 않게 한다(Order #204와 같은 방식). 이 파일은 Argo CD가 관리하지 않아 바꾸면 dev에서 `kubectl apply -f deploy/argocd/dev/inventory-service.yaml`로 다시 적용해야 반영된다.
+- Application(`deploy/argocd/services/` ApplicationSet이 만드는 `inventory-service-dev`)은 Deployment의 `/spec/replicas`를 비교에서 제외하고 `RespectIgnoreDifferences=true`로 Sync가 그 값을 되돌리지 않게 한다(Order #204와 같은 방식). 이 ApplicationSet은 Argo CD가 관리하지 않아 바꾸면 dev에서 `kubectl apply -k deploy/argocd/services/overlays/dev`로 다시 적용해야 반영된다.
 
 ## 자동 확장(HPA, dev)
 
@@ -81,5 +81,5 @@ kubectl -n peakorder logs deploy/inventory-service | grep -i flyway
 
 ## 후속
 
-- Argo CD Application(`deploy/argocd/dev/inventory-service.yaml`)은 병합 후 [Argo CD README](../../argocd/README.md)의 "최초 등록과 리뷰" 절차로 등록한다.
+- Argo CD Application(`deploy/argocd/services/` ApplicationSet이 만드는 `inventory-service-dev`)은 병합 후 [Argo CD README](../../argocd/README.md)의 "최초 등록과 리뷰" 절차로 등록한다.
 - IN-02·06(#198, Flyway V2)과 prometheus 의존성(#194)이 병합되면 이미지 태그를 올린다.

@@ -88,7 +88,27 @@ export function gitChanged(root, fromSha, toSha, paths) {
   throw new Error(`git diff 실패: ${diff.stderr || diff.status}`);
 }
 
+// 서비스 Application은 ApplicationSet(deploy/argocd/services)이 만든다.
+// base 목록에 있는 서비스는 dev overlay의 autoSync 값을 따른다.
+export const SERVICES_APPSET = "deploy/argocd/services/base/applicationset.yaml";
+export const SERVICES_DEV_OVERLAY =
+  "deploy/argocd/services/overlays/dev/kustomization.yaml";
+
+export function appSetServices(root) {
+  const file = join(root, SERVICES_APPSET);
+  if (!existsSync(file)) return [];
+  const content = readFileSync(file, "utf8");
+  return [...content.matchAll(/^\s*-\s+service:\s*([\w-]+)\s*$/gm)].map(
+    (match) => match[1],
+  );
+}
+
 export function autoSyncEnabled(root, deployName) {
+  const overlay = join(root, SERVICES_DEV_OVERLAY);
+  if (existsSync(overlay) && appSetServices(root).includes(deployName)) {
+    return /^\s*autoSync:\s*true\s*$/m.test(readFileSync(overlay, "utf8"));
+  }
+  // ApplicationSet 밖에서 따로 두는 dev Application 파일.
   const file = join(root, "deploy/argocd/dev", `${deployName}.yaml`);
   if (!existsSync(file)) return false;
   return /automated:\s*\r?\n\s+enabled:\s*true\b/.test(

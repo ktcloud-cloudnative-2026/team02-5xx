@@ -1,0 +1,16 @@
+# dev 서비스 Application 7개(`<서비스>-dev`). dev는 자동 Sync(prune·selfHeal 끔)다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+nameSuffix: -dev
+patches:
+  - target:
+      kind: ApplicationSet
+    patch: |-
+      - op: add
+        path: /spec/generators/0/matrix/generators/1/list/elements/-
+        value:
+          env: dev
+          project: peakorder-dev
+          autoSync: true

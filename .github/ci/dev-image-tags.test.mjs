@@ -13,6 +13,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import {
+  appSetServices,
+  autoSyncEnabled,
   BRANCH_PREFIX,
   closeSuperseded,
   gitChanged,
@@ -23,7 +25,10 @@ import {
   publishedIds,
   readDevTag,
   replaceDevTag,
+  SERVICES_APPSET,
+  SERVICES_DEV_OVERLAY,
 } from "./dev-image-tags.mjs";
+import { loadServices } from "./service-config.mjs";
 
 const repository = "ktcloud-cloudnative-2026/team02-5xx";
 const script = fileURLToPath(new URL("./dev-image-tags.mjs", import.meta.url));
@@ -470,5 +475,58 @@ test("워크플로의 자동 태그 job은 main 게시 성공 뒤에만 실행�
       });
       assert.equal(actual, expected);
     });
+  }
+});
+
+test("ApplicationSet 목록에 있는 서비스는 dev overlay의 autoSync 값을 따른다", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "peakorder-appset-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  write(
+    root,
+    SERVICES_APPSET,
+    [
+      "spec:",
+      "  generators:",
+      "    - matrix:",
+      "        generators:",
+      "          - list:",
+      "              elements:",
+      "                - service: auth-service",
+      "                  hpa: true",
+      "                - service: web-frontend",
+      "                  hpa: false",
+      "",
+    ].join("\n"),
+  );
+  const devOverlay = (value) =>
+    [
+      "        value:",
+      "          env: dev",
+      `          autoSync: ${value}`,
+      "",
+    ].join("\r\n");
+  write(root, SERVICES_DEV_OVERLAY, devOverlay("true"));
+  // 목록 밖 서비스는 개별 Application 파일로 판단한다.
+  write(
+    root,
+    "deploy/argocd/dev/menu-service.yaml",
+    "spec:\n  syncPolicy: {}\n",
+  );
+  assert.deepEqual(appSetServices(root), ["auth-service", "web-frontend"]);
+  assert.equal(autoSyncEnabled(root, "auth-service"), true);
+  assert.equal(autoSyncEnabled(root, "web-frontend"), true);
+  assert.equal(autoSyncEnabled(root, "menu-service"), false);
+  write(root, SERVICES_DEV_OVERLAY, devOverlay("false"));
+  assert.equal(autoSyncEnabled(root, "auth-service"), false);
+});
+
+test("저장소의 서비스 ApplicationSet 목록은 서비스 등록 파일과 같고 dev는 자동 Sync다", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const registered = loadServices(root)
+    .map((service) => service.path.split("/").pop())
+    .sort();
+  assert.deepEqual([...appSetServices(root)].sort(), registered);
+  for (const name of registered) {
+    assert.equal(autoSyncEnabled(root, name), true, name);
   }
 });
