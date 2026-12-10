@@ -28,6 +28,7 @@
 | kube-prometheus-stack | 93.2.2 (선택) |
 | Loki / Alloy | 21.3.1 / 1.15.0 (선택) |
 | Kyverno | 차트 3.10.0 / v1.20.0 (선택) |
+| Istio | 1.31.5, istiod·istio-cni (선택) |
 
 ## 시스템 요구사항
 
@@ -46,6 +47,7 @@ Windows Docker Desktop WSL2 / AMD64에서 기본 환경 8GB와 전체 관측성 
 Host RAM, 디스크, 개발·빌드 병행 시의 CPU 권장값은 개발 및 데이터 증가 여유를 고려한 계획 기준이다.
 Istio, Tempo, Kyverno, Falco 및 워크로드 이중화의 추가 요구량은 해당 담당자가 설치 전후 실측하여 갱신한다.
 Kyverno는 컨트롤러 4개 합계 실사용 CPU 약 16~70m(설치 직후가 높음), 메모리 약 190~210Mi(요청량 CPU 400m, 메모리 320Mi)다(#570, Windows x86_64·macOS ARM64 실측).
+Istio는 설치 직후(서비스 편입 전) istiod 1개 실사용 CPU 약 14m·메모리 약 42Mi, istio-cni 노드당 약 1m·13Mi(요청량 합계 CPU 250m, 메모리 448Mi)다(#586, Windows x86_64 실측). 서비스 편입 후 sidecar 증가분은 편입 단계에서 갱신한다.
 ARM64 및 macOS Lima 실제 구축은 미검증이다.
 
 ### Linux 커널 사전 점검 — inotify
@@ -114,6 +116,8 @@ docker exec peakorder-local-worker sysctl fs.inotify.max_user_instances fs.inoti
 - `../components/jwt-local/kustomization.yaml`: Local JWT 설정
 - `../platform/local/metrics-server/kustomization.yaml`: 기본 Metrics Server 배포 진입점
 - `../platform/local/monitoring/values.yaml`: Local 관측성 Helm 추가 설정
+- `../platform/istio/istiod-values.yaml`, `../platform/istio/cni-values.yaml`: Istio 공통 Helm 설정
+- `../platform/local/istio/istiod-values.yaml`: Istio Local Helm 추가 설정
 
 ## 클러스터 생성 및 삭제
 
@@ -1041,6 +1045,48 @@ kubectl --context kind-peakorder-local delete namespace kyverno
 kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clustercleanuppolicies.kyverno.io clusterpolicies.kyverno.io policies.kyverno.io policyexceptions.kyverno.io
 ```
 
+## 서비스 메시 — Istio (선택)
+
+서비스 메시(#510)의 컨트롤 플레인(istiod)과 노드 플러그인(istio-cni)을 설치한다(#586). Dev와 같은 공통 values(`deploy/platform/istio/`)에 Local values(`deploy/platform/local/istio/istiod-values.yaml`)를 겹친다. 이 단계는 설치만 하며, 서비스 편입과 정책은 별도 절차로 추가한다. 설정 이유와 Dev 설치는 [deploy/platform/istio/README.md](../platform/istio/README.md)를 참고한다.
+
+사전 조건:
+- [inotify 사전 점검](#linux-커널-사전-점검--inotify)의 권장값을 영구 설정했다. 부족하면 istio-cni가 `too many open files`로 실패한다.
+- Calico 설치가 끝났다. istio-cni가 Calico 설정(`10-calico.conflist`)에 이어 붙는다.
+- `istio-system` namespace에는 PSA 라벨을 걸지 않는다(istio-cni가 root·`NET_ADMIN`·`SYS_ADMIN`·hostPath 사용).
+
+```sh
+helm repo add istio https://blob.istio.io/istio-release/charts
+helm repo update istio
+helm upgrade --install istio-base istio/base --kube-context kind-peakorder-local --namespace istio-system --create-namespace --version 1.31.5
+helm upgrade --install istio-cni istio/cni --kube-context kind-peakorder-local --namespace istio-system --version 1.31.5 -f deploy/platform/istio/cni-values.yaml --wait --timeout 5m
+helm upgrade --install istiod istio/istiod --kube-context kind-peakorder-local --namespace istio-system --version 1.31.5 -f deploy/platform/istio/istiod-values.yaml -f deploy/platform/local/istio/istiod-values.yaml --wait --timeout 5m
+```
+
+순서는 base(CRD) → istio-cni → istiod로 지킨다. istiod는 `-f` 두 파일을 겹치며, 뒤 파일이 같은 키를 덮어쓴다.
+
+```sh
+helm --kube-context kind-peakorder-local ls -n istio-system
+kubectl --context kind-peakorder-local -n istio-system get pods -o wide
+kubectl --context kind-peakorder-local -n istio-system logs -l k8s-app=istio-cni-node --prefix --tail=-1 | grep "Wrote CNI config"
+```
+
+릴리스 3개가 `deployed`, istio-cni Pod 3개(노드마다)와 istiod 1개가 Running이고, `Wrote CNI config to /host/etc/cni/net.d/10-calico.conflist`가 3줄 나와야 한다. 서비스 편입 전이므로 `peakorder` Pod는 재시작되지 않는다.
+
+제거할 때는 설치의 반대 순서로 지운다. 서비스에 sidecar가 붙어 있으면 편입을 먼저 해제한다.
+
+```sh
+helm uninstall istiod --kube-context kind-peakorder-local -n istio-system
+helm uninstall istio-cni --kube-context kind-peakorder-local -n istio-system
+helm uninstall istio-base --kube-context kind-peakorder-local -n istio-system
+```
+
+base 차트의 CRD 15개(`*.istio.io`)는 `helm.sh/resource-policy: keep`이라 남는다. 다시 설치할 예정이면 그대로 둔다. 완전히 지울 때만 다음을 실행한다.
+
+```sh
+kubectl --context kind-peakorder-local get crd -o name | grep 'istio.io$' | xargs kubectl --context kind-peakorder-local delete
+kubectl --context kind-peakorder-local delete namespace istio-system
+```
+
 ## 주의사항
 
 - Docker 내장 Kubernetes는 사용하지 않는다.
@@ -1059,3 +1105,4 @@ kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clu
 - #500 Local 관측성 구성
 - #501 Local 통합 검증 및 공통 환경 구성 정리
 - #570 Kyverno 정책 Local 구성과 검증
+- #586 Istio 설치 values와 Local·dev 설치 절차
