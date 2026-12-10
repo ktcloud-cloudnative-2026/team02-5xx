@@ -288,7 +288,9 @@ prometheus:
   # #510(#589): 메시를 켠 Pod(주입 라벨)만 15020에서 수집한다. 15020 = Istio가 앱 지표(/actuator/prometheus)와
   # Envoy 지표를 합쳐 내보내는 포트(metrics merging). STRICT에서도 평문으로 읽힌다.
   # 앱 지표가 합쳐지려면 Pod에 prometheus.io/port·path 어노테이션이 있어야 한다 → 편입 component(deploy/components/mesh)가 붙인다.
-  # 15020은 컨테이너 포트 이름이 없어 portNumber로 지정한다. 메시 전에는 대상이 없어 TargetDown이 나지 않는다.
+  # 15020은 istio-proxy가 컨테이너 포트로 선언하지 않아 port·portNumber로 고를 수 없다(선언 안 된 포트는 대상에서 빠짐).
+  # → 선언된 http-envoy-prom(15090)으로 Pod당 대상 1개를 만들고 주소만 15020으로 바꾼다(Istio prometheus-operator 예시와 같은 방식).
+  # 메시 전에는 대상이 없어 TargetDown이 나지 않는다. 편입 후에는 count(up{namespace="peakorder", job="<서비스>"}) = Pod 수로 확인한다.
   additionalPodMonitors:
     - name: peakorder-mesh
       selector:
@@ -298,10 +300,14 @@ prometheus:
         matchNames:
           - peakorder
       podMetricsEndpoints:
-        - portNumber: 15020
+        - port: http-envoy-prom
           path: /stats/prometheus
           interval: 30s
           relabelings:
+            # 대상 주소를 15090 → 15020(병합 포트)으로 바꾼다.
+            - sourceLabels: [__meta_kubernetes_pod_ip]
+              targetLabel: __address__
+              replacement: ${1}:15020
             # job을 서비스 이름으로 맞춘다(ServiceMonitor 때 job = Service 이름 = app 라벨). 알림 요약·기존 쿼리 유지
             - sourceLabels: [__meta_kubernetes_pod_label_app]
               targetLabel: job
