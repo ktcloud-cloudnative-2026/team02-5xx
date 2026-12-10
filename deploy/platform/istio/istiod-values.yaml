@@ -1,0 +1,46 @@
+# Istio istiod 1.31.5 — 공통(dev) values (#510, #586)
+# - dev는 이 파일 하나로, Local은 deploy/platform/local/istio/istiod-values.yaml을 뒤에 겹쳐 설치한다(README).
+# - 기본값에서 바꾼 것만 적는다. 전체 기본값: helm show values istio/istiod --version 1.31.5
+# - 차트 저장소: https://blob.istio.io/istio-release/charts (#510 합의, AppProject platform-* 허용과 같음)
+
+# istiod 개수를 고정한다. 차트 기본은 HPA(min 1, max 5)라 끄고 replicaCount로 둔다.
+# PDB(minAvailable 1)는 차트 기본으로 켜져 있어, 2개일 때 노드 drain 중에도 1개가 남는다.
+autoscaleEnabled: false
+replicaCount: 2
+
+# istio-cni를 쓴다(istio-init의 NET_ADMIN이 peakorder PSA restricted에 걸리므로 필수, 노트 10 §00-1).
+cni:
+  enabled: true
+
+# istiod 2개가 같은 노드에 몰리지 않게 한다. 노드가 부족하면 같은 노드도 허용(ScheduleAnyway).
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app: istiod
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+# 공통 라벨(CLAUDE.md 8절). app은 차트가 istiod로 붙인다.
+podLabels:
+  team: team02
+deploymentLabels:
+  team: team02
+
+# sidecar(istio-proxy) 자원. 주입되는 모든 Pod에 적용된다.
+# - requests: 유휴 실측 메모리(anon 약 25Mi)의 약 2.5배. dev 부하 중 실측 후 조정한다.
+# - limits: 급증 대비 상한.
+global:
+  proxy:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
