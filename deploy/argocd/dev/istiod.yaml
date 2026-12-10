@@ -1,0 +1,40 @@
+# dev istiod Application(#616, #510). 차트 istio/istiod 1.31.5 + 공통(= dev) values(deploy/platform/istio/istiod-values.yaml, #586).
+# - 수동 Sync. istio-base-dev·istio-cni-dev 다음에 Sync한다.
+# - istiod 2개(PDB minAvailable 1, 노드 분산), HPA 없음.
+# - istiod가 실행 중에 webhook caBundle·failurePolicy를 바꾸므로 ignoreDifferences를 둔다(deploy/argocd/README.md).
+#   빼면 istio-validator-istio-system이 OutOfSync가 된다(Local 확인, #578).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istiod-dev
+  namespace: argocd
+  labels:
+    app: istiod
+    team: team02
+spec:
+  project: platform-dev
+  sources:
+    - repoURL: https://blob.istio.io/istio-release/charts
+      chart: istiod
+      targetRevision: 1.31.5
+      helm:
+        releaseName: istiod
+        valueFiles:
+          - $values/deploy/platform/istio/istiod-values.yaml
+    - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[]?.clientConfig.caBundle
+        - .webhooks[]?.failurePolicy
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[]?.clientConfig.caBundle
+        - .webhooks[]?.failurePolicy

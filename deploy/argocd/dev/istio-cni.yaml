@@ -1,0 +1,27 @@
+# dev istio-cni Application(#616, #510). 차트 istio/cni 1.31.5 + 공통 values(deploy/platform/istio/cni-values.yaml, #586).
+# - 수동 Sync. istio-base-dev 다음, istiod-dev 전에 Sync한다.
+# - 노드마다 DaemonSet 1개. Sync 전 노드 inotify 한도(max_user_instances 512 이상, max_user_watches 524288 이상)를 확인한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio-cni-dev
+  namespace: argocd
+  labels:
+    app: istio-cni
+    team: team02
+spec:
+  project: platform-dev
+  sources:
+    - repoURL: https://blob.istio.io/istio-release/charts
+      chart: cni
+      targetRevision: 1.31.5
+      helm:
+        releaseName: istio-cni
+        valueFiles:
+          - $values/deploy/platform/istio/cni-values.yaml
+    - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
