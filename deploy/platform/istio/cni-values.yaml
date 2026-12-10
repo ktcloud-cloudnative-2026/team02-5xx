@@ -1,0 +1,16 @@
+# Istio istio-cni 1.31.5 — 공통 values (#510, #586). dev·Local 같은 값.
+# - 노드마다 1개 뜨는 DaemonSet이 기존 CNI(Calico) 설정에 Istio 플러그인을 이어 붙인다(chained).
+# - 기본값에서 바꾼 것만 적는다. 전체 기본값: helm show values istio/cni --version 1.31.5
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+
+# 공통 라벨(CLAUDE.md 8절). 차트는 app 라벨을 붙이지 않는다(selector는 k8s-app: istio-cni-node).
+podLabels:
+  app: istio-cni
+  team: team02
+daemonSetLabels:
+  app: istio-cni
+  team: team02

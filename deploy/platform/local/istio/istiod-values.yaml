@@ -1,0 +1,11 @@
+# Istio istiod Local 추가 values (#586). deploy/platform/istio/istiod-values.yaml 뒤에 겹친다(README).
+# - Local 메모리(12GB 기준)를 아끼려고 istiod 1개, sidecar requests를 줄인다. limits는 공통 값 그대로.
+# - istiod가 1개면 차트가 PDB를 만들지 않는다.
+replicaCount: 1
+
+global:
+  proxy:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
