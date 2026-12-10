@@ -19,7 +19,7 @@
 | 보관 | 72시간 |
 | 수신 | OTLP gRPC 4317, HTTP 4318 (`tempo.monitoring.svc.cluster.local`) |
 | 조회 | 3200 (Grafana만 사용, 외부 노출 없음) |
-| 자원 | request 100m / 256Mi, limit 메모리 512Mi (dev 실측 후 조정) |
+| 자원 | request 100m / 256Mi, limit 메모리 512Mi (dev 부하 없는 실측 118Mi, 조정 없음. 부하 중 값은 미확인) |
 
 - 인증 없이 클러스터 안에서만 접근한다.
 - 앱은 OTLP만 쓴다. Jaeger 수신(14250·14268·6831·6832)은 차트 기본값대로 함께 열린다. 차트 3.2.1은 `jaeger`를 null로 지우면 렌더가 실패한다. 클러스터 내부 전용이다.
@@ -40,6 +40,20 @@
 
 `tracing-dev` Application을 삭제하면 Tempo가 제거된다(PVC는 남는다). 데이터 소스는 values 변경을 revert한 뒤 위 5번처럼 Sync한다.
 
+## dev에서 확인한 것 (2026-12-10)
+
+백엔드 6개의 추적 전송을 켠 뒤(#610) 확인했다.
+
+- 앱 → Alloy(OTLP) → Tempo → Grafana 조회가 이어진다. 결제 요청 1건이 order·menu·payment·inventory를 잇는 Trace 하나로 조회됐다.
+- RabbitMQ·Outbox를 거치는 구간(cooking)은 이 확인에 포함되지 않는다(#617).
+- Alloy 로그의 최근 30분에 `level=error`·`refused`·`dropp`가 포함된 줄은 0건이었다.
+
+| 대상 | 메모리 (`kubectl top`, 부하 없음, 1회) |
+| --- | --- |
+| `tempo-0` | 118Mi (CPU 4m) |
+| Alloy 2개 | 54Mi, 63Mi |
+| 백엔드 6개 합 | 켜기 전 1,850Mi → 켠 뒤 1,894Mi |
+
 ## 확인한 것 (2026-12-08, 로컬 Docker)
 
 차트 템플릿을 보고 손으로 만든 같은 내용의 설정으로 `grafana/tempo:3.1.1`을 실행했다(UID 10001, 읽기 전용 루트 파일 시스템, capability 제거, 메모리 512Mi).
@@ -51,4 +65,4 @@
 
 - `helm template`(tempo 3.2.1 + 이 values)과 server dry-run은 리뷰에서 dev 컨트롤 플레인으로 확인(#554, `jaeger: null` 제거 조건)
 
-확인하지 못한 것: dev 적용, 실제 부하에서의 자원·디스크 사용량, Grafana 데이터 소스 연결.
+확인하지 못한 것: 실제 부하에서의 자원·디스크 사용량, dev의 72시간 보관 삭제와 Pod 재시작 후 조회.
