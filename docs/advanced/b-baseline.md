@@ -106,6 +106,17 @@ CRITICAL·HIGH 85건의 출처:
 - main 게시 작업에서 게시한 이미지 digest마다 cosign keyless 서명과 CycloneDX SBOM attestation을 붙인다. 하나라도 실패하면 게시 작업이 실패한다([docs/ci.md](../ci.md#이미지-서명sbomcosign-keyless--issue-543)).
 - 서명 키를 두지 않는다. 서명 주체는 `pr-ci.yml@refs/heads/main` 워크플로 identity로 고정된다.
 - 병합 후 첫 main 게시에서 서명·SBOM 개수와 `cosign verify` 결과를 실측해 이 절에 추가한다. 이전 게시 이미지(현재 prod 태그 7개)는 여전히 서명이 없다.
+- 실측(2026-12-10, dev 실행 이미지 기준):
+
+| 서비스 | dev 태그 | GHCR 서명 · SBOM | dev Kyverno 서명 검증 |
+| --- | --- | --- | --- |
+| cooking·inventory·menu·order·payment | `sha-664de73` (#583 이후) | 5 / 5 · 5 / 5 | pass 5 |
+| auth | `sha-6219d6b` (#543 이전) | 없음 | fail |
+| web-frontend | `sha-a989671` (#543 이전) | 없음 | fail |
+
+  - GHCR 수치는 이미지 digest의 OCI referrers(`sha256-<digest>` 태그의 index)를 익명으로 조회했다. 서명 이미지마다 `https://sigstore.dev/cosign/sign/v1` 1개와 `https://cyclonedx.org/bom` 1개가 있다.
+  - 서명 검증은 dev에 반영한 Kyverno `verify-image-signatures`(#590)가 `pr-ci.yml@refs/heads/main` identity로 확인한 결과다. 사람이 `cosign verify`를 따로 실행하지는 않았다.
+  - auth·web-frontend는 #583이 공통 Dockerfile만 바꿔 자동 dev 태그 PR에서 빠졌다. #600으로 감지 기준을 고쳤고, 다음 dev 태그 PR이 반영되면 7 / 7이 된다.
 - provenance(SLSA)와 베이스 이미지 digest 고정은 이번 범위에 넣지 않았다.
 
 ## 3. 워크로드 권한
@@ -190,12 +201,18 @@ Argo CD AppProject:
 - Kyverno(v1.20.0)와 정책 3개(이미지 허용 목록, latest 금지, 팀 GHCR 서명 검증)를 Audit·Warn으로 구성하고 Local kind에서 검증했다([kyverno.md](kyverno.md)).
 - Local 매니페스트(앱 7개·RabbitMQ): 허용 목록·latest 위반 0건, 서명 위반 7건(#543 이전 이미지). #543 이후 서명 이미지는 검증 통과.
 - 배포 차단 정책: Dev·Prod 없음(변화 없음). Dev 반영은 검토 후 진행한다.
+- **dev 반영(2026-12-09, #590)**: Argo CD `kyverno-dev`·`kyverno-policies-dev`를 Sync했고, 둘 다 Synced·Healthy다. 정책은 Audit·Warn이라 배포를 막지 않는다.
+  - PolicyReport(2026-12-10, `peakorder` Deployment 7·StatefulSet 2 기준): 허용 목록 위반 0, latest 위반 0, 서명 검증 pass 5·fail 2(auth·web-frontend, 2-1 참고).
+  - 배포 차단 정책이 있는 환경: Dev·Prod 0 → Dev 1(보고 단계). prod는 아직이다.
 
 ### 4-3. 사용자 RBAC 역할 Local 검증 (#579)
 
 - 개선 전(dev 조회): 팀원 모두 `kubernetes-admin`(cluster-admin) 하나를 함께 쓴다. 사람별 계정 0개, 역할 구분 0개.
 - `team02:viewers`(조회, Secret 제외)·`team02:operators`(장애 시험용 Pod 삭제·replica 조정) 역할을 만들고 Local kind에서 권한 표와 CSR 발급 인증서 접속으로 확인했다([rbac.md](rbac.md)). 두 역할 모두 Secret 조회·`exec`·RBAC 변경 거부.
 - dev 반영과 팀원 인증서 발급은 병합·팀 합의 후 진행한다.
+- **dev 반영(2026-12-09, #594)**: Argo CD `rbac-dev`(AppProject `access-dev`)를 Sync했고 Synced·Healthy다. ClusterRole 3, ClusterRoleBinding 2, RoleBinding 6이 만들어졌다.
+  - dev 권한 판정(`kubectl auth can-i` 가장 조회): operators는 `peakorder` Pod 삭제 yes, viewers는 `peakorder` Secret 조회 no.
+  - 사람별 계정은 아직 0개다. 인증서를 발급하기 전이라 모두 `kubernetes-admin`을 쓴다.
 
 ## 5. 환경 일원화
 
