@@ -1,5 +1,5 @@
 # dev Alloy values (#323, #293 결정) — grafana/alloy 1.15.0 (deploy/argocd/dev/logging.yaml에서 버전 고정)
-# 목표: 워커에만 DaemonSet, /var/log/pods 읽기 전용만 마운트, peakorder Pod 로그만, CRD 0개, 최소 RBAC
+# 목표: 워커에만 DaemonSet, /var/log/pods 읽기 전용만 마운트, peakorder 앱·Falco 본체 로그, CRD 0개, 최소 RBAC
 # 추적(#563, ADR 0002): 앱·Gateway의 Trace를 OTLP로 받아 Tempo로 전달한다.
 crds:
   create: false                  # PodLogs 등 CRD 설치 안 함(11/23 장애 교훈)
@@ -90,6 +90,61 @@ alloy:
 
       loki.source.file "pods" {
         targets    = local.file_match.pods.targets
+        forward_to = [loki.process.cri.receiver]
+      }
+
+      // Falco 보안 이벤트(#585): 같은 노드의 falco namespace만 검색한다.
+      // 앱 로그 검색과 분리하고, falcoctl init·Falcosidekick 컨테이너는 제외한다.
+      discovery.kubernetes "falco" {
+        role = "pod"
+        namespaces {
+          names = ["falco"]
+        }
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + sys.env("K8S_NODE_NAME")
+        }
+      }
+
+      discovery.relabel "falco" {
+        targets = discovery.kubernetes.falco.targets
+        rule {
+          source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_container_name"]
+          regex         = "falco;falco"
+          action        = "keep"
+        }
+        // 라벨은 센서 Pod 정보다. 실제 탐지 대상은 JSON의 output_fields로 대조한다.
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+          separator     = "/"
+          target_label  = "__path__"
+          replacement   = "/var/log/pods/*$1/*.log"
+        }
+      }
+
+      local.file_match "falco" {
+        path_targets = discovery.relabel.falco.output
+      }
+
+      loki.source.file "falco" {
+        targets    = local.file_match.falco.targets
+        // CRI 접두어만 제거한다. priority 필터·JSON 재직렬화·중복 제거는 하지 않는다.
         forward_to = [loki.process.cri.receiver]
       }
 
