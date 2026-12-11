@@ -333,6 +333,8 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 오류 주입(inventory 중지) | Local | order의 inventory 호출 span이 ERROR |
 | Alloy·Tempo 중지 상태의 주문·결제 25건 | Local | 실패 0, p95 주문 137ms·결제 142ms(복구 후 136ms·131ms) |
 
+Local 확인은 추적 전송을 임시로 켠 상태에서 했고, 확인한 뒤 다시 껐다(Local 기본은 꺼짐).
+
 ### 7-4. 알아둘 점
 
 - Alloy·Tempo가 내려가면 그동안의 Trace는 유실되고 앱 로그에 `Failed to export spans` ERROR가 남는다.
