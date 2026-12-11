@@ -1,6 +1,8 @@
-# 메시 정책 (mTLS·인가)
+# 메시 정책 (mTLS·인가·트래픽)
 
 `peakorder` namespace에 적용하는 Istio 보안 정책이다(#510 작업 4, #587). 처음에는 **아무것도 막지 않는 안전한 값**으로 둔다. 서비스가 메시에 편입되면 정책 판정 기록을 모으고, 확인이 끝난 단계만 환경 진입점에서 켠다.
+
+예외: 트래픽 정책(timeout·재시도, #510 작업 5, #653)은 dry-run이 없어 **적용 즉시 동작**한다. timeout은 앱보다 길고 재시도는 줄이는 방향이라 정상 흐름은 바뀌지 않는다(아래 "트래픽 정책").
 
 선행: Istio 설치(`deploy/platform/istio/`, #586). Istio CRD가 없으면 적용되지 않는다.
 
@@ -12,6 +14,7 @@
 | `base/mesh-policies/authz-common.yaml` | AuthorizationPolicy `allow-nothing` | 기본 거부: 아래 ALLOW에 맞지 않는 요청은 거부 대상 |
 | | AuthorizationPolicy `allow-gateway` | Envoy Gateway → 서비스: 공개 경로 허용, `/internal/*`·`/actuator/*` 제외 |
 | `base/mesh-policies/authz-services.yaml` | AuthorizationPolicy `allow-to-menu`·`allow-to-inventory`·`allow-to-payment`·`allow-to-cooking` | 서비스 간 내부 호출: 받는 쪽마다 호출자(ServiceAccount)·메서드·경로 허용 목록 |
+| `base/mesh-policies/traffic-policies.yaml` | VirtualService `menu-service`·`inventory-service`·`payment-service`·`cooking-service` | 서비스 간 내부 호출의 timeout·재시도(아래 "트래픽 정책") |
 | `local/mesh-policies/kustomization.yaml` | | Local 진입점(base만 포함) |
 | `dev/mesh-policies/kustomization.yaml` | | dev 진입점(base만 포함) |
 
@@ -61,6 +64,51 @@ kubectl --context kind-peakorder-local delete -k deploy/platform/local/mesh-poli
 
 dev는 Git PR → Argo CD로만 반영한다. 진입점은 `deploy/platform/dev/mesh-policies`이고, Argo CD Application은 별도 Issue에서 추가한다.
 
+## 트래픽 정책 (timeout·재시도, #653)
+
+서비스 간 내부 호출에 메시 timeout을 걸고 Istio 기본 재시도를 제한한다(#510 작업 5). 보안 정책과 달리 dry-run이 없어 **적용 즉시 동작**하지만, timeout이 앱보다 길고 재시도는 줄이는 방향이라 정상 흐름은 바뀌지 않는다.
+
+| 받는 쪽 | 호출자 | 호출 | 앱 connect/read | 메시 timeout | 재시도 |
+|---|---|---|---|---|---|
+| menu | order | POST `validate-purchase` | 2s / 3s | 4s | 0 |
+| menu | cooking | POST `validate-purchase` | 1s / 2s | 3s | 0 |
+| menu | inventory | GET `existence` | 2s / 3s | 4s | 연결 실패만 |
+| inventory | order | POST·DELETE `holds`·`confirm`·`restorations` | 2s / 3s | 4s | 0 |
+| payment | order | POST `payments`·`refund` | 2s / 3s | 4s | 0 |
+| cooking | order | GET 조회·`/actuator/health` | 1s / 2s | 3s | 연결 실패만 |
+| cooking | order | POST `cancel` | 2s / 3s | 4s | 0 |
+| 4개 공통 | 그 밖 | `default` route | — | 없음 | 0 |
+
+- **timeout = 앱 read + 1s**(잠정). 앱이 먼저 끊고, 메시는 앱 timeout이 동작하지 않을 때의 안전망이다(#510 12/08 합의).
+- **재시도**: "0"은 `attempts: 0`(Istio 기본 재시도 끔). "연결 실패만"은 `connect-failure,refused-stream`, 2번이다. 요청이 앱에 닿기 전 실패만 다시 보낸다. `5xx`·`retriable-status-codes`는 넣지 않는다(결제·주문 중복 위험).
+- 참고: Istio 1.31.5 기본 재시도는 2번, `connect-failure,refused-stream,unavailable,cancelled,retriable-status-codes`(지정 코드 없음)이다(12/08 `config_dump` 실측). 버전 기본값에 맡기지 않으려고 Git에 적는다.
+- **호출자에 sidecar가 있어야** 동작한다(timeout·재시도는 호출하는 쪽 sidecar가 건다). 호출자 편입 전에는 지금과 같다.
+- **앱 timeout이나 호출 경로·메서드가 바뀌면** 이 파일도 고친다. 특히 Order → Cooking에 새 GET이 생기면 `from-order-get`(3s)에 함께 걸린다.
+- auth·web-frontend는 메시 안에서 호출하는 쪽이 없어 VirtualService를 두지 않는다.
+
+확인(Local): 호출자 sidecar의 route 설정(timeout·재시도)을 config_dump로 읽는다(istioctl 불필요). 호출자마다 자기 route만 보이므로 `deploy/order-service`를 `cooking-service`·`inventory-service`로 바꿔 menu route도 본다. 재시도 0인 route는 `retry_policy`가 비어 있다.
+
+```bash
+# jq 필요
+kubectl --context kind-peakorder-local -n peakorder exec deploy/order-service -c istio-proxy -- \
+  pilot-agent request GET 'config_dump?resource=dynamic_route_configs' 2>/dev/null \
+  | jq '.configs[].route_config | select(.name=="8080") | .virtual_hosts[] | select(.name|test("^(menu|inventory|payment|cooking)-service")) | {name, routes: [.routes[] | {name, timeout: .route.timeout, retries: .route.retry_policy.num_retries, retryOn: .route.retry_policy.retry_on}]}'
+```
+
+```powershell
+# jq 없이(PowerShell)
+$d = kubectl --context kind-peakorder-local -n peakorder exec deploy/order-service -c istio-proxy -- pilot-agent request GET 'config_dump?resource=dynamic_route_configs' 2>$null | Out-String | ConvertFrom-Json
+$d.configs.route_config | Where-Object name -eq '8080' | ForEach-Object { $_.virtual_hosts } |
+  Where-Object name -match '^(menu|inventory|payment|cooking)-service' | ForEach-Object {
+    $vh = $_.name; $_.routes | ForEach-Object {
+      [pscustomobject]@{ host = $vh; route = $_.name; timeout = $_.route.timeout; retries = $_.route.retry_policy.num_retries; retryOn = $_.route.retry_policy.retry_on } } } |
+  Format-Table -AutoSize
+```
+
+기대값: 위 표와 같다(예: order 기준 cooking `from-order-get` 3s·2·`connect-failure,refused-stream`, `from-order` 4s·재시도 없음, `default` 0s·재시도 없음).
+
+되돌리기: base `kustomization.yaml`에서 `traffic-policies.yaml` 한 줄을 빼고 다시 적용(또는 Sync)한다. VirtualService가 지워지면 Istio 기본값(timeout 없음, 기본 재시도)으로 돌아간다.
+
 ## 차단 켜기 (STRICT·dry-run 해제)
 
 base는 항상 안전한 값으로 둔다. 차단은 **환경 진입점에 patch를 추가하는 PR**로 켜고, Local → dev → prod 순서로 한다.
@@ -105,3 +153,4 @@ patches:
 - #587 메시 공통 정책
 - #588 서비스 ServiceAccount
 - #589 메시 Pod 지표 수집(15020)
+- #653 메시 트래픽 정책(timeout·재시도)
