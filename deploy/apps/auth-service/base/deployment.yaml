@@ -6,7 +6,6 @@ metadata:
     app: auth-service
     team: team02
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app: auth-service
