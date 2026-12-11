@@ -686,3 +686,98 @@ Istio, Tempo, Kyverno, Falco 및 이중화 적용 시 담당자가 설치 전후
 - 이번 주문의 차감 직전 재고 실측값은 확보하지 못했다.
 - 최종 Grafana 설정에서 정상 조회를 확인했으나 장시간 및 고부하 안정성, 조정 후 전체 환경의 추가 리소스 증가는 별도 측정하지 않았다.
 - 후속 심화 기술의 실측과 팀원별 환경 구축은 해당 담당자의 작업 범위이다.
+
+## 7. Falco 공통 구성 및 Local 검증 (#575)
+
+검증일: 2026-12-09. 브랜치 기준 `48bce48`. Windows / PowerShell 5.1, Helm v4.3.1, kubectl v1.37.2(Kustomize v5.8.1). 구성 작성 시 에이전트는 클러스터 조회·변경 명령을 실행하지 않았다. 이후 사용자가 직접 수행한 12:23~12:24 KST 실제 검증 결과를 아래에 별도로 반영했다. 설치 및 대표 시험 명령은 [Local README의 Falco 절](README.md#런타임-보안--falco-선택-575)을 따른다.
+
+### 사전 검증 기록의 재사용
+
+다음은 [#575 본문](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/575)의 인계 기록이며 이번 공통 values를 배포한 결과와 구분한다.
+
+- Kubernetes 1.37.0 / WSL2 kernel 6.18.58.1 / AMD64, 노드 3개 Ready 및 BTF 지원, 앱 7개 Running·재시작 0.
+- 최초 설치에서 Worker Falco 2/2 Ready, Modern eBPF 초기화·기본 규칙·JSON stdout 정상. 앱 7개 TTY Shell 시험에서 정상 탐지 7건과 메타데이터 누락 중복 7건(kind 공유 커널), 중요 파일 읽기 대표 시험 성공.
+- UID 규칙 컴파일 오류 후 Helm revision 4로 롤백되었으나 이후 전체 기능은 미검증이다. 임시 values 및 사용자 정의 규칙 3개는 이번 구성에 포함하지 않았다.
+
+### 최초 구성 검증 (2026-12-09)
+
+공식 Chart 9.2.2 / appVersion 0.45.2를 대상으로 Helm strict lint(1 chart / 0 failed), Helm/Kustomize 렌더링 및 Kubernetes 1.37 strict 스키마 검증(5/5)을 통과했다. 당시에는 `deploy/platform/falco`의 `helmCharts`로 차트를 받아 빌드했고, 빈 캐시에서도 Git 입력만으로 같은 결과를 확인했다. **현재 설치 경로와 Git 고정 방식은 아래 PR #584 리뷰 반영 결과를 따른다.**
+
+최초 검증에서 Modern eBPF·capability 4개/drop ALL·Control Plane 제외·빈 tolerations·버전 고정·JSON stdout·syslog off를 확인했다. hostPath는 4개를 읽기 전용으로 남기고 미사용 /boot·/usr·/lib/modules를 제거했다. RBAC·API token 자동 마운트·hostPID/hostNetwork·artifact follow·사용자 정의 규칙·Falcosidekick·Service·ServiceMonitor는 사용하지 않는다. 이 실행 설정은 이번 구조 이전에서도 유지했다.
+
+### Local 실제 배포 및 기본 동작 검증 (사용자 실행 결과)
+
+검증 시간: **2026-12-09 12:23~12:24 KST**. 기준 커밋: `48bce48` 및 미커밋 #575 공통 구성. 아래는 사용자가 직접 배포·검증하고 전달한 결과이며 에이전트가 클러스터 시험을 재실행한 결과가 아니다.
+
+| 항목 | 실제 결과 |
+| --- | --- |
+| 렌더링 | `kubectl kustomize deploy/platform/falco --enable-helm -o $manifest` 성공, kubectl 내장 Kustomize 사용 |
+| 기존 Helm release 전환 | 기존 release 제거 및 이력 보존 성공 |
+| Server-side dry-run 및 적용 | PASS, 리소스 5개 적용 성공 |
+| Worker DaemonSet | 2/2 Running, 재시작 0회 |
+| Falco / 드라이버 | Falco 0.45.2, Modern eBPF 정상 |
+| 기본 규칙 / 플러그인 | falco-rules 5.2.0, Container Plugin 0.7.6 정상 |
+| 규칙·플러그인 서명 | 검증 성공 |
+| web-frontend TTY Shell | 탐지 성공, Notice JSON 이벤트 및 Kubernetes 메타데이터 확인 |
+| kind 공유 커널 중복 | 메타데이터가 누락된 중복 이벤트 1건 확인, 정상 식별 이벤트와 구분 |
+| 기존 워크로드 | 애플리케이션 7개 및 RabbitMQ 정상, 재시작 0회 |
+| Falco CPU | 두 Pod 각각 25m / 24m |
+| Falco Memory | 두 Pod 각각 64Mi / 57Mi |
+
+PSA Restricted 경고는 Falco 전용 Namespace에 허용한 의도된 예외로 기록한다. master 역할 라벨 관련 경고 및 AppArmor deprecated 경고도 확인했다. 이 경고를 제거하기 위한 설정 변경은 수행하지 않았다. 자원 수치는 이번 검증 구간의 측정값이며 설치 전후 동일 부하 성능 비교나 최소·권장 사양을 확정한 결과가 아니다.
+
+### PR #584 리뷰 반영 및 정적 검증 (2026-12-11)
+
+변경 전은 `0de473a`의 실제 배포 구성이다. 최신 `origin/main` `5397579`(22개 커밋)를 `--no-commit` merge하여 Local README의 충돌 3곳에서 Falco·Istio 내용과 이슈 목록을 모두 보존했다. 충돌 해결 후 merge commit은 작성하지 않았다. 실제 배포 설정 비교를 위해 변경 전 최종 렌더 결과를 보관했다.
+
+| 리뷰 반영 | 결과 |
+| --- | --- |
+| 환경 일원화(#506, metrics-server #511 방식) | `base/falco`에 values·Git 고정 chart·공통 패치, `local/falco`에 base 참조 진입점 배치. 기존 `platform/falco` 제거 |
+| Namespace 일원화 | `platform/namespaces.yaml`에 falco 정의 1개로 이동. 기존 PSA와 예외 사유 유지. Falco base/local 빌드에는 Namespace가 없어 선택 제거 시 다른 Namespace와 Helm 이력을 보존 |
+| 외부 차트 의존 제거 | helmCharts·차트 캐시·Git 제외 chart.yaml 방식을 제거. 공식 차트 렌더 결과를 `base/falco/chart.yaml`에 고정 |
+| 출처와 재생성 | 공식 저장소·소스·9.2.2 아카이브 SHA256·Helm v4.3.1·releaseName/namespace falco·kubeVersion 1.37.0·values 조건을 chart 헤더/README에 기록. `render.ps1`으로 SHA256 검증·재생성·비교 |
+| 접근 제한 | 기존 공통 라벨·hostPath 삭제·소켓 readOnly·API token 차단 패치 유지. values 설정값 동일(경로 설명 주석만 갱신) |
+| 제외 범위 | 자원 조정·메시 경보 시험·Alloy 등 연동·Dev/Prod Falco 진입점·Application 및 Argo CD 전역 설정·AppProject 변경 없음 |
+
+| 검증 | 실제 결과 |
+| --- | --- |
+| `kubectl kustomize deploy/platform/local/falco` | PASS, --enable-helm 없이 워크로드 4개 빌드 |
+| Helm 없는 PATH에서 일반 Kustomize 빌드 | PASS, 외부 차트 생성기·다운로드 경로 없이 로컬 Git 리소스만 사용 |
+| 변경 전후 리소스 단위 비교 | PASS, ServiceAccount·ConfigMap 2개·DaemonSet 전체 동일. Pod template·설정 checksum 포함 |
+| Namespace 비교 | PASS, Falco Namespace 내용 동일·정의 위치만 변경. 기존 peakorder·monitoring·argocd 정의는 최신 main과 동일 |
+| 렌더 원본 일치 검사 | PASS, 고정 아카이브 SHA256 검증 및 `render.ps1 -Check` 성공 |
+| 불일치 검출 시험 | PASS, 저장소 밖 복사본의 image tag만 바꿨을 때 -Check가 예상대로 실패. 실제 values 변경 없음 |
+| Kubernetes 1.37.0 strict 스키마(kubeconform v0.7.0) | PASS, 워크로드 4개 + 공통 Namespace 4개 = Valid 8 / Invalid 0 / Errors 0 / Skipped 0 |
+| Local Namespace 선택 절차 | PASS, README의 추출 명령이 공통 파일에서 Falco 정의 하나만 선택. 클러스터 명령 미실행 |
+| 최신 main 및 변경 범위 보존 | PASS, 최신 main의 README 모든 행·Istio 절 보존, 기존 Namespace 내용 보존. merge 대상 대비 수정은 Falco 구성·공통 Namespace·Local 문서로 한정 |
+| `git diff --check` | PASS, 충돌 마커 없음 |
+
+Falco 실행 리소스와 Pod 템플릿이 동일하므로 이번 구조 변경만으로 롤링 재시작이나 탐지 동작 변화는 예상하지 않으며 추가 Local 배포·TTY 시험을 반복하지 않았다. 2026-12-09 실제 기본 동작 검증을 재사용한다. 새 진입점의 실제 server dry-run·적용과 Argo CD repo-server 렌더링·Sync는 미실행이다. 실행 시점의 이미지·규칙·플러그인 다운로드 및 ARM64·독립 VM·동일 부하 비교 등 환경 제약은 그대로다. 재생성 시에만 Helm·차트 저장소가 필요하고 일반 Kustomize 빌드는 외부 차트를 받지 않는다.
+
+### rule_matching 합의 반영 및 정적 검증 (2026-12-11)
+
+기준 커밋 `4715539`, PR #584 브랜치에서 `base/falco/values.yaml`의 `falco.rule_matching: all`만 추가했다. 기본 `first`는 최초 일치에서 평가를 중단하므로, 합의대로 같은 이벤트에 일치하는 다른 규칙도 평가하도록 명시한다. 다른 규칙·권한·자원·배포 구조는 변경하지 않았다. 생성 파일은 직접 수정하지 않고 기존 `render.ps1`으로 차트 9.2.2 아카이브 SHA256 검증 후 `chart.yaml`을 재생성했다.
+
+| 검증 | 결과 |
+| --- | --- |
+| `render.ps1 -Check` | PASS, 고정 차트 및 values로 재생성한 결과와 일치 |
+| `kubectl kustomize deploy/platform/local/falco` | PASS, 기존 4개 리소스 유지 |
+| Kubernetes 1.37 strict 스키마(kubeconform v0.7.0) | PASS, Valid 4 / Invalid 0 / Errors 0 / Skipped 0 |
+| 변경 전후 리소스 비교 | PASS, ConfigMap falco의 falco.yaml에서 rule_matching first → all 및 DaemonSet의 checksum/config만 변경. 나머지 내용 동일 |
+| values 비교 | PASS, falco.rule_matching 추가 외 설정값 동일 |
+| `git diff --check` | PASS |
+
+checksum/config는 `2fa2895a96265c38ca1d7577474ac7f34e82056d970742e13c40e7f53580e89b`에서 `56be6accb1b04bb4e2ebaa4c350dda5d7ed24865fe15f751ad1c20e5cdda920d`로 바뀌었다. 향후 적용하면 이 Pod template 변경에 따른 롤링이 예상되지만 이번에는 클러스터에 적용하지 않았다. 같은 이벤트의 다중 규칙 매칭으로 출력량·평가 비용이 달라질 수 있으므로 이전 실제 탐지 건수와 자원 실측을 all 설정의 검증 결과로 간주하지 않는다. all 적용 후 실제 탐지·성능 영향은 미검증이며 기존 기록은 보존한다. Commit·Push·PR 수정은 수행하지 않았다.
+
+### 남은 미검증 사항
+
+| 항목 | 현재 상태 |
+| --- | --- |
+| 실제 Argo CD 렌더링·Sync | 미검증 |
+| 보존한 이력을 통한 Helm 복구 | 미검증, 이력 보존 성공과 구분 |
+| 독립 VM 탐지 | 미검증, kind 공유 커널 결과와 구분 |
+| 설치 전후 동일 부하 성능 비교·event drop 변화 | 미검증 |
+| ARM64/macOS, 장시간·부하·장애 시험 | 미검증, 후속 범위 |
+| PSA 예외·공통 인프라 관련 담당자 리뷰 | 0de473a 기준 승인 3건 및 구조 의견 확인. 이번 수정의 재검토는 대기 |
+
+Alloy/Loki/Grafana·Falcosidekick·Prometheus 연동, 사용자 정의 규칙 및 Dev·Prod 배포는 이번 범위에서 제외했다. Local 실제 배포와 기본 동작은 위 사용자 실행 결과로 확인했으며 남은 미검증 사항과 담당자 리뷰는 구분해 관리한다. 이번 리뷰 반영은 구조·Namespace 관리 위치·렌더 결과 고정과 문서 정리에 한정했다. 추가 기능 구현·클러스터 시험 및 최종 Commit·Push·PR 수정은 수행하지 않았다.

@@ -28,6 +28,7 @@
 | kube-prometheus-stack | 93.2.2 (선택) |
 | Loki / Alloy | 21.3.1 / 1.15.0 (선택) |
 | Kyverno | 차트 3.10.0 / v1.20.0 (선택) |
+| Falco | 차트 9.2.2 / 0.45.2, falco-rules:5.2.0 (선택) |
 | Istio | 1.31.5, istiod·istio-cni (선택) |
 
 ## 시스템 요구사항
@@ -1045,6 +1046,94 @@ kubectl --context kind-peakorder-local delete namespace kyverno
 kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clustercleanuppolicies.kyverno.io clusterpolicies.kyverno.io policies.kyverno.io policyexceptions.kyverno.io
 ```
 
+## 런타임 보안 — Falco (선택, #575)
+
+공통 구성은 `deploy/platform/base/falco/`, Local 진입점은 `deploy/platform/local/falco/`다(#506, PR #584). `values.yaml`을 원본으로 공식 차트 9.2.2의 렌더 결과를 `chart.yaml`에 Git 고정하고, 공통 라벨·최소 접근 패치를 Kustomize로 적용한다. Namespace 정의는 `deploy/platform/namespaces.yaml` 한 곳에서 관리하며 Falco 진입점에는 포함하지 않는다. Dev·Prod 진입점과 Application은 아직 추가하지 않았다.
+
+### 설정과 권한
+
+- `falco` Namespace에만 PSA enforce `privileged`, audit/warn `restricted`(v1.37)를 지정한다. `peakorder`의 Restricted 설정은 유지한다. Falco Pod의 hostPath·추가 capability 등에 대한 restricted 경고는 예상되며 예외 범위는 관련 담당자 리뷰 대상이다.
+- Linux Worker별 DaemonSet이며 Control Plane·구형 master 라벨을 모두 제외한다. `tolerations: []`는 차트 렌더에서 필드가 생략된다. 실제 DaemonSet Pod에는 Kubernetes가 기본 toleration을 추가할 수 있다.
+- Modern eBPF와 `leastPrivileged`를 켠다. `drop: ALL` 후 `BPF`·`PERFMON`(eBPF 수집), `SYS_RESOURCE`(자원 한도), `SYS_PTRACE`(프로세스 정보)만 허용한다. privileged 컨테이너·SYS_ADMIN·hostPID·hostNetwork는 사용하지 않는다. 차트가 생성하는 AppArmor unconfined 주석은 유지하므로 호스트 보안 모듈 호환성은 적용 후 확인한다.
+- hostPath는 `/proc`(프로세스 상태), `/etc`(호스트 사용자 정보), `/sys/kernel`(커널 tracing 접근), `/run/containerd`(CRI 메타데이터)만 읽기 전용으로 남긴다. 차트의 미사용 `/boot`·`/lib/modules`·`/usr` 볼륨은 후처리에서 삭제한다. 소켓 디렉터리를 마운트하여 Runtime 재시작 시 소켓 교체를 따라간다. 읽기 전용 마운트도 소켓 API 호출 권한까지 제한하지는 않는다.
+- CRI 엔진의 `/run/containerd/containerd.sock`만 사용한다. Docker·Podman·다른 CRI 소켓 및 k8s-metacollector는 끈다. Pod/namespace/container 식별은 Runtime 라벨을 사용하므로 Kubernetes API RBAC를 만들지 않고 서비스 계정 토큰 자동 마운트도 끈다. ServiceAccount는 Pod 실행 ID로만 남긴다.
+- `falcoctl:0.14.3` init container가 `falco-rules:5.2.0` 및 container plugin `0.7.6`을 설치한다. artifact follow는 끄고 Stable 규칙 파일만 읽는다. JSON stdout은 켜고 syslog는 끈다. customRules는 비어 있다. 초기 설치에는 이미지 저장소·OCI artifact·공식 index 접근이 필요하다.
+- 합의한 `falco.rule_matching: all`을 명시한다. 첫 일치 규칙에서 중단하지 않고 같은 이벤트에 일치하는 다른 규칙도 평가하여 규칙 순서에 따른 탐지 가림을 피한다([Falco 0.45.2 공식 설정](https://github.com/falcosecurity/falco/blob/0.45.2/falco.yaml#L669-L690)). 같은 커널 이벤트가 여러 규칙에 일치하면 출력 건수가 늘 수 있으며 kind 공유 커널 중복과 구분한다. 기존 실제 검증 건수·자원 실측은 변경 전 기록이고, all 적용 후 실제 탐지·성능 영향은 미검증이다.
+- Falcosidekick, 자동 대응, Prometheus metrics·ServiceMonitor·Grafana dashboard는 끈다. 8765 포트는 Pod health probe용이며 Service를 만들지 않는다. Alloy/Loki/Grafana 연동 및 Dev·Prod 구성은 이 단계에 포함하지 않는다.
+- 자원은 차트 기본값(Pod당 request 100m/512Mi, limit 1000m/1024Mi)을 유지한다. Worker 2대의 본체 request 합계는 200m/1Gi이며 실측한 최소 요구량이 아니다. 설치 전후 CPU·RAM·재시작·이벤트 drop을 확인한다.
+
+### Local 빌드 및 적용
+
+저장소 루트에서 일반 kubectl 내장 Kustomize로 빌드한다. 빌드에는 Helm·독립 Kustomize·외부 차트 다운로드·`--enable-helm`이 필요 없다. 출력은 ServiceAccount 1, ConfigMap 2, DaemonSet 1의 **4개**이며 Namespace는 별도다. 실행 중인 Pod의 이미지·규칙·플러그인 다운로드 요구는 기존과 같다.
+
+```powershell
+$manifest = Join-Path $env:TEMP 'peakorder-falco-575.yaml'
+kubectl kustomize deploy/platform/local/falco -o $manifest
+if ($LASTEXITCODE -ne 0) { throw 'Falco Kustomize 빌드 실패' }
+```
+
+아래 클러스터 명령은 사용자가 직접 실행한다. 공통 Namespace 파일 전체를 Falco 전용 설치·삭제 명령으로 적용하거나 삭제하지 않는다. 초기 공통 환경의 Namespace 구성 절차와 별개로 Falco만 설치할 때는 다음처럼 공통 파일에서 `falco` 문서 하나만 추출한다(PowerShell). 정의를 복사해 별도 Namespace 파일로 관리하지 않는다.
+
+```powershell
+$namespaceManifest = Join-Path $env:TEMP 'peakorder-falco-namespace-575.yaml'
+$documents = (Get-Content -Raw -Encoding utf8 deploy/platform/namespaces.yaml) -split '(?m)^---\s*$'
+$falcoNamespace = @($documents | Where-Object { $_ -match '(?m)^  name: falco\s*$' })
+if ($falcoNamespace.Count -ne 1) { throw 'Falco Namespace 정의는 정확히 1개여야 한다' }
+[System.IO.File]::WriteAllText($namespaceManifest, $falcoNamespace[0], (New-Object System.Text.UTF8Encoding($false)))
+kubectl --context kind-peakorder-local apply --dry-run=server -f $namespaceManifest
+kubectl --context kind-peakorder-local apply -f $namespaceManifest
+kubectl --context kind-peakorder-local apply --dry-run=server -f $manifest
+```
+
+기존 임시 Helm release에서 전환하는 경우 먼저 `helm history falco --kube-context kind-peakorder-local -n falco`와 정상 복구 후보 revision의 values·manifest를 저장소 밖에 보관한다. 실패한 UID 규칙이 있는 revision을 재사용하지 않는다. revision 4도 전체 기능이 재검증된 복구 지점은 아니다. 위 dry-run과 렌더 검토 후 **기존 release가 있을 때만** `helm uninstall falco --kube-context kind-peakorder-local -n falco --keep-history --wait --timeout 3m`을 실행하고, 남은 동명 리소스의 소유권을 확인한다. uninstall부터 새 DaemonSet Ready까지 탐지 공백이 생긴다. 2026-12-09 실제 전환·이력 보존 성공 기록은 [verification.md](verification.md)에 있다. 이미 공통 구성을 쓰는 환경은 다시 uninstall하지 않는다.
+
+```powershell
+kubectl --context kind-peakorder-local apply -f $manifest
+kubectl --context kind-peakorder-local -n falco rollout status daemonset/falco --timeout=5m
+kubectl --context kind-peakorder-local -n falco get daemonset,pods -o wide
+kubectl --context kind-peakorder-local -n falco logs -l app=falco -c falcoctl-artifact-install --prefix --tail=100
+kubectl --context kind-peakorder-local -n falco logs -l app=falco -c falco --prefix --tail=100
+kubectl --context kind-peakorder-local -n peakorder get deployments,pods
+```
+
+Worker Desired/Ready 2/2·Control Plane 미배치·재시작·규칙 컴파일·Modern eBPF 초기화와 앱 7개·RabbitMQ 상태를 확인한다. 대표 TTY 시험:
+
+```sh
+kubectl --context kind-peakorder-local -n peakorder exec -it deployment/web-frontend -- sh -c 'echo falco-575-tty-check'
+kubectl --context kind-peakorder-local -n falco logs -l app=falco -c falco --since=2m --prefix --max-log-requests=2
+```
+
+`Terminal shell in container` Notice JSON과 실제 Pod/namespace/container 정보를 대조한다. kind 공유 커널의 메타데이터 누락 중복 이벤트는 정상 식별 이벤트와 구분한다. 검증 기록과 순간 자원 실측은 [verification.md](verification.md)를 따른다.
+
+### 고정 렌더 결과 재생성·비교
+
+공식 차트 저장소는 `https://falcosecurity.github.io/charts`, 소스는 [falco-9.2.2](https://github.com/falcosecurity/charts/tree/falco-9.2.2/charts/falco)다. `falco-9.2.2.tgz` 아카이브 SHA256은 `b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d`다. 렌더 조건은 Helm v4.3.1, releaseName/namespace `falco`, kubeVersion `1.37.0`, `base/falco/values.yaml` 하나이며 추가 values·API versions·`--set`은 없다. 아카이브 SHA256은 다운로드한 파일의 동일성을 확인하는 값이며 OCI 규칙·플러그인 서명 검증과 구분한다.
+
+`chart.yaml`은 직접 수정하지 않는다. values 또는 차트 버전을 변경할 때만 아래 스크립트로 재생성하고, 원본과 최종 Kustomize diff를 검토한다. 비교 모드는 파일을 덮어쓰지 않고 불일치 시 종료 코드가 실패한다. 이 개발 절차에는 Helm과 외부 차트 저장소 접근이 필요하며, 일반 빌드·배포에는 필요 없다.
+
+```powershell
+# 출처 아카이브 SHA256 검증 후 chart.yaml 재생성
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy/platform/base/falco/render.ps1
+# values.yaml과 Git 고정 결과의 일치 검사(불일치 시 실패)
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy/platform/base/falco/render.ps1 -Check
+kubectl kustomize deploy/platform/local/falco
+git diff -- deploy/platform/base/falco
+```
+
+`-ExecutionPolicy Bypass`는 이 자식 프로세스에만 적용하며 영구 정책을 변경하지 않는다. 스크립트는 차트를 임시 디렉터리에 받아 고정 SHA256을 검사하고 같은 조건으로 렌더링한다. 출력은 UTF-8(BOM 없음)·LF 및 줄 끝 공백 제거로 정규화한다. 새 차트 버전은 스크립트의 버전·SHA256·메타데이터와 values를 함께 검토해야 한다.
+
+차트 values만으로 ConfigMap 공통 라벨·미사용 기본 hostPath 삭제·CRI 소켓 readOnly·토큰 자동 마운트 차단을 모두 처리할 수 없어 공통 Kustomize 패치는 유지한다. 향후 Argo CD는 Git에 고정된 리소스를 일반 Kustomize로 빌드할 수 있으며 전역 `--enable-helm`, 외부 Helm source, CMP가 필요 없다. 실제 Argo CD 렌더링·Sync는 미검증이고 Argo CD 전역 설정·AppProject는 이번 수정에서 변경하지 않는다.
+
+### 제거 및 이전 Helm 구성 복구
+
+선택 제거는 Falco 워크로드 진입점만 대상으로 한다. 공통 Namespace 파일이나 `falco` Namespace를 삭제하지 않으므로 다른 Namespace와 보존한 Helm 이력 Secret에 영향을 주지 않는다.
+
+```sh
+kubectl --context kind-peakorder-local delete -k deploy/platform/local/falco
+```
+
+Kustomize 구성과 Helm upgrade/rollback/uninstall을 혼용하면 동일 리소스를 덮어쓰거나 삭제할 수 있다. 이전 Helm 구성으로 복구하려면 먼저 위 워크로드를 제거한 뒤, 보존한 history에서 실패한 규칙이 없는 정상 revision을 명시해 `helm rollback falco <확인한번호> --kube-context kind-peakorder-local -n falco --wait --timeout 5m`을 실행하고 기본 동작을 재검증한다. 실제 Helm 복구는 미검증이다. history가 없으면 저장한 정상 values와 고정 차트로 재설치해야 한다. 향후 Argo CD 관리 상태에서는 먼저 자동 Sync/자기 복구를 중지한다. 공통 구성 자체의 되돌리기는 이전 검증 Git revision의 Local 진입점을 빌드·적용한다.
+
 ## 서비스 메시 — Istio (선택)
 
 서비스 메시(#510)의 컨트롤 플레인(istiod)과 노드 플러그인(istio-cni)을 설치한다(#586). Dev와 같은 공통 values(`deploy/platform/istio/`)에 Local values(`deploy/platform/local/istio/istiod-values.yaml`)를 겹친다. 이 단계는 설치만 하며, 서비스 편입과 정책은 별도 절차로 추가한다. 설정 이유와 Dev 설치는 [deploy/platform/istio/README.md](../platform/istio/README.md)를 참고한다.
@@ -1105,4 +1194,5 @@ kubectl --context kind-peakorder-local delete namespace istio-system
 - #500 Local 관측성 구성
 - #501 Local 통합 검증 및 공통 환경 구성 정리
 - #570 Kyverno 정책 Local 구성과 검증
+- #575 Falco 공통 구성 및 Local 배포
 - #586 Istio 설치 values와 Local 설치 절차
