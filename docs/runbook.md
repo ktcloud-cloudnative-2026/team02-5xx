@@ -41,7 +41,7 @@ kubectl -n peakorder exec rabbitmq-0 -- rabbitmqctl list_queues name messages co
   {namespace="peakorder", app="<서비스>"} |~ " (WARN|ERROR) "               # 텍스트 로그
   ```
   안 보이면 시간 범위를 넓힌다(로그는 원래 찍힌 시각 기준).
-- **로그 형식은 서비스마다 다르다.** K8s ECS JSON: Auth·Cooking·Menu·Order·Inventory(#460). Payment는 기본 텍스트 로그다. ECS의 중첩 log.level과 점으로 표기한 log.level은 도구/출력에 따라 구분하고 위 grep은 두 표기를 허용한다. Loki에서는 json 파싱 후 log_level을 사용한다. Inventory I-20은 실제 상태 전이·Loki 수집을 확인했으며 DB 이력 테이블 기록은 아니다.
+- **로그 형식은 서비스마다 다르다.** K8s ECS JSON: Auth·Cooking·Menu·Order·Inventory(#460)·Payment(#631, Sync 전 환경은 텍스트). ECS의 중첩 log.level과 점으로 표기한 log.level은 도구/출력에 따라 구분하고 위 grep은 두 표기를 허용한다. Loki에서는 json 파싱 후 log_level을 사용한다. Inventory I-20은 실제 상태 전이·Loki 수집을 확인했으며 DB 이력 테이블 기록은 아니다.
 - 시각은 **UTC**라 한국 시간은 +9시간이다(ECS의 `@timestamp`).
 - `consumers`가 0인 업무 큐는 받는 서비스가 연결돼 있지 않다는 뜻이다(메시지가 쌓인다).
 - DB 접속 문제는 아래 [PostgreSQL](#postgresql-t2-db) 절의 "접속이 안 될 때"를 본다.
