@@ -6,6 +6,8 @@ resources:
 components:
   - ../../../../components/jwt-dev
   - ../../../../components/tracing
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # order 전용(HTTPRoute URLRewrite·HPA ContainerResource)
 patches:
   - path: hikari-patch.yaml
 images:

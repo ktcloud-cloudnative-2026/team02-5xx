@@ -1,0 +1,37 @@
+# #510: 메시를 켠 overlay의 Deployment Pod에 sidecar 주입 라벨과 메시 우회 포트를 붙인다.
+# - 주입: namespace 라벨 없이 Pod 라벨만으로 주입한다.
+# - excludeOutboundPorts: RabbitMQ 5672·PostgreSQL 5432는 메시 밖이라 sidecar를 거치지 않고 직접 나간다.
+# - 백엔드 6개는 prometheus.io 어노테이션도 붙인다. Istio 지표 병합(15020)이 이 값으로 앱 지표 위치를 안다(#589).
+# 메시를 끌 때는 overlay에서 이 component 줄만 지운다.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          metadata:
+            labels:
+              sidecar.istio.io/inject: "true"
+            annotations:
+              traffic.sidecar.istio.io/excludeOutboundPorts: "5672,5432"
+  - target:
+      kind: Deployment
+      name: (auth|menu|inventory|order|payment|cooking)-service
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          metadata:
+            annotations:
+              prometheus.io/scrape: "true"
+              prometheus.io/port: "8080"
+              prometheus.io/path: /actuator/prometheus
