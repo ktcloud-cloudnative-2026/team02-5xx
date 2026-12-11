@@ -272,6 +272,7 @@ export function validateResource(resource, names) {
     [
       "Deployment",
       "Service",
+      "ServiceAccount",
       "ConfigMap",
       "HTTPRoute",
       "SecurityPolicy",
@@ -284,13 +285,17 @@ export function validateResource(resource, names) {
       !metadata.namespace) ||
     (kind === "Gateway" &&
       metadata?.name === "peakorder-gateway" &&
+      metadata.namespace === "envoy-gateway-system") ||
+    (kind === "EnvoyProxy" &&
+      metadata?.name === "peakorder-proxy" &&
       metadata.namespace === "envoy-gateway-system");
   if (
     !/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9]+)?$/.test(apiVersion ?? "") ||
     !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(metadata?.name ?? "") ||
     metadata.generateName ||
     !(app || policy || gateway) ||
-    (["Deployment", "Service"].includes(kind) && !names.includes(metadata.name))
+    (["Deployment", "Service", "ServiceAccount"].includes(kind) &&
+      !names.includes(metadata.name))
   )
     throw new Error(
       `자동 적용 범위 밖의 리소스: ${kind ?? "unknown"}/${metadata?.name ?? "unknown"}. Secret·DB·PVC·플랫폼은 별도 절차를 사용하세요.`,

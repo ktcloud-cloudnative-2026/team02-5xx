@@ -323,6 +323,46 @@ for (const [setting, value, reason] of [
     );
   });
 }
+test("ServiceAccount는 peakorder의 등록된 서비스 이름만 허용한다 (#651)", () => {
+  const names = ["auth-service", "menu-service"];
+  for (const name of names)
+    assert.doesNotThrow(() =>
+      validateResource(object("ServiceAccount", name), names),
+    );
+  for (const name of ["default", "rabbitmq", "unregistered-service"])
+    assert.throws(
+      () => validateResource(object("ServiceAccount", name), names),
+      /자동 적용 범위 밖/,
+    );
+  for (const namespace of ["default", "prod", "envoy-gateway-system", null])
+    assert.throws(
+      () =>
+        validateResource(object("ServiceAccount", names[0], {}, namespace), names),
+      /자동 적용 범위 밖/,
+    );
+});
+
+test("EnvoyProxy는 envoy-gateway-system의 peakorder-proxy만 허용한다 (#650)", () => {
+  const names = ["auth-service", "other-proxy"];
+  const proxy = (name, namespace) => ({
+    ...object("EnvoyProxy", name, {}, namespace),
+    apiVersion: "gateway.envoyproxy.io/v1alpha1",
+  });
+  assert.doesNotThrow(() =>
+    validateResource(proxy("peakorder-proxy", "envoy-gateway-system"), names),
+  );
+  for (const name of ["envoy", "other-proxy", "auth-service"])
+    assert.throws(
+      () => validateResource(proxy(name, "envoy-gateway-system"), names),
+      /자동 적용 범위 밖/,
+    );
+  for (const namespace of ["peakorder", "prod", "default", null])
+    assert.throws(
+      () => validateResource(proxy("peakorder-proxy", namespace), names),
+      /자동 적용 범위 밖/,
+    );
+});
+
 test("Secret·PVC·DB·플랫폼 워크로드·다른 네임스페이스·개인 IP 자동 적용 차단", () => {
   for (const resource of [
     object("Secret", "secret"),
@@ -437,6 +477,47 @@ test("모든 이미지를 먼저 준비하고 변경 앱만 하나씩 적용·ro
   );
   assert.match(operations[4].input, /auth-service/);
   assert.match(operations[6].input, /menu-service/);
+});
+
+test("ServiceAccount·EnvoyProxy를 먼저 적용하고 Deployment는 순차 배포한다", (t) => {
+  const f = fixture(t);
+  for (const name of ["auth", "menu"]) {
+    f.apps.push(object("ServiceAccount", `${name}-service`));
+    const app = f.apps.find(
+      (resource) =>
+        resource.kind === "Deployment" &&
+        resource.metadata.name === `${name}-service`,
+    );
+    app.spec.template.spec.serviceAccountName = `${name}-service`;
+    f.live.set(resourceId(app), deployment(name, "old"));
+  }
+  f.common.push({
+    ...object("EnvoyProxy", "peakorder-proxy", {}, "envoy-gateway-system"),
+    apiVersion: "gateway.envoyproxy.io/v1alpha1",
+  });
+  const plan = f.plan();
+  f.calls.length = 0;
+  f.apply(plan);
+  const operations = mutations(f.calls).filter(
+    ({ command }) => command === "kubectl",
+  );
+  assert.deepEqual(
+    operations.map(({ args, input }) => {
+      if (args.includes("rollout"))
+        return args.find((arg) => arg.startsWith("deployment/"));
+      const resource = JSON.parse(input);
+      return `${resource.kind}/${resource.metadata.name}`;
+    }),
+    [
+      "ServiceAccount/auth-service",
+      "ServiceAccount/menu-service",
+      "EnvoyProxy/peakorder-proxy",
+      "Deployment/auth-service",
+      "deployment/auth-service",
+      "Deployment/menu-service",
+      "deployment/menu-service",
+    ],
+  );
 });
 
 test("진행 메시지는 준비·대기·완료 순서를 표시하고 실패/무변경에 완료를 꾸미지 않는다", (t) => {
