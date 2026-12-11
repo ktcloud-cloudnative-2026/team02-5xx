@@ -9,5 +9,6 @@ resources:
   - securitypolicy.yaml
   - admin-httproute.yaml
   - admin-securitypolicy.yaml
+  - pdb.yaml
 patches:
   - path: admin-enabled-patch.yaml
