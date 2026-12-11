@@ -660,7 +660,7 @@ Local PostgreSQL 및 RabbitMQ는 단일 인스턴스 구성으로,
 | JWT Audience | `peakorder-api-local` |
 | JWT Key ID | `peakorder-local-key` |
 
-기존 Base를 재사용하고 Local의 불필요한 Replica 고정은 피한다. 이미지 태그는 Prod 기준으로 명시하며 환경 일원화 작업 이후 공통 관리 기준을 따른다.
+기존 Base를 재사용하고 Local의 불필요한 Replica 고정은 피한다. Local 이미지 태그는 Dev와 같은 기준으로 CI 이미지 태그 자동 갱신 PR에서 관리한다(#638). 개인 환경 반영은 아래 스크립트를 원하는 시점에 직접 실행한다.
 
 ### 이미지 준비
 
@@ -867,6 +867,72 @@ docker exec peakorder-local-worker curl -fsS http://LOADBALANCER_IP/
 ```
 
 `LOADBALANCER_IP`는 실제 Gateway IP로 바꾼다. 환경 재개 시 Docker, 노드, PostgreSQL 컨테이너, RabbitMQ 및 Deployment 상태를 확인한다. PostgreSQL IP 변경 시 EndpointSlice를 갱신한다. 코드나 공통 배포 설정 변경 후에는 변경 내용을 확인하고 적절한 Local Overlay를 재적용한다. 기존 DB에 초기화 SQL 또는 Seed를 반복 적용하지 않는다.
+
+## 기존 Local 환경 업데이트 (#638)
+
+Node.js 24, Git, Docker, kind, kubectl을 PATH에 준비하고 저장소 루트에서 실행한다. Windows PowerShell과 macOS에서 같은 `update.mjs`를 사용한다. 이 스크립트는 이미 구축된 `peakorder-local` 클러스터만 대상으로 하며 재구축·DB 초기화·Seed·강제 동기화를 수행하지 않는다.
+
+### Dev 태그 수동 변경·롤백 시 동기화 원칙
+
+Dev 이미지 태그를 수동으로 바꾸거나 이전 이미지로 롤백할 때도 같은 PR에서 해당 서비스의 `overlays/dev/kustomization.yaml`과 `overlays/local/kustomization.yaml`의 `newTag`를 동일하게 변경한다. Local의 환경별 patches·components는 유지하고, Base·Prod 및 개인 `.local-image-overrides`는 이 동기화 대상에 포함하지 않는다. 되돌리기 PR도 두 태그가 함께 복원되는지 확인한다.
+
+자동 태그 PR은 기존 Dev 태그 이후 서비스 소스·공통 Dockerfile 변경 및 이번 실행의 이미지 게시 성공 여부로 대상을 선정한다. 수동 변경이나 태그만의 롤백으로 생긴 불일치를 자동으로 복구한다고 가정하지 않는다. 게시되지 않은 이미지로 태그를 변경하지 않으며, Git의 태그 변경이 개인 kind에 즉시 적용되는 것은 아니다. 팀원이 새 계획을 검토하고 업데이트 스크립트를 실행하는 시점에 반영한다. 이미지 롤백은 DB 마이그레이션 되돌리기를 의미하지 않으므로, 마이그레이션 이후 이전 앱 이미지의 호환성은 별도로 확인한다.
+
+### 최신 Git 확인과 계획
+
+일반 모드는 **미커밋·미추적 변경이 없는 main**을 요구한다. `origin/main`을 fetch해 HEAD와 비교하고, 뒤처졌으면 중단한다. 최신화가 필요할 때만 다음 명령을 명시한다. fast-forward가 가능한 경우에만 Git을 갱신하고 종료하므로 같은 명령을 다시 실행한다. 분기된 이력은 직접 정리하며 자동 stash·reset·rebase·브랜치 전환은 하지 않는다. 무시된 개인 파일과 충돌하는 fast-forward도 거부한다.
+
+```sh
+node deploy/local/update.mjs --update-git --plan
+```
+
+현재 Context는 사용자가 직접 확인·전환한다. 스크립트는 Context 이름, kind 클러스터 존재, API 서버의 Local 포트, kind/Kubernetes 노드 목록·Ready 상태·아키텍처를 모두 확인한다. 다른 Context에 있으면 자동 전환하지 않고 중단한다. 모든 kubectl 명령에 Local Context를 명시한다.
+
+```sh
+kubectl --context kind-peakorder-local config current-context
+kubectl --context kind-peakorder-local config use-context kind-peakorder-local
+node deploy/local/update.mjs --plan
+```
+
+계획 모드는 Kustomize 렌더링과 Kubernetes 서버 측 dry-run을 수행한다. 리소스는 저장하지 않는다. 변경되는 리소스·필드 경로, 준비할 이미지, 수동 검토 경로 및 **64자리 계획 해시**를 출력한다. 실제 설정 값이나 Secret은 출력하지 않는다. 라이브 리소스와 서버가 기본값·기존 개인 필드를 반영한 dry-run 결과를 비교하므로 실행 상태·resourceVersion만 달라진 경우 재배포하지 않는다.
+
+### 확인한 계획 적용
+
+계획을 검토한 뒤 출력된 해시를 대입한다. 적용 직전 계획을 다시 계산하며 Git/구성/개인 Overlay/라이브 구성/클러스터가 달라졌으면 이전 승인으로 적용하지 않는다. `--update-git`을 이 단계에 추가할 필요는 없다.
+
+```sh
+node deploy/local/update.mjs --apply --approve OUTPUT_PLAN_HASH
+```
+
+자동 처리 범위는 앱 7개의 Local Kustomize 결과와 `deploy/platform/base/network-policies`, `deploy/platform/gateway.yaml`이다. 변경된 이미지가 팀 GHCR 이미지이면 노드 플랫폼으로 pull하고 아키텍처를 검사해 kind에 로드한다. 개인 이미지는 Docker에 이미 빌드되어 있어야 하며 pull하지 않고 검사·로드한다. 이미지 이름이 그대로면 다시 다운로드하지 않는다. **모든 이미지 준비가 성공한 뒤** 변경된 공통/앱 부속 리소스를 적용하고, 변경된 Deployment만 서비스 등록 순서로 하나씩 적용해 각각 최대 300초 `rollout status`를 확인한다. 관리 대상 ConfigMap 변경은 그 ConfigMap을 참조하는 앱의 템플릿 해시에 반영한다.
+
+이미지별 준비 순번과 다운로드·아키텍처 확인·kind 로드·준비 완료를 표시한다. 적용 중에는 리소스 순번과 Deployment 배포 순번, 기동 대기(최대 300초) 및 기동 확인 완료를 표시한다. 실패한 단계에는 완료 메시지를 출력하지 않으며 다음 배포로 진행하지 않는다.
+
+변경이 없는 재실행에서는 이미지 pull/load, 실제 apply, rollout 명령을 실행하지 않는다. 이미지 준비·API 검증·적용·기동 확인 중 실패하면 후속 작업을 중단한다. 이미 성공한 리소스는 자동 되돌리지 않으며, 원인을 해결하고 새 계획으로 재실행하면 라이브 상태를 기준으로 남은 변경만 처리한다. 정상 기동 확인은 Deployment 롤아웃 범위이며, HTTP 응답·DB 연결·Flyway·주문 연동은 위의 기존 검증 절차로 별도 확인한다. 새 앱 버전의 정상 기동 과정에서 실행되는 Flyway 마이그레이션은 애플리케이션의 기존 동작을 따른다.
+
+### 개인 설정·선택 설치 보존
+
+- 기존 `deploy/local/.local-image-overrides/kustomization.yaml`이 있으면 자동으로 앱 진입점으로 선택한다. `--overlay deploy/local/.local-image-overrides`로 명시해도 된다. 개인 패치는 이 디렉터리의 Kustomize에 유지하며, 이 경로와 갱신 기록은 Git에서 무시한다. 라이브에만 `set image`로 반영한 개인 이미지를 GHCR로 덮어쓰는 경우는 중단하므로 먼저 개인 Overlay에 기록한다. 빌드마다 고유 태그를 사용한다.
+- Secret, DB/초기화 SQL, PVC/PV, EndpointSlice, MetalLB 풀, 개인 IP 파일은 적용 대상에 포함하지 않는다. 앱 Service의 기존 외부 IP와 Gateway의 기존 주소도 유지한다. 개인 환경 변수·리소스 패치는 개인 Overlay에 선언한다. 개인 파일의 내용을 수정하지 않는다.
+- RabbitMQ, Metrics Server, CNI, Gateway 컨트롤러, 관측성, Kyverno, Istio 및 후속 선택 구성(Falco 등)은 설치·삭제·업그레이드하지 않는다. 관련 공통 플랫폼/Local 파일의 변경 경로는 별도로 출력하므로 해당 README의 기존 설치 버전·절차를 확인하고 필요할 때 직접 반영한다. 선택하지 않은 구성은 새로 설치하지 않는다.
+- 이전 기록에 있던 리소스가 새 Kustomize 결과에서 빠져도 삭제하지 않는다. 라이브에 남아 있으면 수동 삭제 검토 목록으로 계속 표시한다. `prune`, `delete`, PVC/Secret 수정 및 플랫폼 버전 변경 명령은 실행하지 않는다.
+
+첫 정상 실행 이후 `deploy/local/.update-state.json`에 클러스터 UID, 검토한 Git 커밋, 리소스 식별자 및 플랫폼 파일 해시만 기록한다. Secret·매니페스트 본문·개인 IP 값은 기록하지 않는다. 이 파일은 **플랫폼 설치 버전 증명**이 아니라 마지막에 검토한 Git 파일 기준이다. 최초 실행에는 이전 변경/삭제 기준이 없다는 안내를 표시한다. 클러스터 UID가 달라지면 기존 기록을 자동 초기화하지 않는다. `.update.lock`으로 동시 적용을 막으며, 강제 종료 후 잠금이 남았다면 다른 갱신 프로세스가 없는지 확인한 뒤 잠금 파일만 직접 정리한다.
+
+### 미커밋 Worktree 시험 및 검증
+
+현재 #638 Worktree처럼 미커밋 변경·작업 브랜치·main과 차이가 있는 상태에서는 `--worktree-test`를 명시한다. fetch로 원격 기준은 확인하지만 Git 파일/브랜치를 통합하지 않고 **현재 작업 파일**을 렌더링한다. 이 모드는 `--update-git`과 함께 사용할 수 없다. 기본은 계획만 확인하며, 시험 구성의 실제 Local 적용도 사용자가 계획을 확인한 뒤 직접 실행한다.
+
+```sh
+node --test deploy/local/update.test.mjs
+node deploy/local/update.mjs --worktree-test --plan
+node deploy/local/update.mjs --worktree-test --apply --approve OUTPUT_PLAN_HASH
+node deploy/local/update.mjs --worktree-test --plan
+```
+
+마지막 계획에서 변경 0개를 확인한 뒤 그 새 해시로 재실행하면 실제 apply/rollout 없이 종료해야 한다. 개인 Override를 쓰면 모든 명령에서 같은 진입점을 유지한다.
+
+자체 테스트는 외부 명령을 대체한 임시 저장소/클러스터 모델로 변경 감지, Context 차단, 이미지 준비 실패, 순차 적용·중단, 개인 설정 보존, 삭제/플랫폼 변경 안내 및 변경 없는 재실행을 검증한다. 자체 테스트는 실제 클러스터를 수정하지 않는다. Windows AMD64 kind의 2026-12-11 실제 동기화 및 변경 없는 재실행 결과는 [검증 기록](verification.md#7-local-환경-지속적-동기화-638)에 기록한다. macOS 실환경 실행과 이번 동기화 후 HTTP 직접 호출은 미검증이며, 자체 테스트와 실환경 결과를 구분한다.
 
 ## 관측성 구성
 
