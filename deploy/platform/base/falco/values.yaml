@@ -110,6 +110,7 @@ grafana:
     enabled: false
 
 falco:
+  rule_matching: all
   json_output: true
   stdout_output:
     enabled: true

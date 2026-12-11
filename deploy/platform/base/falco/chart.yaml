@@ -135,7 +135,7 @@ data:
       enabled: false
       keep_alive: false
       program: 'jq ''{text: .output}'' | curl -d @- -X POST https://hooks.slack.com/services/XXX'
-    rule_matching: first
+    rule_matching: all
     rules_files:
     - /etc/falco/falco_rules.yaml
     stdout_output:
@@ -231,7 +231,7 @@ spec:
         app: falco
         team: team02
       annotations:
-        checksum/config: 2fa2895a96265c38ca1d7577474ac7f34e82056d970742e13c40e7f53580e89b
+        checksum/config: 56be6accb1b04bb4e2ebaa4c350dda5d7ed24865fe15f751ad1c20e5cdda920d
         checksum/rules: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         checksum/certs: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         container.apparmor.security.beta.kubernetes.io/falco: unconfined

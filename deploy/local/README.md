@@ -1058,6 +1058,7 @@ kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clu
 - hostPath는 `/proc`(프로세스 상태), `/etc`(호스트 사용자 정보), `/sys/kernel`(커널 tracing 접근), `/run/containerd`(CRI 메타데이터)만 읽기 전용으로 남긴다. 차트의 미사용 `/boot`·`/lib/modules`·`/usr` 볼륨은 후처리에서 삭제한다. 소켓 디렉터리를 마운트하여 Runtime 재시작 시 소켓 교체를 따라간다. 읽기 전용 마운트도 소켓 API 호출 권한까지 제한하지는 않는다.
 - CRI 엔진의 `/run/containerd/containerd.sock`만 사용한다. Docker·Podman·다른 CRI 소켓 및 k8s-metacollector는 끈다. Pod/namespace/container 식별은 Runtime 라벨을 사용하므로 Kubernetes API RBAC를 만들지 않고 서비스 계정 토큰 자동 마운트도 끈다. ServiceAccount는 Pod 실행 ID로만 남긴다.
 - `falcoctl:0.14.3` init container가 `falco-rules:5.2.0` 및 container plugin `0.7.6`을 설치한다. artifact follow는 끄고 Stable 규칙 파일만 읽는다. JSON stdout은 켜고 syslog는 끈다. customRules는 비어 있다. 초기 설치에는 이미지 저장소·OCI artifact·공식 index 접근이 필요하다.
+- 합의한 `falco.rule_matching: all`을 명시한다. 첫 일치 규칙에서 중단하지 않고 같은 이벤트에 일치하는 다른 규칙도 평가하여 규칙 순서에 따른 탐지 가림을 피한다([Falco 0.45.2 공식 설정](https://github.com/falcosecurity/falco/blob/0.45.2/falco.yaml#L669-L690)). 같은 커널 이벤트가 여러 규칙에 일치하면 출력 건수가 늘 수 있으며 kind 공유 커널 중복과 구분한다. 기존 실제 검증 건수·자원 실측은 변경 전 기록이고, all 적용 후 실제 탐지·성능 영향은 미검증이다.
 - Falcosidekick, 자동 대응, Prometheus metrics·ServiceMonitor·Grafana dashboard는 끈다. 8765 포트는 Pod health probe용이며 Service를 만들지 않는다. Alloy/Loki/Grafana 연동 및 Dev·Prod 구성은 이 단계에 포함하지 않는다.
 - 자원은 차트 기본값(Pod당 request 100m/512Mi, limit 1000m/1024Mi)을 유지한다. Worker 2대의 본체 request 합계는 200m/1Gi이며 실측한 최소 요구량이 아니다. 설치 전후 CPU·RAM·재시작·이벤트 drop을 확인한다.
 

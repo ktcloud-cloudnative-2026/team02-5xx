@@ -754,6 +754,21 @@ PSA Restricted 경고는 Falco 전용 Namespace에 허용한 의도된 예외로
 
 Falco 실행 리소스와 Pod 템플릿이 동일하므로 이번 구조 변경만으로 롤링 재시작이나 탐지 동작 변화는 예상하지 않으며 추가 Local 배포·TTY 시험을 반복하지 않았다. 2026-12-09 실제 기본 동작 검증을 재사용한다. 새 진입점의 실제 server dry-run·적용과 Argo CD repo-server 렌더링·Sync는 미실행이다. 실행 시점의 이미지·규칙·플러그인 다운로드 및 ARM64·독립 VM·동일 부하 비교 등 환경 제약은 그대로다. 재생성 시에만 Helm·차트 저장소가 필요하고 일반 Kustomize 빌드는 외부 차트를 받지 않는다.
 
+### rule_matching 합의 반영 및 정적 검증 (2026-12-11)
+
+기준 커밋 `4715539`, PR #584 브랜치에서 `base/falco/values.yaml`의 `falco.rule_matching: all`만 추가했다. 기본 `first`는 최초 일치에서 평가를 중단하므로, 합의대로 같은 이벤트에 일치하는 다른 규칙도 평가하도록 명시한다. 다른 규칙·권한·자원·배포 구조는 변경하지 않았다. 생성 파일은 직접 수정하지 않고 기존 `render.ps1`으로 차트 9.2.2 아카이브 SHA256 검증 후 `chart.yaml`을 재생성했다.
+
+| 검증 | 결과 |
+| --- | --- |
+| `render.ps1 -Check` | PASS, 고정 차트 및 values로 재생성한 결과와 일치 |
+| `kubectl kustomize deploy/platform/local/falco` | PASS, 기존 4개 리소스 유지 |
+| Kubernetes 1.37 strict 스키마(kubeconform v0.7.0) | PASS, Valid 4 / Invalid 0 / Errors 0 / Skipped 0 |
+| 변경 전후 리소스 비교 | PASS, ConfigMap falco의 falco.yaml에서 rule_matching first → all 및 DaemonSet의 checksum/config만 변경. 나머지 내용 동일 |
+| values 비교 | PASS, falco.rule_matching 추가 외 설정값 동일 |
+| `git diff --check` | PASS |
+
+checksum/config는 `2fa2895a96265c38ca1d7577474ac7f34e82056d970742e13c40e7f53580e89b`에서 `56be6accb1b04bb4e2ebaa4c350dda5d7ed24865fe15f751ad1c20e5cdda920d`로 바뀌었다. 향후 적용하면 이 Pod template 변경에 따른 롤링이 예상되지만 이번에는 클러스터에 적용하지 않았다. 같은 이벤트의 다중 규칙 매칭으로 출력량·평가 비용이 달라질 수 있으므로 이전 실제 탐지 건수와 자원 실측을 all 설정의 검증 결과로 간주하지 않는다. all 적용 후 실제 탐지·성능 영향은 미검증이며 기존 기록은 보존한다. Commit·Push·PR 수정은 수행하지 않았다.
+
 ### 남은 미검증 사항
 
 | 항목 | 현재 상태 |
