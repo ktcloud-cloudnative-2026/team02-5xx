@@ -6,5 +6,5 @@ components:
   - ../../../../components/jwt-local
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
-    # Prod 기준으로 검증된 Local 배포 이미지.
-    newTag: sha-b4ea1375459fd7dd534d8acb5f51d507dfbbe410
+    # Dev와 같은 이미지 태그를 CI 자동 갱신 PR에서 관리한다.
+    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
