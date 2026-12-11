@@ -5,3 +5,13 @@ grafana:
     limits:
       cpu: 1000m
       memory: 1Gi
+# #630: Local에는 Discord Secret이 없다. 마운트를 빼고(없으면 Alertmanager Pod가 뜨지 않음) Discord route도 뺀다.
+alertmanager:
+  config:
+    route:
+      routes:
+        - receiver: "null"
+          matchers:
+            - alertname = "Watchdog"
+  alertmanagerSpec:
+    secrets: []

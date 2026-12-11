@@ -242,6 +242,7 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 6   | `max(order_cancel_follow_up_manual_required) > 0`                                                                                                               | 1분                         | warning  | 사람이 확인해야 하는 취소 주문이 있음                                  | **구현 (#309)** — 규칙 `OrderCancelFollowUpManualRequired`(`deploy/platform/monitoring/values.yaml`, `outbox-pending` 그룹)                                                    | `services/order-service/README.md` 수동 확인 운영 방법    |
 | 7   | `kube_deployment_status_replicas_available{namespace="peakorder"} == 0 and on (namespace, deployment) kube_deployment_spec_replicas{namespace="peakorder"} > 0` | 1분                         | critical | 서비스 Pod가 하나도 없음(수집 대상 자체가 사라짐 — 2번이 못 잡는 경우) | **구현 (#339)** — 규칙 `PeakorderDeploymentNoAvailablePods`(`service-health` 그룹). kube-state-metrics 방식, 일부러 0개로 줄인 Deployment는 제외                               | [runbook 공통 확인 순서](runbook.md#공통-확인-순서)       |
 
+- 알림 전달: 위 규칙(라벨 `team: team02`)은 Alertmanager가 Discord 채널로 보낸다(#630, `deploy/platform/monitoring/README.md` "알림 채널"). Prod는 미적용이다.
 - p95 응답 시간은 기준값(SLO)이 정해지기 전까지 **대시보드에서만** 본다.
 - **감시 한계 (미정 — 후속 플랫폼 작업)**: DB를 세는 Gauge(5·6번)는 DB 조회가 실패하면 값이 NaN이 되어 `> 0` 조건이 성립하지 않는다(Micrometer가 값 함수 예외를 삼킴, #146 리뷰에서 재현). 업무 요청이 없으면 5xx(3번)도 생기지 않고, 앱과 수집이 살아 있으면 2·7번도 울리지 않는다. **지금 규칙으로는 이 경우의 자동 감지를 보장하지 않는다.**
   - 후속 후보: ① 지표 값이 NaN인지 검사하는 규칙(PromQL `x != x`) ② DB 연결 실패 지표(`hikaricp_connections_timeout_total` 증가) 알림 ③ "요청 없음 + DB 장애" 시나리오 검증
