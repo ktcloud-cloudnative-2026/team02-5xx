@@ -1,0 +1,18 @@
+# prod 서비스 Application 7개(`<서비스>-prod`). dev와 달리 자동 동기화를 두지 않는다.
+# - prod 반영은 "dev 검증 → prod overlay PR → 리뷰·승인 → Argo CD 화면에서 수동 Sync" 순서로만 한다.
+# - 적용 전 확인할 것은 deploy/argocd/README.md의 "prod 준비" 절을 따른다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+nameSuffix: -prod
+patches:
+  - target:
+      kind: ApplicationSet
+    patch: |-
+      - op: add
+        path: /spec/generators/0/matrix/generators/1/list/elements/-
+        value:
+          env: prod
+          project: peakorder-prod
+          autoSync: false

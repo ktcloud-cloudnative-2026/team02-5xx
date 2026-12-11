@@ -1,6 +1,65 @@
 # Argo CD GitOps
 
-[팀 규칙](../../CLAUDE.md)과 [역할표](../../docs/roles.md)에 따라 승인된 Git 배포 설정을 Argo CD로 동기화한다. 현재 Dev 서비스 7개는 자동 Sync, Prod는 순차 수동 Sync다. 아래 최초 등록 절차·11/18 점검은 역사적 기록이며 [최종 배포·검증 상태](#최종-배포검증-상태-2026-12-01)와 구분한다.
+[팀 규칙](../../CLAUDE.md)과 [역할표](../../docs/roles.md)에 따라 승인된 Git 배포 설정을 Argo CD로 동기화한다. 현재 Dev 서비스 7개는 자동 Sync, Prod는 순차 수동 Sync다. 서비스 Application 14개(dev 7·prod 7)는 [ApplicationSet 템플릿 하나](#서비스-application-일원화-applicationset)로 만든다. 아래 최초 등록 절차·11/18 점검은 역사적 기록이며 [최종 배포·검증 상태](#최종-배포검증-상태-2026-12-01)와 구분한다.
+
+## 서비스 Application 일원화 (ApplicationSet)
+
+서비스 Application(dev 7·prod 7)은 파일 14개를 따로 두지 않고 `services/`의 템플릿 하나로 만든다(#626). 이전에는 같은 설정을 바꿀 때마다 파일을 하나씩 고쳤다(replicas 비교 제외만 dev PR 6개 + prod 1개).
+
+| 경로 | 내용 |
+| --- | --- |
+| `services/base/applicationset.yaml` | 공통 템플릿. 서비스 7개 목록과 서비스별 HPA 여부. base만 적용하면 환경 목록이 비어 Application을 만들지 않는다 |
+| `services/overlays/dev` | `peakorder-services-dev`. env `dev`, project `peakorder-dev`, 자동 Sync(prune·selfHeal 끔) |
+| `services/overlays/prod` | `peakorder-services-prod`. env `prod`, project `peakorder-prod`, 수동 Sync |
+
+- 만들어지는 Application은 `<서비스>-<환경>`이다. 이름·설정은 기존 파일과 같다(아래 Local 검증).
+- HPA가 있는 백엔드 6개만 Deployment `/spec/replicas` 비교 제외와 `RespectIgnoreDifferences=true`를 둔다. web-frontend는 HPA가 없어 두지 않는다.
+- dev와 prod의 차이는 overlay에 적은 env·project·autoSync뿐이다. 공통 설정은 base 한 곳에서만 바꾼다.
+- ApplicationSet은 Argo CD가 관리하지 않는다. 바꾸면 병합 SHA로 다시 적용해야 반영된다.
+- 생성된 Application을 Argo CD UI·CLI·`kubectl`로 직접 고치지 않는다. applicationset-controller가 템플릿 값으로 되돌린다.
+- 목록에서 서비스를 빼면 그 Application이 지워진다. Application에 finalizer가 없어 Deployment 등은 남지만 Argo CD 관리에서 빠진다. 서비스 추가·제거는 영향을 검토한 PR로 한다.
+- dev 자동 태그 PR(#281)의 "자동 Sync / 수동 Sync 필요" 표시는 이 목록과 dev overlay의 `autoSync`로 판단한다(`.github/ci/dev-image-tags.mjs`).
+
+### 등록·변경 (dev)
+
+승인·병합 후 dev에서 병합 커밋 SHA로 적용한다. 같은 이름의 기존 Application은 지우지 않고 ApplicationSet이 그대로 넘겨받는다.
+
+```bash
+hostname
+kubectl config current-context
+GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
+GITOPS_SERVICES="https://github.com/ktcloud-cloudnative-2026/team02-5xx//deploy/argocd/services/overlays/dev?ref=${GITOPS_REVISION}"
+# 적용 전 상태 기록
+kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[0].name,SYNC:.status.sync.status,REV:.status.sync.revision
+kubectl -n peakorder get pods -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount
+kubectl apply --dry-run=server -k "${GITOPS_SERVICES}"
+kubectl apply -k "${GITOPS_SERVICES}"
+kubectl -n argocd get applicationset peakorder-services-dev -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+```
+
+적용 후 같은 두 명령으로 다시 기록해 비교한다. 서비스 Application 7개의 UID가 그대로이고 OWNER가 `peakorder-services-dev`이며, Pod 이름·UID·재시작 횟수가 같아야 한다.
+
+prod는 `overlays/prod`로 같은 절차를 따른다. prod 등록은 prod 반영 일정에 맞춰 prod 접근 권한이 있는 담당이 한다. 등록만으로는 Sync가 일어나지 않으며(수동 Sync), 서비스 반영은 기존처럼 Application을 하나씩 수동 Sync한다.
+
+### 되돌리기
+
+ApplicationSet만 지우고 Application은 남긴 뒤, 이 변경 전 커밋의 Application 파일을 다시 적용한다.
+
+```bash
+kubectl -n argocd delete applicationset peakorder-services-dev --cascade=orphan
+# 이전 커밋 SHA의 deploy/argocd/dev/<서비스>.yaml 7개를 raw URL로 apply
+```
+
+`--cascade=orphan` 없이 지우면 Application 7개가 함께 지워진다. 이때도 `preserveResourcesOnDeletion: true`와 finalizer 없음 때문에 서비스 리소스는 남지만, 다시 등록할 때까지 Argo CD 관리에서 빠진다.
+
+### Local 검증 (2026-12-10, Local kind + Argo CD v3.6.1)
+
+dev·prod overlay 각각 같은 순서로 시험했다. Local에는 dev·prod 이미지·Secret이 없어 렌더링 결과의 경로만 `overlays/local`로 바꿨고, 나머지는 실제 파일과 같다.
+
+1. 지울 Application 파일 7개(경로만 local)와 AppProject를 등록하고 상태를 기록했다.
+2. ApplicationSet을 적용했다. controller 로그는 "updated Application"(새로 만들지 않음)이었다.
+3. 결과: 7개 모두 UID 같음, spec 정확히 같음(web-frontend의 syncPolicy 없음 포함), OWNER는 ApplicationSet, finalizer 없음, Sync 이력·operation 변화 없음. Pod·ReplicaSet·Deployment·재시작 횟수 변화 없음. prod는 자동 Sync 없이 그대로였다.
+4. `--cascade=orphan` 삭제 후 Application 7개가 남는 것, 다시 적용하면 다시 넘겨받는 것, 일반 삭제 시 Application은 지워지고 서비스 리소스 25개와 Pod는 남는 것을 확인했다.
 
 ## 최초 확인한 환경 (2026-11-18)
 
@@ -10,7 +69,7 @@
 
 dev·prod 서비스 AppProject(`peakorder-dev`·`peakorder-prod`)는 서비스별 ServiceAccount와 Istio 메시 설정(PeerAuthentication·AuthorizationPolicy·DestinationRule·VirtualService)도 허용한다(#510). Istio 설치(`istio-system`·CRD·webhook)는 별도 platform AppProject로 둔다. dev 모니터링 AppProject(`monitoring-dev`)는 메시 적용 후 sidecar Pod의 15020 포트를 수집하는 PodMonitor도 허용한다(#521). AppProject는 Argo CD가 관리하지 않으므로 병합 후 위 절차대로 수동 적용해야 반영된다.
 
-`dev/auth-service.yaml`은 main의 `deploy/apps/auth-service/overlays/dev`를 읽는다. Argo CD 관리 리소스의 namespace는 설치 위치인 `argocd`다. 최초 연결은 수동 동기화로 검증했다. Issue #209에서는 당시 등록된 Auth·Cooking·Order·Payment dev Application에 자동 동기화를 설정했다. 실제 활성화는 PR 승인·병합 후 Application 관리 객체를 갱신한 시점부터이며, prod·모니터링은 변경하지 않는다.
+`dev/auth-service.yaml`(당시 파일. 지금은 ApplicationSet이 만든다)은 main의 `deploy/apps/auth-service/overlays/dev`를 읽는다. Argo CD 관리 리소스의 namespace는 설치 위치인 `argocd`다. 최초 연결은 수동 동기화로 검증했다. Issue #209에서는 당시 등록된 Auth·Cooking·Order·Payment dev Application에 자동 동기화를 설정했다. 실제 활성화는 PR 승인·병합 후 Application 관리 객체를 갱신한 시점부터이며, prod·모니터링은 변경하지 않는다.
 
 ## 최초 등록과 리뷰
 
@@ -116,7 +175,7 @@ Application 자체는 이 서비스 Application의 관리 대상에 포함되지
 
 ### 복구
 
-이전 이미지·설정을 Git의 되돌림 PR로 복구하고 Argo CD가 그 Git 변경을 반영하는 절차를 사용한다. DB 역마이그레이션은 자동 수행하지 않는다. 자동 Sync 정책을 되돌리려면 Application의 automated.enabled를 false로 변경한 PR을 승인·병합하고 관리 객체에도 반영한다. 자동 Sync가 켜진 상태에서 Argo CD의 과거 이력 Rollback 버튼을 기본 복구 절차로 사용하지 않는다.
+이전 이미지·설정을 Git의 되돌림 PR로 복구하고 Argo CD가 그 Git 변경을 반영하는 절차를 사용한다. DB 역마이그레이션은 자동 수행하지 않는다. 자동 Sync 정책을 되돌리려면 `services/overlays/dev`의 `autoSync`를 false로 바꾼 PR을 승인·병합하고 ApplicationSet에도 반영한다. 자동 Sync가 켜진 상태에서 Argo CD의 과거 이력 Rollback 버튼을 기본 복구 절차로 사용하지 않는다.
 
 정책 근거와 옵션 설명: [Argo CD 3.6 자동 동기화](https://argo-cd.readthedocs.io/en/release-3.6/user-guide/auto_sync/).
 
@@ -125,7 +184,7 @@ Application 자체는 이 서비스 Application의 관리 대상에 포함되지
 prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`로 서비스 리소스를 만들지 않는다(CLAUDE.md 8절). 강사님 예외 승인(11/26)은 Argo CD 설치와 Secret 생성까지만이다.
 
 - `prod/project.yaml`: AppProject `peakorder-prod`. 허용 종류는 Deployment·Service·HTTPRoute·SecurityPolicy(서비스), StatefulSet·NetworkPolicy(공통 인프라). PodDisruptionBudget(#507)과 HorizontalPodAutoscaler(#508, 이중화 작업의 prod HPA용)도 허용한다. HPA는 처음에 prod 범위에서 제외했다가(11/26) 12/8 이중화 협의로 바뀌었다.
-- `prod/*-service.yaml`, `prod/web-frontend.yaml`: 서비스 Application 7개.
+- `services/overlays/prod`: 서비스 Application 7개(`<서비스>-prod`)를 만드는 ApplicationSet `peakorder-services-prod`. 등록은 [서비스 Application 일원화](#서비스-application-일원화-applicationset) 절차로 prod 반영 일정에 맞춰 한다.
 - `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`·`istio-system`·`falco`)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
 - `platform-prod`·`dev/platform-project.yaml`(`platform-dev`)은 Istio(#510)·Falco(#575) 설치를 미리 허용한다(#577). Kyverno 허용과 Application `kyverno-<환경>`·`kyverno-policies-<환경>`은 #590에서 추가했다(구성·반영 순서: [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md#devprod-배포-구성-590)). Application과 values는 각 담당 PR로 들어온다.
   - 저장소: `https://blob.istio.io/istio-release/charts`(`istio-release.r2.istio.io`로 redirect되지만 repoURL은 이 주소 그대로 쓴다), `https://falcosecurity.github.io/charts`
