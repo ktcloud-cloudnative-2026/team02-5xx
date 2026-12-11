@@ -24,3 +24,13 @@
 ## 되돌리기
 
 overlay에서 2줄을 지운다(Local은 다시 `apply -k`, dev는 PR). 새 Pod는 sidecar 없이 뜨고, HTTPRoute filters·HPA는 원래대로 돌아간다.
+
+## 편입 현황
+
+| 서비스 | HTTPRoute URLRewrite | dev HPA ContainerResource | PR |
+|---|---|---|---|
+| order | `order-service`·`-admin`(새로) | ✅ | #643 |
+| menu·inventory·cooking | 기본 route(기존 filters 뒤)·`-admin`(새로) | ✅ | #644 |
+| auth | `auth-service`(기존 filters 뒤) | ✅ | #644 |
+| payment | 없음(외부 노출 없음) | ✅ | #644 |
+| web-frontend | `web-frontend`(기존 filters 뒤) | HPA 없음 | #644 |

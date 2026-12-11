@@ -5,6 +5,8 @@ resources:
   - hpa.yaml
 components:
   - ../../../../components/tracing
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # auth 전용(HTTPRoute URLRewrite·HPA ContainerResource)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth
     newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3

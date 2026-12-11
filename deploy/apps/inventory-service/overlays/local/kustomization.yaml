@@ -4,6 +4,8 @@ resources:
   - ../../base
 components:
   - ../../../../components/jwt-local
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # inventory 전용(HTTPRoute URLRewrite)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
     # Prod 기준으로 검증된 Local 배포 이미지.
