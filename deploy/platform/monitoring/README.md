@@ -133,6 +133,7 @@ helm template monitoring prometheus-community/kube-prometheus-stack --version 93
 - **webhook URL은 비밀값이다.** Git·PR·문서·채팅·셸 기록에 남기지 않는다. dev에 직접 만든 Secret `alertmanager-discord`(키 `webhook-url`)를 Operator가 `/etc/alertmanager/secrets/alertmanager-discord/`에 마운트하고, Alertmanager가 파일로 읽는다(`webhook_url_file`).
 - **Secret이 없으면 Alertmanager Pod가 뜨지 않을 수 있다(확인 필요).** 그래서 dev 순서는 채널·webhook 생성 → Secret 생성 → Sync다.
 - Local은 Secret이 없다. `local/monitoring/values.yaml`에서 마운트(`secrets: []`)와 Discord route를 뺀다.
+- prod에 monitoring을 구성할 때도 같은 values를 쓰므로 prod에도 Secret `alertmanager-discord`를 먼저 만들어야 한다(prod 채널을 따로 둘지는 그때 정한다).
 
 ## dev 적용 (병합 후)
 
