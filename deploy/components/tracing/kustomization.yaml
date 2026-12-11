@@ -1,0 +1,20 @@
+# 백엔드 분산 추적 켜기(#580, ADR 0002). overlay가 이 component를 포함해야 Trace를 내보낸다(기본은 꺼짐).
+# - 대상은 백엔드 6개 Deployment다(web-frontend 제외).
+# - 수집 주소는 dev·prod가 같아 여기에 둔다. Alloy가 받아 Tempo로 보낸다(deploy/platform/logging/alloy-values.yaml).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+      name: (auth|menu|inventory|order|payment|cooking)-service
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: MANAGEMENT_TRACING_EXPORT_ENABLED
+          value: "true"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+          value: http://alloy-otlp.monitoring.svc.cluster.local:4318/v1/traces

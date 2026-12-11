@@ -5,6 +5,7 @@ resources:
   - hpa.yaml
 components:
   - ../../../../components/jwt-dev
+  - ../../../../components/tracing
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/cooking
-    newTag: sha-6219d6bf419ca733376c317fcbc4bbbd4d38ba5b
+    newTag: sha-fe641f4f5278197ed66cb7bcdfd31fcf10fdc162

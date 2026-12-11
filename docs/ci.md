@@ -391,8 +391,9 @@ main push에서 `Image build and GHCR`가 성공하면 `Dev image tag PR` 작업
 배포 경로(Git PR → Argo CD)와 `latest` 금지는 그대로이며, 사람이 만들던 dev 태그 PR 작성만 자동화합니다.
 
 1. 이번 main 실행에서 게시에 성공한 이미지만 대상으로 합니다.
-2. 서비스마다 현재 dev 태그의 커밋에서 새 main 커밋까지 `services/<서비스>/`가 바뀌었는지 비교합니다.
-   main push마다 등록 이미지 전체를 다시 게시하므로, 소스가 바뀌지 않은 서비스는 불필요한 Pod 재시작을 막기 위해 건너뜁니다.
+2. 서비스마다 현재 dev 태그의 커밋에서 새 main 커밋까지 `services/<서비스>/` 또는 공통 Dockerfile(`.github/ci/docker/`)이 바뀌었는지 비교합니다.
+   main push마다 등록 이미지 전체를 다시 게시하므로, 둘 다 바뀌지 않은 서비스는 불필요한 Pod 재시작을 막기 위해 건너뜁니다.
+   공통 Dockerfile을 넣은 것은 #598부터입니다. #583(베이스 패키지 갱신)은 Dockerfile만 바꿔서, 자동 PR #595에서 auth·web-frontend가 빠졌습니다. CI 스크립트·Trivy 예외 파일은 이미지 내용을 바꾸지 않아 비교하지 않습니다.
 3. 바뀐 서비스의 `deploy/apps/<서비스>/overlays/dev/kustomization.yaml` `newTag`만 `sha-<main 커밋 전체 SHA>`로 바꿉니다. base·prod는 바꾸지 않습니다.
 4. `infra/auto-dev-image-tags-<짧은 SHA>` 브랜치로 PR을 만들고, 이전에 열린 자동 PR은 대체 안내 후 닫습니다. 강제 push는 하지 않습니다.
 5. PR 본문에 서비스별 이전·새 태그와 Argo CD 자동 Sync 여부를 적고 `Refs #281`로 추적 Issue를 연결합니다.
@@ -503,6 +504,14 @@ PR(`image_ci`)과 main(`image_publish`)에서 이미지를 빌드한 직후, 같
 - 도입 시점 7개 서비스 모두 차단 기준을 통과하므로 예외 목록은 비어 있다.
 - HIGH(베이스 OS 패키지, order·payment `amqp-client`)는 차단하지 않고 보고만 한다. 차단 기준 상향은 후속으로 판단한다.
 
+### HIGH 조치 — Issue #582
+
+- 공통 Dockerfile의 실행 단계에서 `apk upgrade --no-cache`로 Alpine 패키지를 빌드 시점 최신 보안 수정판으로 갱신한다. 베이스 이미지가 다시 게시되기 전에도 수정판이 나온 OS 패키지 취약점이 빠진다.
+  - 대가: 같은 커밋이라도 빌드 날짜에 따라 패키지 리비전이 달라질 수 있다(이미 `--pull`로 베이스 태그를 쓰고 있어 이전에도 같았다). 이미지 크기는 약 15MB 늘었다.
+  - Java 실행 단계의 앱 사용자는 UID 100·GID 101로 고정하고 패키지 갱신보다 먼저 만든다. 갱신된 busybox가 `klogd` 사용자를 추가하면서 자동 번호가 101로 밀려 Deployment `runAsUser: 100`(#516)과 어긋나는 것을 Local 빌드에서 확인했다.
+- order·payment·cooking은 `ext['rabbit-amqp-client.version'] = '5.34.0'`으로 Spring Boot 기본값(5.30.0)을 올렸다. Spring Boot가 이 버전 이상을 기본값으로 올리면 지운다.
+- Local 실측(2026-12-09, Trivy 0.77.0, DB 12-09 01:22 UTC, 같은 소스로 변경 전후 빌드): 수정 가능한 HIGH auth 12 → 0, order 16 → 0, web-frontend 13 → 0. CRITICAL은 전후 0.
+
 ## 이미지 서명·SBOM(cosign keyless) — Issue #543
 
 main(`image_publish`)에서 GHCR에 게시한 직후, 게시된 이미지의 **digest**에 cosign keyless 서명과 CycloneDX SBOM attestation을 붙인다. PR(`image_ci`)은 게시하지 않으므로 서명하지 않는다.
@@ -532,6 +541,14 @@ cosign verify-attestation "$IMAGE" --type cyclonedx \
 - 서명은 이 변경이 main에 병합된 뒤 게시되는 이미지부터 붙는다. 이전에 게시된 이미지(현재 prod 태그 포함)는 서명이 없으므로, 클러스터에서 서명을 강제(Kyverno)하기 전에 서비스별로 서명된 이미지가 다시 게시돼야 한다.
 - 클러스터의 서명 검증(Kyverno `verifyImages`)은 별도 작업에서 위 identity·issuer로 설정한다.
 
+### Sigstore 장애로 서명이 실패할 때
+
+- 서명·SBOM이 실패하면 게시 작업이 실패하고 dev 태그 PR이 만들어지지 않는다. 이미지는 GHCR에 올라갔을 수 있지만 서명이 없다.
+- 서명을 건너뛰는 임시 경로는 두지 않는다. [Sigstore 상태](https://status.sigstore.dev)에서 장애가 풀린 것을 확인한 뒤, 실패한 main 실행을 다시 실행한다(Actions의 Re-run failed jobs).
+  - 재실행은 이미지를 다시 빌드하므로 digest가 바뀔 수 있다. 서명은 새로 게시된 digest에 붙고, dev 태그 PR도 그 실행에서 만들어진다.
+- 급한 수정이 있어도 서명 없는 이미지를 dev에 올리지 않는다. dev Kyverno는 지금 Audit이라 막지는 않지만, Enforce로 바꾼 뒤에는 서명 없는 이미지가 거부된다.
+- 클러스터 쪽 검증(Kyverno)도 Rekor 등 외부 서비스에 접근한다. 지금은 webhook 실패 정책이 Ignore라 장애가 배포를 막지 않는다. Enforce 전환 때 이 동작을 함께 정한다([kyverno.md](advanced/kyverno.md#enforcedeny-전환-조건)).
+
 ## 최종 동작·검증·잔여 범위 (2026-12-01)
 
 기준 main `b14b0fc91842d406fe1a684a06d706c948aa7e27`의 workflow·스크립트를 대조했다. 기존 테스트 개수는 해당 PR의 실행 기록이며 이번 문서 작업에서 제품/CI 테스트를 다시 실행하지 않는다.
@@ -541,7 +558,7 @@ cosign verify-attestation "$IMAGE" --type cyclonedx \
 | PR        | Java·React 코드 검사는 등록 서비스 전체. 이미지 빌드는 변경 서비스만, 공통 빌드 입력 변경/판정 불가면 전체. 문서/배포만 변경한 PR의 이미지 빌드 생략은 정상 분기 |
 | main      | 코드 검사 뒤 등록된 7개 이미지를 전체 빌드·GHCR 게시. 고정 sha 태그, 일부 게시 후 실패 가능성을 결과 Summary와 구분                                              |
 | Auth DB   | #334의 runner PostgreSQL 16 서비스에서 Auth 통합 테스트 실행. 다른 서비스 DB 시험이 자동으로 같은 범위 실행되는 뜻은 아님                                        |
-| 자동 태그 | 게시 성공 이미지·현재 태그부터 services/<서비스>/ 경로 변경을 보고 Dev newTag PR 생성. 토큰 없으면 계획만 남김, CI Final 판정 대상 아님                          |
+| 자동 태그 | 게시 성공 이미지·현재 태그부터 services/<서비스>/ 또는 공통 Dockerfile(.github/ci/docker/, #600) 변경을 보고 Dev newTag PR 생성. 토큰 없으면 계획만 남김, CI Final 판정 대상 아님 |
 | 배포      | 자동 PR도 외부 승인·병합 후 Dev Argo 자동 Sync. 이미지 게시만으로 배포되지 않음. Prod는 검증 이미지 승격 PR·순차 수동 Sync                                       |
 | 실증      | [#415](integration-test/auth-cicd.md): 순차 배포·자동 태그 PR·GHCR 확인·CT-09 Frontend Dev 롤백61초/복원2분50초. 기존 결과 재사용 범위 보존                      |
 

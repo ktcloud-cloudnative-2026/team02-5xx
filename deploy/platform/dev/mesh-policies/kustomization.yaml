@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 메시 정책, dev 진입점: base만 포함
+# STRICT 전환, dry-run 해제 patch는 전 서비스, envoygateway 편입 후 별도 issue에서 추가.
+resources:
+  - ../../base/mesh-policies

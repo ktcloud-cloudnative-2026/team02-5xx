@@ -10,6 +10,7 @@ import com.peakorder.order.entity.OrderStatus;
 import com.peakorder.order.exception.BusinessException;
 import com.peakorder.order.exception.ErrorCode;
 import com.peakorder.order.messaging.OrderConfirmedEvent;
+import com.peakorder.order.messaging.OutboxTracing;
 import com.peakorder.order.repository.OrderNoRepository;
 import com.peakorder.order.repository.OrderRepository;
 import com.peakorder.order.repository.OutboxEventRepository;
@@ -56,18 +57,21 @@ public class OrderTxService {
   private final OutboxEventRepository outboxEventRepository;
   private final JsonMapper jsonMapper;
   private final Clock clock;
+  private final OutboxTracing outboxTracing;
 
   public OrderTxService(
       OrderRepository orderRepository,
       OrderNoRepository orderNoRepository,
       OutboxEventRepository outboxEventRepository,
       JsonMapper jsonMapper,
-      Clock clock) {
+      Clock clock,
+      OutboxTracing outboxTracing) {
     this.orderRepository = orderRepository;
     this.orderNoRepository = orderNoRepository;
     this.outboxEventRepository = outboxEventRepository;
     this.jsonMapper = jsonMapper;
     this.clock = clock;
+    this.outboxTracing = outboxTracing;
   }
 
   /** OR-04 읽기. 항목·옵션을 이 트랜잭션 안에서 모두 읽어 응답으로 만든 뒤 닫는다(Cooking 호출 중에는 DB 연결을 잡지 않는다). */
@@ -345,7 +349,8 @@ public class OrderTxService {
     UUID eventId = UUID.randomUUID();
     String payload =
         jsonMapper.writeValueAsString(OrderConfirmedEvent.from(order, eventId, now, menus));
-    outboxEventRepository.insertPending(eventId, OrderConfirmedEvent.EVENT_TYPE, payload, now);
+    outboxEventRepository.insertPending(
+        eventId, OrderConfirmedEvent.EVENT_TYPE, payload, now, outboxTracing.capture(orderId));
     return OrderDetailResponse.from(order);
   }
 

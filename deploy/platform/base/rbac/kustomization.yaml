@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 사용자 RBAC 역할(#579). 사람별 인증서의 그룹(O=)으로 권한을 준다. Local·Dev·Prod 공통.
+# - team02:viewers: 클러스터 전체 읽기(Secret 제외)
+# - team02:operators: 장애 시험·대응용 Pod 삭제·로그·port-forward, 서비스 replica 조정
+# 기존 kubernetes-admin(cluster-admin)은 비상용으로 남긴다. 발급·회수 절차: docs/advanced/rbac.md
+labels:
+  - pairs:
+      app: rbac
+      team: team02
+    includeSelectors: false
+resources:
+  - viewer.yaml
+  - operator.yaml

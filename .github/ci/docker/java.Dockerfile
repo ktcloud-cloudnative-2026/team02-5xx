@@ -18,7 +18,12 @@ RUN --mount=type=bind,from=gradle-ro-cache,target=/gradle-ro-cache \
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-RUN addgroup -S app && adduser -S app -G app
+# 앱 사용자 UID 100·GID 101은 Deployment의 runAsUser·runAsGroup(#516)과 같아야 한다. 번호를 고정하고 패키지 갱신보다 먼저 만든다.
+# (갱신된 busybox가 klogd 사용자를 만들면서 자동 번호가 밀린 사례가 있다, #582)
+RUN addgroup -S -g 101 app && adduser -S -u 100 -G app app
+# Issue #582: 베이스 이미지 안의 Alpine 패키지는 베이스가 다시 게시될 때까지 갱신되지 않는다.
+# 빌드할 때 보안 수정이 나온 패키지를 갱신해 수정 가능한 취약점을 줄인다.
+RUN apk upgrade --no-cache
 COPY --from=build --chown=app:app /app.jar app.jar
 USER app
 EXPOSE 8080

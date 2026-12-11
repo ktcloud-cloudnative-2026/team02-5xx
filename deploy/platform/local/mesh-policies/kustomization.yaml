@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 메시 정책, Local 진입점: base만 포함. Local은 kubectl apply -k 로 직접 적용.
+# STRICT 전환, dry-run 해제 patch는 Local에서 먼저 시험한 뒤 dev에 반영
+resources:
+  - ../../base/mesh-policies

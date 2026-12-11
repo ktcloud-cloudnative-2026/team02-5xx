@@ -1,0 +1,20 @@
+# prod Kyverno 정책 Application(#590). 정책 3개는 Audit·Warn(보고만)이다(docs/advanced/kyverno.md).
+# - 수동 Sync. kyverno-prod를 먼저 Sync해 정책 CRD가 있어야 한다.
+# - 매니페스트: deploy/platform/prod/kyverno-policies → base/kyverno-policies
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno-policies-prod
+  namespace: argocd
+  labels:
+    app: kyverno-policies
+    team: team02
+spec:
+  project: platform-prod
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/prod/kyverno-policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno

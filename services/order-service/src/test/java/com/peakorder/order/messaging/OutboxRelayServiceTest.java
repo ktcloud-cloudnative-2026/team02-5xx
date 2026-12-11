@@ -27,7 +27,7 @@ class OutboxRelayServiceTest {
   private OutboxRelayService service;
 
   private PendingEvent event(long id) {
-    return new PendingEvent(id, UUID.randomUUID(), "OrderConfirmed", "{}");
+    return new PendingEvent(id, UUID.randomUUID(), "OrderConfirmed", "{}", null);
   }
 
   @BeforeEach
@@ -36,7 +36,11 @@ class OutboxRelayServiceTest {
     publisher = mock(EventPublisher.class);
     service =
         new OutboxRelayService(
-            repository, publisher, Clock.fixed(now.toInstant(), ZoneId.of("Asia/Seoul")), 50);
+            repository,
+            publisher,
+            Clock.fixed(now.toInstant(), ZoneId.of("Asia/Seoul")),
+            50,
+            new OutboxTracing(null, null)); // traceparent가 없는 행은 그대로 발행한다
   }
 
   @Test

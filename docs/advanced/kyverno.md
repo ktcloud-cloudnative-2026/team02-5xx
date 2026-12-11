@@ -1,6 +1,6 @@
 # Kyverno 배포 정책 (#570)
 
-계획서 요구사항 "승인되지 않은 이미지 및 정책 위반 배포 제한"을 Kyverno로 적용한다. 진행 순서는 **Local kind 검증 → 검토 → Dev 반영 → Prod 수동 Sync**이며, 지금은 Local 검증 단계다. Dev·Prod 배포 구성(Argo CD AppProject·Application)은 Local 결과를 검토받은 뒤 별도 Issue로 추가한다.
+계획서 요구사항 "승인되지 않은 이미지 및 정책 위반 배포 제한"을 Kyverno로 적용한다. 진행 순서는 **Local kind 검증 → 검토 → Dev 반영 → Prod 수동 Sync**이며, Local 검증(#570)을 마쳤고, Dev·Prod 배포 구성(Argo CD AppProject·Application)은 #590에서 추가했다.
 
 ## 구성
 
@@ -14,7 +14,7 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 | 정책 | 종류 | 검사 |
 | --- | --- | --- |
-| `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Redis `7.4`, Istio `proxyv2·install-cni·pilot:1.31.5`(#510)만 허용 |
+| `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Istio `proxyv2·install-cni·pilot:1.31.5`(#510)만 허용 |
 | `disallow-latest-tag` | ValidatingPolicy | `latest` 또는 태그 없는 이미지 금지(digest 지정은 허용) |
 | `verify-image-signatures` | ImageValidatingPolicy | 팀 GHCR 이미지만 대상으로 `pr-ci.yml@refs/heads/main` cosign keyless 서명 확인(#543). 팀 GHCR 이미지가 없는 Pod(RabbitMQ, Istio 구성요소, Local 직접 빌드 이미지)는 평가하지 않음 |
 
@@ -36,10 +36,38 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 같은 날 별도 kind 시험에서 `nginx:latest`·`busybox`(태그 없음) Pod가 경고 2건과 함께 생성되고, admission controller가 0개일 때도 Pod 생성이 막히지 않는 것(Ignore)을 확인했다.
 
-## Dev 반영안 (검토 대상)
+## Dev·Prod 배포 구성 (#590)
 
-- `platform-dev` AppProject(Kyverno 차트 저장소, `kyverno` namespace, 정책 종류, hook Job 허용)와 Application 2개(`kyverno-dev`, `kyverno-policies-dev`)를 추가한다. 수동 Sync, ServerSideApply, aggregated ClusterRole `rules` 차이 무시.
-- Dev 반영 후 PolicyReport 위반 수를 기준선에 기록한다. Prod는 같은 구성을 PR 병합 후 수동 Sync한다.
+| 항목 | 위치 | 내용 |
+| --- | --- | --- |
+| 허용 | `deploy/argocd/{dev,prod}/platform-project.yaml` | Kyverno 차트 저장소, `kyverno` namespace, CRD `*.kyverno.io`·`*.wgpolicyk8s.io`, `ValidatingPolicy`·`ImageValidatingPolicy`, hook `Job` |
+| 엔진 | `deploy/argocd/{dev,prod}/kyverno.yaml` | `kyverno-<환경>`: 차트 3.10.0 + 공통 values. 수동 Sync, `CreateNamespace`, `ServerSideApply` |
+| 정책 | `deploy/argocd/{dev,prod}/kyverno-policies.yaml` | `kyverno-policies-<환경>`: `deploy/platform/<환경>/kyverno-policies` → base 그대로 |
+
+- **반영 순서(병합 후)**: AppProject 적용 → Application 2개 등록 → `kyverno-<환경>` Sync → `kyverno-policies-<환경>` Sync. dev는 장애 시험 일정과 조율한다. prod는 dev 확인 후 같은 순서로 수동 Sync한다.
+- **Sync는 Argo CD UI·CLI로 한다.** Application의 `syncOptions`는 UI·CLI의 Sync 요청에 채워진다. Application 리소스에 operation을 직접 넣으면 `ServerSideApply`가 빠지고, CRD가 annotation 크기 제한(262144 bytes)에 걸려 실패한다(Local 확인).
+- **aggregated ClusterRole**(`kyverno:admission-controller` 등 4개)의 `rules`는 Kubernetes가 채운다. Argo CD v3.6.1 기본값이 이 차이를 무시해 `ignoreDifferences`를 두지 않았다. Local에서 확인했고, dev `argocd-cm`도 같은 기본값이다(`resource.compareoptions` 미설정).
+- **helm hook**: `pre-install`·`pre-upgrade` Job은 PreSync, `post-upgrade` Job은 PostSync로 실행된다. helm test Pod 5개는 Argo CD가 만들지 않는다.
+- **Local 검증(2026-12-09)**: Local kind의 Argo CD v3.6.1에 `platform-dev`와 dev Application 2개를 적용했다(소스는 작업 브랜치). Helm으로 설치했던 Kyverno는 먼저 제거했다. 결과는 다음과 같다.
+  - 두 Application 모두 Synced·Healthy. PreSync·PostSync Job 모두 Succeeded
+  - 정책 3개 READY
+  - PolicyReport: 레지스트리·latest는 Local GHCR 이미지 모두 pass. 서명 검증은 7개 Deployment 모두 fail로, Local 이미지 태그가 #543 이전 서명 없는 이미지이기 때문이다.
+  - prod AppProject·Application은 server dry-run으로 형식만 확인했다.
+- 반영 후 dev PolicyReport 위반 수를 기준선에 기록한다.
+
+### dev 반영 결과 (2026-12-09 반영, 12-10 측정)
+
+- 정책 결과: [b-baseline 4-2](b-baseline.md#4-2-배포-정책-local-검증-570). 허용 목록·latest 위반 0, 서명 검증 fail 2(#543 이전 이미지인 auth·web-frontend)
+- 컨트롤러 자원(12-10, 노드 재부팅으로 재시작된 지 약 30분 뒤 `kubectl top`):
+
+| 컨트롤러 | CPU | 메모리 | 요청 / 한도 |
+| --- | --- | --- | --- |
+| admission | 5m | 143Mi | 128Mi / 384Mi |
+| background | 3m | 99Mi | 64Mi / 128Mi |
+| cleanup | 2m | 92Mi | 64Mi / 128Mi |
+| reports | 11m | 88Mi | 64Mi / 128Mi |
+
+- background·cleanup·reports는 차트 기본 한도(128Mi)의 70~77%를 쓴다. admission은 요청보다 많이 쓴다. Enforce 전환(admission 이중화)과 함께 공통 values의 요청·한도를 다시 정한다. 반영 직후(12-09)에는 reports가 첫 검사로 CPU 216m를 썼다.
 
 ## Enforce(Deny) 전환 조건
 
@@ -53,5 +81,5 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 ## 허용 목록 변경·예외
 
-- RabbitMQ·Redis 태그를 올리거나 새 외부 이미지를 쓰려면 `restrict-image-registries.yaml`의 `allowedImages`를 같은 PR에서 바꾼다.
+- RabbitMQ 태그를 올리거나 새 외부 이미지를 쓰려면 `restrict-image-registries.yaml`의 `allowedImages`를 같은 PR에서 바꾼다.
 - 일시 예외는 `PolicyException`(policies.kyverno.io)으로 대상·기한을 좁혀 PR로 올린다. 지금은 예외가 없다.

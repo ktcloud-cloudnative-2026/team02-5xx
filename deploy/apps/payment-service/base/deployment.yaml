@@ -50,6 +50,9 @@ spec:
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=60.0"
+            # #631: 다른 서비스와 같은 ECS JSON 로그(docs/observability.md 3절). 로그의 traceId로 Trace를 찾는다.
+            - name: LOGGING_STRUCTURED_FORMAT_CONSOLE
+              value: ecs
             - name: DB_URL
               valueFrom:
                 secretKeyRef:

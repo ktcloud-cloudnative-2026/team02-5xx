@@ -1,5 +1,5 @@
 # #575: falcosecurity/falco 9.2.2 / Falco 0.45.2.
-# kustomization.yaml의 helmCharts 생성 → 공통 패치 → Local에만 적용.
+# chart.yaml 생성 원본. 공통 Kustomize 패치는 렌더 결과에 별도로 적용한다.
 image:
   tag: "0.45.2"
 

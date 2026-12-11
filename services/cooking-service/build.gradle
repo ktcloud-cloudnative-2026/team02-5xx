@@ -18,6 +18,10 @@ repositories {
 	mavenCentral()
 }
 
+// Issue #582: Spring Boot 4.1.2 기본값 amqp-client 5.30.0의 HIGH 취약점(수정 버전 5.34.0) 조치.
+// Spring Boot가 이 버전 이상을 기본값으로 올리면 이 줄을 지운다.
+ext['rabbit-amqp-client.version'] = '5.34.0'
+
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'      // REST API
 	implementation 'org.springframework.boot:spring-boot-starter-validation'  // 요청 검증
@@ -26,11 +30,14 @@ dependencies {
 	implementation 'org.flywaydb:flyway-database-postgresql'
 	implementation 'org.springframework.boot:spring-boot-starter-amqp'        // RabbitMQ
 	implementation 'org.springframework.boot:spring-boot-starter-actuator'    // health, metrics
+	implementation 'org.springframework.boot:spring-boot-starter-opentelemetry' // 분산 추적(#580)
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0'  // Swagger UI
 	runtimeOnly 'org.postgresql:postgresql'
 	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'                // /actuator/prometheus
 
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	// 이미 실행 클래스패스에 있는 추적 브리지를 테스트에서 직접 쓴다(#617). 새 라이브러리는 아니다.
+	testImplementation 'io.micrometer:micrometer-tracing-bridge-otel'
 	// 실제 PostgreSQL 통합 테스트(#114). 버전은 Spring Boot BOM이 관리(Testcontainers 2.0.5)
 	testImplementation 'org.springframework.boot:spring-boot-testcontainers'  // @ServiceConnection
 	testImplementation 'org.testcontainers:testcontainers-junit-jupiter'      // @Testcontainers, @Container

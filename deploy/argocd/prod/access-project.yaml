@@ -1,0 +1,37 @@
+# prod 사용자 RBAC 전용 AppProject(#594). deploy/platform/prod/rbac(역할 정의: docs/advanced/rbac.md)만 배포한다.
+# - platform-prod에 namespace를 더하지 않고 따로 둔다. platform-prod는 Deployment·Secret 등도 허용하므로,
+#   peakorder 등을 대상에 넣으면 그 종류까지 배포할 수 있게 되기 때문이다.
+# - ClusterRole·ClusterRoleBinding은 이름 team02-*만, namespace 범위는 RoleBinding만 허용한다.
+# - 권한을 주는 리소스이므로 이 프로젝트를 쓰는 경로의 변경은 필수 리뷰 대상(인증·보안)으로 다룬다.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: access-prod
+  namespace: argocd
+  labels:
+    app: rbac
+    team: team02
+spec:
+  description: Peak Order prod cluster user RBAC
+  sourceRepos:
+    - https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: peakorder
+    # monitoring namespace는 prod에도 있다(모니터링 구성요소는 아직 미적용).
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: envoy-gateway-system
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: "team02-*"
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+      name: "team02-*"
+  namespaceResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding

@@ -18,11 +18,16 @@ repositories {
     mavenCentral()
 }
 
+// Issue #582: Spring Boot 4.1.2 기본값 amqp-client 5.30.0의 HIGH 취약점(수정 버전 5.34.0) 조치.
+// Spring Boot가 이 버전 이상을 기본값으로 올리면 이 줄을 지운다.
+ext['rabbit-amqp-client.version'] = '5.34.0'
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-opentelemetry' // 분산 추적(#580)
     implementation 'org.springframework.boot:spring-boot-starter-amqp'
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
     implementation 'org.flywaydb:flyway-database-postgresql'
@@ -31,6 +36,8 @@ dependencies {
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus' // /actuator/prometheus 지표 노출
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // 이미 실행 클래스패스에 있는 추적 브리지를 테스트에서 직접 쓴다(#617). 새 라이브러리는 아니다.
+    testImplementation 'io.micrometer:micrometer-tracing-bridge-otel'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

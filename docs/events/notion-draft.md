@@ -38,6 +38,7 @@
 | 큐·DLQ                    | 모두 durable. 업무 큐에 x-dead-letter-exchange=peakorder.dlx, x-dead-letter-routing-key=업무 큐 이름           |
 | DLQ 바인딩                | DLX에 업무 큐 이름을 Routing Key로 사용해 해당 .dlq를 바인딩                                                   |
 | 메시지                    | persistent, JSON·camelCase·UTF-8, messageId=본문 eventId(UUID), eventType 헤더=OrderConfirmed/CookingCompleted |
+| 추적 헤더 | `traceparent`(W3C, #617). 추적용이며 업무 처리에는 쓰지 않는다. 없어도 수신은 동작한다. 본문은 바꾸지 않는다 |
 
 Exchange는 양 서비스가 같은 이름·속성으로 선언합니다. 각 서비스는 자기 수신 큐·DLQ를 선언합니다. 현재 양쪽 RabbitEventPublisher는 eventType 헤더도 넣지만 Listener의 업무 처리는 본문 DTO를 기준으로 합니다. 별도 스키마 버전·requestId 전달 계약은 구현하지 않았으며 새 필드를 만들지 않습니다.
 

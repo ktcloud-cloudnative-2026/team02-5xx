@@ -1,0 +1,5 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 사용자 RBAC 역할(#579). prod 반영: Application rbac-prod(#594, 수동 Sync).
+resources:
+  - ../../base/rbac

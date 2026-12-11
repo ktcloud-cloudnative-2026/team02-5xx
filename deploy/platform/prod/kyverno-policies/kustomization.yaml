@@ -1,0 +1,5 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# prod Kyverno 정책(#590). Local·dev·prod가 같은 base를 쓴다. prod은 팀 GHCR 이미지만 쓰므로 base 그대로다.
+resources:
+  - ../../base/kyverno-policies

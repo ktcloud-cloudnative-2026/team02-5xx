@@ -23,11 +23,33 @@ spring:
     publisher-returns: true
     template:
       mandatory: true
+      observation-enabled: true # 발행 span과 traceparent 헤더(#617)
     listener:
       simple:
+        observation-enabled: true # 수신 span(#617)
         default-requeue-rejected: false # 재시도 정책은 RabbitConfig.listenerRetryCustomizer 참고
 
 management:
+  # 분산 추적(#580, ADR 0002). 기본은 꺼짐이며 K8s에서는 deploy/components/tracing이 켠다.
+  tracing:
+    export:
+      enabled: false
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false # 지표는 기존 Prometheus 수집만 쓴다
+  logging:
+    export:
+      enabled: false # 로그는 기존 Alloy → Loki 경로를 쓴다
+  opentelemetry:
+    tracing:
+      export:
+        timeout: 3s # 수집기 장애 때 종료가 늦어지지 않게 한다
+        otlp:
+          connect-timeout: 1s
+          timeout: 2s
   endpoints:
     web:
       exposure:

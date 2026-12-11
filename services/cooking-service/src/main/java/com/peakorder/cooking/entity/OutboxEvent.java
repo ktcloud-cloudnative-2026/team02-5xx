@@ -42,6 +42,10 @@ public class OutboxEvent {
   @Column(name = "sent_at")
   private Instant sentAt;
 
+  /** 발행 때 추적을 잇기 위한 W3C traceparent(#617). 이전 버전이 저장한 행은 null. */
+  @Column(name = "trace_parent", length = 55)
+  private String traceParent;
+
   protected OutboxEvent() {}
 
   /**
@@ -64,6 +68,11 @@ public class OutboxEvent {
     event.status = OutboxStatus.PENDING;
     event.createdAt = now;
     return event;
+  }
+
+  public OutboxEvent withTraceParent(String traceParent) {
+    this.traceParent = traceParent;
+    return this;
   }
 
   public void markSent(Instant now) {
@@ -93,6 +102,10 @@ public class OutboxEvent {
 
   public Instant getCreatedAt() {
     return createdAt;
+  }
+
+  public String getTraceParent() {
+    return traceParent;
   }
 
   public Instant getSentAt() {

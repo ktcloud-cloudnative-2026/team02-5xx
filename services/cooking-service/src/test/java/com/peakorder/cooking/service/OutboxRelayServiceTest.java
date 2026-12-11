@@ -12,6 +12,7 @@ import com.peakorder.cooking.config.ClockConfig;
 import com.peakorder.cooking.entity.OutboxEvent;
 import com.peakorder.cooking.entity.OutboxStatus;
 import com.peakorder.cooking.messaging.EventPublisher;
+import com.peakorder.cooking.messaging.OutboxTracing;
 import com.peakorder.cooking.repository.OutboxEventRepository;
 import java.time.Clock;
 import java.time.Instant;
@@ -31,7 +32,13 @@ class OutboxRelayServiceTest {
   void setUp() {
     repository = mock(OutboxEventRepository.class);
     publisher = mock(EventPublisher.class);
-    service = new OutboxRelayService(repository, publisher, Clock.fixed(NOW, ClockConfig.ZONE), 50);
+    service =
+        new OutboxRelayService(
+            repository,
+            publisher,
+            Clock.fixed(NOW, ClockConfig.ZONE),
+            50,
+            new OutboxTracing(null, null)); // traceparent가 없는 행은 그대로 발행한다
   }
 
   private static OutboxEvent pending(long orderId) {
