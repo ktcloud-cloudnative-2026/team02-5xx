@@ -13,11 +13,50 @@ features:
   forceFailurePolicyIgnore:
     enabled: true
 
+# Enforce 전환 준비(#613): admission은 2개로 노드에 나눠 띄우고 PDB로 하나는 항상 남긴다.
+# 메모리 요청·한도는 dev 측정값(#608: admission 143Mi, 나머지 88~99Mi)에 맞췄다.
 admissionController:
+  replicas: 2
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/component: admission-controller
+          app.kubernetes.io/instance: kyverno
   container:
     resources:
       requests:
         cpu: 100m
-        memory: 128Mi
+        memory: 192Mi
       limits:
         memory: 384Mi
+
+# background·cleanup·reports는 leader election으로 하나만 일하므로 replica는 1개로 둔다.
+backgroundController:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+cleanupController:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+reportsController:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
