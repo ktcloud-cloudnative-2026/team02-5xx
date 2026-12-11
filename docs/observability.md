@@ -214,7 +214,7 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 로그 → Trace | Explore(Loki)에서 로그 한 줄을 펼치고 `traceId` 옆의 **Trace 보기** |
 | Trace → 로그 | Explore(Tempo)에서 span을 펼치고 **Logs for this span**. `namespace="peakorder"` 로그에서 같은 `traceId`를 앞뒤 5분 범위로 찾는다 |
 
-- 상태 점검·주기 작업의 span은 내보내지 않으므로, 스케줄러 로그의 `traceId`는 Tempo에 없을 수 있다.
+- 상태 점검·주기 작업의 span은 내보내지 않으므로, 스케줄러 로그의 `traceId`는 Tempo에 없다. Cooking의 "조리를 시작했습니다"·"조리를 완료했습니다" 로그가 여기에 해당한다. 조리 완료 Trace(`cooking.complete`)는 `order.id`로 찾고, 그 Trace의 로그에는 Order의 "조리 완료 반영"이 나온다.
 - 추적 전송이 꺼진 환경에서도 로그에는 `traceId`가 남지만 Trace는 조회되지 않는다.
 - monitoring은 수동 Sync라 병합만으로는 반영되지 않는다.
 
