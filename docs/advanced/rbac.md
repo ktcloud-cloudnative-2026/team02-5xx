@@ -105,6 +105,18 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
 
 설치형 구성요소의 기본 권한은 각 도구의 동작에 필요해 이번에는 바꾸지 않는다. 서비스별 ServiceAccount는 메시 작업(#510)에서 추가하며, RoleBinding 없이 쓴다.
 
+### 서비스 전용 ServiceAccount (#588)
+
+위 표(12/9 조회) 이후 서비스 7개에 전용 ServiceAccount를 추가했다. 메시 인가 정책이 호출자를 `cluster.local/ns/peakorder/sa/<서비스>`로 구분하기 위한 신원이며, Kubernetes API 권한은 주지 않는다.
+
+- 위치: `deploy/apps/<서비스>/base/serviceaccount.yaml`(이름 = Deployment 이름), `base/deployment.yaml`의 `serviceAccountName`
+- `automountServiceAccountToken: false`(SA·Pod 양쪽), RoleBinding 없음. RabbitMQ는 `default` 그대로
+- **되돌리기 순서**: `serviceAccountName`만 지우는 apply로는 실행 중 Deployment에 API 서버가 채운 `serviceAccount`(deprecated) 필드가 남아 SA를 계속 가리킨다(12/10 Local 확인).
+  1. 두 필드를 함께 제거: `kubectl -n peakorder patch deployment <서비스> --type json -p '[{"op":"remove","path":"/spec/template/spec/serviceAccountName"},{"op":"remove","path":"/spec/template/spec/serviceAccount"}]'`
+  2. 새 Pod가 `default`로 뜬 것 확인: `kubectl -n peakorder get pod -l app=<서비스> -o jsonpath='{.items[*].spec.serviceAccountName}'`
+  3. 그 뒤 SA 삭제. **SA를 먼저 지우면 새 Pod가 생성되지 않는다**(실행 중 Pod는 영향 없음)
+  - dev·prod는 위 순서를 Git PR로 반영할 때 Argo CD Sync가 `serviceAccount` 필드를 지우는지 확인 필요
+
 ## dev·prod 배포 구성 (#594)
 
 | 항목 | 위치 | 내용 |
