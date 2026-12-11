@@ -22,9 +22,8 @@
 ## 편입 대상
 
 - 대상: 백엔드 6개, web-frontend, Envoy Gateway. 이 문서의 정책은 이 Pod들을 기준으로 한다.
-- **편입하지 않음**: 같은 namespace의 RabbitMQ·Redis(플랫폼 StatefulSet). sidecar를 붙이면 `allow-nothing` 대상이 되기 때문이다.
+- **편입하지 않음**: 같은 namespace의 RabbitMQ(플랫폼 StatefulSet). sidecar를 붙이면 `allow-nothing` 대상이 되기 때문이다.
   - RabbitMQ: 서비스 쪽 sidecar는 `traffic.sidecar.istio.io/excludeOutboundPorts`로 5672(와 PostgreSQL 5432)를 우회한다. 메시와 무관하게 평문으로 연결한다.
-  - Redis: 지금 사용하는 서비스가 없다(NetworkPolicy도 기본 차단). 사용 서비스가 생기면 편입 여부를 다시 정한다.
 
 ## 서비스 간 허용 목록
 
