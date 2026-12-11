@@ -186,7 +186,7 @@ Kubernetes 변경은 `CLAUDE.md` 6절의 필수 리뷰 대상입니다.
 ## 자동 확장(HPA, dev) — Issue #367
 
 - `overlays/dev/hpa.yaml`의 HorizontalPodAutoscaler가 CPU 사용률 평균 70%(requests 100m 기준 약 70m)를 목표로 Pod를 1개에서 3개까지 조절한다(#186 합의값). prod에는 없다.
-- Pod 수는 HPA가 정하고, Application의 `ignoreDifferences`(`/spec/replicas`)와 `RespectIgnoreDifferences`가 Sync가 Pod 수를 바꾸지 않게 한다.  base에는 `replicas`를 적지 않는다(#632). HPA가 없는 prod는 기본값 1개로 뜬다.
+- Pod 수는 HPA가 정하고, Application의 `ignoreDifferences`(`/spec/replicas`)와 `RespectIgnoreDifferences`가 Sync가 Pod 수를 바꾸지 않게 한다. base에는 `replicas`를 적지 않는다(#632). HPA가 없는 prod는 기본값 1개로 뜬다.
 - 축소는 쿠버네티스 기본 안정화(5분)를 따른다. 줄어드는 Pod는 `preStop`(10초)과 `terminationGracePeriodSeconds`(50초)로 요청을 보호한다(#354).
 - 확대하면 Pod당 DB 연결이 최대 4개라 서비스당 최대 12개(3 × 4)이고 전체 예산은 `max_connections` 상향(#186, 남규리) 뒤의 값을 따른다. 여러 서비스를 동시에 롤링하지 않는다.
 - 확인: `kubectl -n peakorder get hpa menu-service`로 현재 사용률(TARGETS)과 Pod 수를 본다. 사용률이 `<unknown>`이면 CPU 지표를 아직 읽지 못한 것이다. 원인은 Pod의 CPU requests 미설정, Pod가 아직 Ready가 아니거나 기동 직후 지표 수집 지연, metrics-server 이상 등일 수 있으므로 `kubectl -n peakorder describe hpa menu-service`의 Conditions·Events와 `kubectl -n peakorder top pod`로 원인을 좁힌다. 2 Pod 시험·부하 시험 결과는 담당 이슈 댓글에 있다.

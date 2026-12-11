@@ -77,7 +77,7 @@ Pod가 내려갈 때(롤링 업데이트, 이후 HPA 축소) 진행 중인 요�
 ## 자동 확장(HPA, dev)
 
 - `overlays/dev/hpa.yaml`의 HorizontalPodAutoscaler가 CPU 사용률 평균 70%(requests 100m 기준 약 70m)를 목표로 Pod를 1개에서 3개까지 조절한다(이슈 #313, #186 합의값). prod에는 없다.
-- Pod 수는 HPA가 정하고, Application의 `ignoreDifferences`(`/spec/replicas`)와 `RespectIgnoreDifferences`가 Sync가 Pod 수를 바꾸지 않게 한다.  base에는 `replicas`를 적지 않는다(#632). HPA가 없는 prod는 기본값 1개로 뜬다.
+- Pod 수는 HPA가 정하고, Application의 `ignoreDifferences`(`/spec/replicas`)와 `RespectIgnoreDifferences`가 Sync가 Pod 수를 바꾸지 않게 한다. base에는 `replicas`를 적지 않는다(#632). HPA가 없는 prod는 기본값 1개로 뜬다.
 - 축소는 쿠버네티스 기본 안정화(5분)를 따른다. 줄어드는 Pod는 `preStop`과 정상 종료 설정으로 요청을 보호한다(위 "종료").
 - 확대하면 Pod당 DB 연결이 최대 4개라 서비스당 최대 12개(3 × 4)이고, 롤링 중 임시 Pod를 포함한 전체 예산은 최대 96이다(일반 연결 97, #186). 여러 서비스를 동시에 롤링하지 않는다.
 - 2 Pod 시험(2026-11-25, dev, 주문 3건): 조리 중 전표는 항상 1건 이하였고 각 전표는 한 번만 시작·완료됐다. 조리 중 Pod 하나를 지워도 전표가 끊기지 않고 예정 시각(200초)에 완료됐고, 대기 중 주문 취소는 `CANCELED`로 반영됐다. 완료 이벤트(CookingCompleted)는 모두 발행(`SENT`)되어 Order가 `COMPLETED`로 바꿨고, 중복 수신(`duplicate`)은 0이었다.
