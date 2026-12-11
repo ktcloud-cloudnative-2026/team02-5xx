@@ -6,6 +6,8 @@ resources:
 components:
   - ../../../../components/jwt-dev
   - ../../../../components/tracing
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # cooking 전용(HTTPRoute URLRewrite·HPA ContainerResource)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/cooking
     newTag: sha-fe641f4f5278197ed66cb7bcdfd31fcf10fdc162

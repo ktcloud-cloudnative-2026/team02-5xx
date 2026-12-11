@@ -2,6 +2,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+components:
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # payment 전용(local은 적용 대상 없음 — 공통 component와 짝으로 둠)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/payment
     newTag: sha-aebac79b88052341a85d11fca0b51997c9512aef

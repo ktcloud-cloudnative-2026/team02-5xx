@@ -4,6 +4,8 @@ resources:
   - ../../base
 components:
   - ../../../../components/jwt-local
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # cooking 전용(HTTPRoute URLRewrite)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/cooking
     # dev 통합 테스트 검증 이미지(#370). 11/30 오전 CT-08 결과에 따라 최종 확정한다.
