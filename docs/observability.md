@@ -269,7 +269,7 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
   - 관리자 경로는 승인된 JWT SecurityPolicy·서비스 역할 검사와 함께 operation별 연결한다. internal·actuator는 외부에 연결하지 않는다.
   - 공개 경로 목록은 Gateway 담당이 관리한다.
 - [x] 공통 라벨 `application`, HTTP histogram 설정 (1-2)
-- [ ] 전체 서비스 ECS 목표: 현재 5개 적용·Payment 미적용. 배포 매니페스트에 `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` (3-1)
+- [x] 전체 서비스 ECS: 백엔드 6개 적용(Payment는 #631). 배포 매니페스트에 `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` (3-1)
 - [ ] 서비스별 업무 지표 전체: Cooking·Order 구현 범위는 2절, 나머지 추가는 후속
 
 ### 5-2. 요청 ID — 1단계(HTTP) 제안
@@ -297,5 +297,51 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 - #412 CT-08에서 알림 1(DLQ)·5(Cooking Outbox)·7(가용 Pod 0)의 발화/해제를 확인했다. 나머지 규칙을 모두 고의 발화 시험했다고 표시하지 않는다. 5xx 알림3은 성공 기준 미정으로 여전히 제안이다.
 - #351 담당 보고: Grafana 화면 대시보드 5개 Row·20패널, 패널 쿼리와 CT-06/08·HPA 구간 대조, S1~S4 영상·대본·JSON 링크. 첨부 파일 자체는 이번 문서 작업에서 재실행·검증하지 않았다. **JSON ConfigMap Git 관리·monitoring-dev Sync·성공 수치·외부 통지 채널은 후속**, #351은 Open이다.
 - Loki는 single binary·replication1·보관72h(3일)이며 w2 배치·노드 로컬 저장의 한계가 있다. Prometheus7일과 혼동하지 않는다. 시험 당시 로그가 보관 기간을 지났다면 기존 영상/캡처·보고를 근거로 사용한다.
-- ECS orderId·eventId는 현재 message에 포함한 키 문자열인 경우가 있다. `| json`만으로 모든 업무 키가 독립 라벨/MDC 필드로 만들어지는 것은 아니다. requestId/traceId의 전 서비스 전파·이벤트 전달은 5-2/5-3의 후속 제안이다.
+- ECS orderId·eventId는 현재 message에 포함한 키 문자열인 경우가 있다. `| json`만으로 모든 업무 키가 독립 라벨/MDC 필드로 만들어지는 것은 아니다. `requestId` 전파는 5-2/5-3의 후속 제안이다. `traceId` 전파는 2026-12 분산 추적(7절)으로 반영했다.
 - Gauge DB 조회 실패 NaN·사라진 up 시계열·드문 오류 첫 Counter 증가 누락·성능 기준 미정·Payment 업무 Counter 미구현을 보존한다. Prod 모니터링·외부 알림·모든 장애 자동 감지 완료로 확대하지 않는다.
+
+## 7. 분산 추적 (#517, 2026-12-11 기준)
+
+설계 결정은 [ADR 0002](adr/0002-distributed-tracing.md), 저장소 구성은 [Tempo README](../deploy/platform/tracing/README.md)를 따른다.
+
+### 7-1. 구성
+
+- 백엔드 6개 → Alloy(OTLP) → Tempo → Grafana. 전파 형식은 W3C `traceparent`다.
+- 전송은 기본 꺼짐이고 overlay가 `deploy/components/tracing`을 참조하면 켜진다. **dev만 켜져 있고** prod와 Local은 꺼짐이다.
+- 샘플링은 검증용 100%다. prod 값은 정하지 않았다.
+
+### 7-2. 어디까지 보이나
+
+| 구간 | 상태 |
+| --- | --- |
+| 서비스 간 HTTP (order → menu·payment·inventory) | 한 Trace |
+| 결제 → Outbox → RabbitMQ → Cooking 접수 | 한 Trace. Outbox에 `traceparent`를 저장했다가 발행할 때 복원한다 |
+| 조리 완료 → Order 반영 | 타이머가 일으키므로 새 Trace(`cooking.complete`, `order.id`) |
+| 상태 점검·주기 작업 | 내보내지 않음 |
+| Gateway, 브라우저, DB 쿼리, 함수 단위 | 없음. 필요한 함수는 span을 직접 추가한다 |
+
+로그와 오가는 방법은 3-6을 본다.
+
+### 7-3. 확인한 것
+
+| 항목 | 환경 | 결과 |
+| --- | --- | --- |
+| 결제 Trace, 로그 ↔ Trace 양방향 | dev | 서비스 5개가 한 Trace, 두 방향 이동 |
+| 요청이 없을 때 주기 작업 Trace | dev | 최근 1시간 `actuator`·`task` 이름 0건 |
+| RabbitMQ 중단 중 결제 후 복구 | Local | 결제 200, 복구 후 발행·Cooking 접수가 원래 Trace에 이어짐 |
+| 지연 주입(재고 테이블 2.5초 잠금) | Local | 전체 2,570ms 중 inventory 호출 2,369ms로 확인 |
+| 오류 주입(inventory 중지) | Local | order의 inventory 호출 span이 ERROR |
+| Alloy·Tempo 중지 상태의 주문·결제 25건 | Local | 실패 0, p95 주문 137ms·결제 142ms(복구 후 136ms·131ms) |
+
+Local 확인은 추적 전송을 임시로 켠 상태에서 했고, 확인한 뒤 다시 껐다(Local 기본은 꺼짐).
+
+### 7-4. 알아둘 점
+
+- Alloy·Tempo가 내려가면 그동안의 Trace는 유실되고 앱 로그에 `Failed to export spans` ERROR가 남는다.
+- RabbitMQ가 멈추면 발행 재시도마다 `outbox.publish` 오류 span이 쌓인다(주문 1건, 약 100초에 60개 이상).
+- Cooking의 "조리를 시작·완료했습니다" 로그의 `traceId`는 Tempo에 없다(스케줄러 로그).
+
+### 7-5. 확인하지 않은 것
+
+- Gateway tracing, prod 적용
+- 부하 중 지연·CPU·메모리·디스크, 장시간 수집기 중단
