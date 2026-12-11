@@ -274,5 +274,3 @@ spec:
       ports:
         - port: 15020
           protocol: TCP
-# Redis: 지금 사용하는 서비스가 없어 허용 규칙을 두지 않는다(기본 차단).
-# 사용하는 서비스가 생기면 같은 형식으로 allow-redis를 추가한다.

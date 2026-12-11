@@ -14,7 +14,7 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 | 정책 | 종류 | 검사 |
 | --- | --- | --- |
-| `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Redis `7.4`, Istio `proxyv2·install-cni·pilot:1.31.5`(#510)만 허용 |
+| `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Istio `proxyv2·install-cni·pilot:1.31.5`(#510)만 허용 |
 | `disallow-latest-tag` | ValidatingPolicy | `latest` 또는 태그 없는 이미지 금지(digest 지정은 허용) |
 | `verify-image-signatures` | ImageValidatingPolicy | 팀 GHCR 이미지만 대상으로 `pr-ci.yml@refs/heads/main` cosign keyless 서명 확인(#543). 팀 GHCR 이미지가 없는 Pod(RabbitMQ, Istio 구성요소, Local 직접 빌드 이미지)는 평가하지 않음 |
 
@@ -81,5 +81,5 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 ## 허용 목록 변경·예외
 
-- RabbitMQ·Redis 태그를 올리거나 새 외부 이미지를 쓰려면 `restrict-image-registries.yaml`의 `allowedImages`를 같은 PR에서 바꾼다.
+- RabbitMQ 태그를 올리거나 새 외부 이미지를 쓰려면 `restrict-image-registries.yaml`의 `allowedImages`를 같은 PR에서 바꾼다.
 - 일시 예외는 `PolicyException`(policies.kyverno.io)으로 대상·기한을 좁혀 PR로 올린다. 지금은 예외가 없다.
