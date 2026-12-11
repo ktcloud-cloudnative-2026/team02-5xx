@@ -132,7 +132,7 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
 ### 3-1. 형식: Spring Boot 내장 ECS JSON — 현재 적용과 한계
 
 - 로그는 표준 출력(stdout)에 **한 줄에 JSON 하나**로 쓴다. 파일에 쓰지 않는다(Alloy가 수집).
-- 현재 K8s Auth·Cooking·Menu·Order·Inventory는 Spring Boot 내장 **ECS**를 사용한다(#325·#190·#392·#274·#460). Payment는 현재 기본 텍스트 로그다. 공통 형식 목표와 적용 완료 범위를 구분한다.
+- 현재 K8s Auth·Cooking·Menu·Order·Inventory·Payment는 Spring Boot 내장 **ECS**를 사용한다(#325·#190·#392·#274·#460·#631). 매니페스트 설정과 환경별 반영 여부는 구분한다.
 - **K8s에서만 켠다.** 로컬 개발은 사람이 읽기 쉬운 기존 텍스트 로그를 그대로 쓴다. 그래서 `application.yml`이 아니라 배포 매니페스트(base Deployment)의 환경 변수로 넣는다.
   ```yaml
   env:
@@ -204,6 +204,19 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
 ### 3-5. 요청 ID가 없는 로그
 
 - RabbitMQ 리스너·스케줄러 로그는 HTTP 요청이 아니라 요청 ID가 없다. 이때는 `orderId`·`eventId`로 이어 본다. 전달 규칙은 5절.
+
+### 3-6. 로그 ↔ Trace 이동 (#631)
+
+Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 연결한다. Loki 라벨은 늘리지 않는다.
+
+| 방향 | 방법 |
+| --- | --- |
+| 로그 → Trace | Explore(Loki)에서 로그 한 줄을 펼치고 `traceId` 옆의 **Trace 보기** |
+| Trace → 로그 | Explore(Tempo)에서 span을 펼치고 **Logs for this span**. `namespace="peakorder"` 로그에서 같은 `traceId`를 앞뒤 5분 범위로 찾는다 |
+
+- 상태 점검·주기 작업의 span은 내보내지 않으므로, 스케줄러 로그의 `traceId`는 Tempo에 없을 수 있다.
+- 추적 전송이 꺼진 환경에서도 로그에는 `traceId`가 남지만 Trace는 조회되지 않는다.
+- monitoring은 수동 Sync라 병합만으로는 반영되지 않는다.
 
 ## 4. 알림 기준
 
