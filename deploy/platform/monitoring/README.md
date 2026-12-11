@@ -120,10 +120,19 @@ helm template monitoring prometheus-community/kube-prometheus-stack --version 93
 | `PeakorderContainerRestartingRepeatedly` (4-2 4번, #339) | `increase(kube_pod_container_status_restarts_total{namespace="peakorder"}[15m]) >= 3` | — (15분 집계 구간) | warning | [CrashLoopBackOff](../../../docs/runbook.md#crashloopbackoff) |
 | `PeakorderDeploymentNoAvailablePods` (4-2 7번, #339) | `kube_deployment_status_replicas_available{namespace="peakorder"} == 0 and on (namespace, deployment) kube_deployment_spec_replicas{namespace="peakorder"} > 0` | 1분 | critical | [공통 확인 순서](../../../docs/runbook.md#공통-확인-순서) |
 
-- 알림 채널(#138)이 정해지기 전까지는 Prometheus Alerts·Alertmanager 화면에서만 확인한다.
+- 이 규칙들(라벨 `team: team02`)만 Discord로 보낸다(아래 "알림 채널"). 차트 기본 규칙은 지금처럼 Prometheus Alerts·Alertmanager 화면에서만 확인한다.
 - `OrderOutboxPending`·`OrderCancelFollowUpManualRequired`는 Order ServiceMonitor(#309)로 수집한다. Sync 전에는 값이 없어 울리지 않는다(Inactive). 6번은 Order 담당 의견(#292 리뷰)에 따라 `outbox-pending` 그룹에 함께 둔다(PrometheusRule 리소스 수는 그대로).
 - Outbox 알림은 DB 조회 실패로 지표 값이 NaN이면 울리지 않는다(`docs/observability.md` 4-2 감시 한계).
 - 2·4·7번(`service-health` 그룹)은 차트 기본 규칙 `TargetDown`(10분, warning)·`KubePodCrashLooping`(상태 15분)·`KubeDeploymentReplicasMismatch`(15분)와 겹친다. 기본 규칙은 그대로 두고 peakorder만 더 빠르게(critical) 본다. 같은 사고에 둘 다 울릴 수 있다. 2번은 수집 대상(현재 Cooking·Order·RabbitMQ)만, 7번은 peakorder의 모든 Deployment를 본다.
+
+### 알림 채널 (Discord, #630)
+
+- Alertmanager가 라벨 `team: team02`인 알림만 Discord로 보낸다. 차트 기본 규칙(`Watchdog` 포함)은 receiver `null`로 보내 버린다.
+- 묶음: `alertname`·`namespace`별, 처음 30초 대기, 묶음이 바뀌면 5분 뒤, 같은 알림은 4시간마다 다시 보낸다. 해제(RESOLVED)도 보낸다.
+- 메시지: 제목 `[FIRING n건] 규칙 이름 (심각도)`, 본문은 알림마다 요약·대상(namespace / job·deployment)·시작 시각(KST)·런북 링크.
+- **webhook URL은 비밀값이다.** Git·PR·문서·채팅·셸 기록에 남기지 않는다. dev에 직접 만든 Secret `alertmanager-discord`(키 `webhook-url`)를 Operator가 `/etc/alertmanager/secrets/alertmanager-discord/`에 마운트하고, Alertmanager가 파일로 읽는다(`webhook_url_file`).
+- **Secret이 없으면 Alertmanager Pod가 뜨지 않을 수 있다(확인 필요).** 그래서 dev 순서는 채널·webhook 생성 → Secret 생성 → Sync다.
+- Local은 Secret이 없다. `local/monitoring/values.yaml`에서 마운트(`secrets: []`)와 Discord route를 뺀다.
 
 ## dev 적용 (병합 후)
 
@@ -140,6 +149,16 @@ helm template monitoring prometheus-community/kube-prometheus-stack --version 93
    kubectl -n monitoring get secret grafana-admin              # DATA 2 확인(값은 출력하지 않음)
    ```
    비밀번호는 팀 비공개 채널에서 관리하고 문서·댓글·로그에 남기지 않는다.
+
+   2-1. Discord webhook Secret 생성(#630). 채널 webhook을 먼저 만든다. URL을 명령 인수나 셸 기록에 남기지 않는다.
+   ```bash
+   read -rsp 'Discord webhook URL: ' DC_URL; echo
+   kubectl -n monitoring create secret generic alertmanager-discord \
+     --from-file=webhook-url=<(printf '%s' "$DC_URL")
+   unset DC_URL
+   kubectl -n monitoring get secret alertmanager-discord        # DATA 1 확인(값은 출력하지 않음)
+   ```
+   이미 등록된 `monitoring-dev`에 #630을 반영할 때도 이 Secret을 먼저 만들고 나서 Sync한다.
 3. AppProject → Application 순서로 검증 후 등록
    ```bash
    REV='<병합 커밋 전체 SHA>'
@@ -161,6 +180,13 @@ kubectl -n monitoring port-forward --address 127.0.0.1 svc/monitoring-kube-prome
 #   → http://127.0.0.1:9090/targets : 기본 대상 UP
 kubectl -n monitoring port-forward --address 127.0.0.1 svc/monitoring-grafana 3000:80
 #   → http://127.0.0.1:3000 : grafana-admin Secret 계정으로 로그인, Prometheus 데이터 소스·기본 대시보드
+
+# Discord 알림(#630): 시험 알림을 하나 넣어 채널에 오는지 본다(확인 필요: Pod 이름·amtool 포함 여부)
+kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
+  amtool alert add --alertmanager.url=http://127.0.0.1:9093 \
+  alertname=DiscordTest team=team02 severity=warning namespace=monitoring \
+  --annotation=summary='Discord 연결 시험'
+#   → 30초쯤 뒤 채널에 [FIRING 1건] DiscordTest (warning). 시험 알림은 기본 5분 뒤 해제되고 RESOLVED가 온다(확인 필요).
 ```
 
 화면은 외부에 노출하지 않는다(HTTPRoute 없음). 내 PC에서 볼 때는 Argo CD와 같은 방식으로 SSH 터널을 연다.
@@ -169,7 +195,7 @@ kubectl -n monitoring port-forward --address 127.0.0.1 svc/monitoring-grafana 30
 
 - **CRD 10개(`*.monitoring.coreos.com`)는 차트 `crds/`의 고정 파일이라 `app`·`team` 라벨을 붙일 수 없다.** CLAUDE.md 8절 공통 라벨의 **예외로 승인됐다** — [예외 승인 기록(이은제 님, #176, 11/23)](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/176#issuecomment-7088798001). 범위는 차트 93.2.2의 이 CRD 10개에 한정하며, 차트 버전을 바꾸거나 CRD가 추가·변경되면 다시 확인한다. 다른 리소스·Pod에는 `app`·`team` 규칙을 그대로 적용한다. (CRD는 클러스터 공용 리소스 종류 정의라 특정 팀 리소스가 아니다.)
 - `local-path` 저장소는 Pod가 처음 뜬 노드에 고정되고 확장할 수 없다. 그 노드에 문제가 생기면 지표가 사라질 수 있다(dev 한정 감수).
-- 알림 채널(#138 결정 요청)이 정해지기 전까지 Alertmanager는 기본 설정이며, 알림은 화면에서만 확인한다.
+- Discord로는 팀 규칙만 보낸다. 차트 기본 규칙(TargetDown·KubePodCrashLooping 등)은 화면에서만 확인한다. 채널은 하나이고 심각도별 분리나 멘션은 없다.
 - etcd·scheduler·controller-manager·kube-proxy·CoreDNS는 수집하지 않는다.
 
 ## 후속
