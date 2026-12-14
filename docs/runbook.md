@@ -183,7 +183,7 @@ sudo -u postgres psql -d cooking_dev -c "SELECT event_type, count(*), min(create
 | --- | --- | --- |
 | `TempoDown` | Tempo가 응답하지 않음 | `tempo-0` 상태·Events, PVC, 노드 |
 | `AlloyDown` | Alloy가 없거나 일부 노드에서 준비 안 됨(로그 수집도 영향) | DaemonSet `alloy`, 해당 노드 |
-| `TraceExportStuck` | Alloy 대기열이 2분 넘게 비지 않음 | Tempo 상태, Alloy 로그의 전송 오류 |
+| `TraceExportStuck` | Alloy 대기열이 비지 않고 전송도 없는 상태가 2분 넘게 이어짐 | Tempo 상태, Alloy 로그의 전송 오류 |
 | `TraceSpansDropped` | 최근 10분 안에 버렸거나 받지 않은 span이 있음 | Alloy 로그, Alloy 메모리(memory_limiter) |
 
 ```bash

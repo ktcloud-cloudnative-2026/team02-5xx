@@ -68,9 +68,11 @@ additionalPrometheusRulesMap:
               summary: Alloy가 멈춰 로그와 Trace 수집이 끊겼습니다
               description: 전부 또는 일부 노드의 Alloy가 준비되지 않았습니다. 런북 분산 추적 절차로 DaemonSet 상태를 확인하세요.
               runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
-          # 전송이 막힘: 보낼 Trace가 대기열에 남는다. 대기 시간은 Alloy 재시도(기본 최대 5분)보다 짧아야 울린다(Local에서 5m은 안 울림).
+          # 전송이 막힘: 보낼 Trace가 대기열에 남는데 최근 1분간 보낸 것이 없다(부하 중 대기열이 늘 조금 차 있는 것은 제외). 대기 시간은 Alloy 재시도(기본 최대 5분)보다 짧아야 울린다(Local에서 5m은 안 울림).
           - alert: TraceExportStuck
-            expr: 'max by (pod) (otelcol_exporter_queue_size{data_type="traces"}) > 0'
+            expr: |-
+              max by (pod) (otelcol_exporter_queue_size{data_type="traces"}) > 0
+              unless on (pod) sum by (pod) (rate(otelcol_exporter_sent_spans_total[1m])) > 0
             for: 2m
             labels:
               severity: warning

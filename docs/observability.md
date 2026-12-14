@@ -243,7 +243,7 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 7   | `kube_deployment_status_replicas_available{namespace="peakorder"} == 0 and on (namespace, deployment) kube_deployment_spec_replicas{namespace="peakorder"} > 0` | 1분                         | critical | 서비스 Pod가 하나도 없음(수집 대상 자체가 사라짐 — 2번이 못 잡는 경우) | **구현 (#339)** — 규칙 `PeakorderDeploymentNoAvailablePods`(`service-health` 그룹). kube-state-metrics 방식, 일부러 0개로 줄인 Deployment는 제외                               | [runbook 공통 확인 순서](runbook.md#공통-확인-순서)       |
 | 8 | `absent(up{job="tempo"} == 1)` | 5분 | warning | Trace를 저장·조회할 수 없음 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
 | 9 | `absent(up{job="monitoring/alloy"} == 1)` 또는 Alloy DaemonSet 미준비 Pod > 0 | 5분 | warning | 로그·Trace 수집 중단 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
-| 10 | `otelcol_exporter_queue_size{data_type="traces"} > 0` | 2분 | warning | Alloy가 Trace를 Tempo로 보내지 못함 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 10 | `otelcol_exporter_queue_size{data_type="traces"} > 0`이고 최근 1분간 전송 0 | 2분 | warning | Alloy가 Trace를 Tempo로 보내지 못함 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
 | 11 | 최근 10분 안에 전송 실패·대기열 거절·수신 거절 span 발생 | — | warning | Trace 일부가 버려짐 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
 
 - 알림 전달: 위 규칙(라벨 `team: team02`)은 Alertmanager가 Discord 채널로 보낸다(#630, `deploy/platform/monitoring/README.md` "알림 채널"). Prod는 미적용이다.
