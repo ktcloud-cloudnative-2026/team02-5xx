@@ -3,6 +3,8 @@ kind: Kustomization
 resources:
   - ../../base
   - hpa.yaml
+components:
+  - ../../../../components/tracing
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/payment
     newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
