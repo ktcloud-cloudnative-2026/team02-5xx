@@ -59,7 +59,36 @@ kubectl --context kind-peakorder-local delete -k deploy/platform/local/mesh-poli
 
 ## dev 적용
 
-dev는 Git PR → Argo CD로만 반영한다. 진입점은 `deploy/platform/dev/mesh-policies`이고, Argo CD Application은 별도 Issue에서 추가한다.
+dev는 Git PR → Argo CD로만 반영한다. Application `mesh-policies-dev`(`deploy/argocd/dev/mesh-policies.yaml`, #628)가 진입점 `deploy/platform/dev/mesh-policies`를 `peakorder-dev` AppProject로 배포한다. 수동 Sync다.
+
+선행: Istio CRD. `istio-base-dev` → `istio-cni-dev` → `istiod-dev`(`deploy/platform/istio/README.md` dev 설치)가 Synced·Healthy인 뒤에 Sync한다. CRD가 없으면 Sync가 실패한다.
+
+선행 2: `peakorder-dev` AppProject(수동 적용)에 PeerAuthentication·AuthorizationPolicy 허용(#521)이 반영돼 있어야 한다. 없으면 Sync가 "not permitted"로 실패한다. 아래가 두 줄 나와야 한다.
+
+```bash
+kubectl -n argocd get appproject peakorder-dev -o jsonpath='{range .spec.namespaceResourceWhitelist[*]}{.group}/{.kind}{"\n"}{end}' | grep -E 'security.istio.io/(PeerAuthentication|AuthorizationPolicy)'
+```
+
+등록(`t2-dev-cp`에서, 승인·병합된 커밋 기준):
+
+```bash
+hostname
+kubectl config current-context
+GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
+GITOPS_RAW_ROOT="https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${GITOPS_REVISION}/deploy/argocd/dev"
+kubectl apply --dry-run=server -f "${GITOPS_RAW_ROOT}/mesh-policies.yaml"
+kubectl apply -f "${GITOPS_RAW_ROOT}/mesh-policies.yaml"
+```
+
+Sync 후 확인:
+
+```bash
+kubectl -n peakorder get peerauthentication,authorizationpolicy -l app=mesh-policies
+```
+
+- 기대값: PeerAuthentication 1개(PERMISSIVE), AuthorizationPolicy 6개(모두 `istio.io/dry-run: "true"`)
+- 편입 전이라 앱 Pod는 재시작되지 않고 동작도 그대로다.
+- 제거: Argo CD UI에서 Application 삭제 시 Foreground 또는 Background(관리 리소스 함께 삭제)를 고른다(CLI는 `argocd app delete mesh-policies-dev --cascade`). Non-cascading을 고르거나 `kubectl delete application`으로 지우면 Application에 finalizer(`resources-finalizer.argocd.argoproj.io`)가 없어 정책 리소스는 남는다(Argo CD 문서 App Deletion). 남은 정책은 `kubectl -n peakorder delete peerauthentication,authorizationpolicy -l app=mesh-policies`로 지운다. 편입 뒤에 지우면 인가 기록과 mTLS 설정이 사라진다.
 
 ## 차단 켜기 (STRICT·dry-run 해제)
 
