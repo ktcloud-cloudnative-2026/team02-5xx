@@ -175,6 +175,28 @@ sudo -u postgres psql -d cooking_dev -c "SELECT event_type, count(*), min(create
 - **`status`를 직접 `SENT`로 바꾸거나 행을 지우지 않는다.** 이벤트가 사라져 주문이 완료되지 않거나 전표가 생기지 않는다.
 - 알림 5번 지표(`cooking_outbox_pending` 등)는 아직 구현 전이다. 그 전까지는 위 SQL과 로그로 확인한다.
 
+### Tracing
+
+분산 추적 수집 경로는 `백엔드 → Alloy(DaemonSet) → Tempo → Grafana`이고 모두 `monitoring` namespace에 있다. 이 경로가 끊겨도 **업무 요청은 정상 처리**된다. 그동안의 Trace는 유실될 수 있다.
+
+| 알림 | 뜻 | 먼저 볼 것 |
+| --- | --- | --- |
+| `TempoDown` | Tempo가 응답하지 않음 | `tempo-0` 상태·Events, PVC, 노드 |
+| `AlloyDown` | Alloy가 없거나 일부 노드에서 준비 안 됨(로그 수집도 영향) | DaemonSet `alloy`, 해당 노드 |
+| `TraceExportStuck` | Alloy 대기열이 비지 않고 전송도 없는 상태가 2분 넘게 이어짐 | Tempo 상태, Alloy 로그의 전송 오류 |
+| `TraceSpansDropped` | 최근 10분 안에 버렸거나 받지 않은 span이 있음 | Alloy 로그, Alloy 메모리(memory_limiter) |
+
+```bash
+kubectl -n monitoring get pods -o wide | grep -E 'alloy|tempo'
+kubectl -n monitoring describe pod tempo-0 | tail -20
+kubectl -n monitoring logs ds/alloy -c alloy --since=15m | grep -iE 'error|drop|refus' | tail -20
+kubectl -n monitoring logs tempo-0 --since=15m | grep -iE 'level=(warn|error)' | tail -20
+```
+
+- 원인을 해결하면 `TempoDown`·`AlloyDown`·`TraceExportStuck`은 저절로 해제된다. `TraceSpansDropped`는 마지막 실패 후 약 10분 뒤 해제된다.
+- 버려진 Trace는 되살릴 수 없다. 같은 시간의 흐름은 Loki 로그로 확인한다.
+- Alloy·Tempo를 설치하지 않은 환경에서는 `AlloyDown`·`TempoDown`이 울린 상태로 남는다.
+
 ## PostgreSQL (t2-db)
 
 ### 구성

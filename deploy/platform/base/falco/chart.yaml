@@ -4,7 +4,8 @@
 # Chart: falco 9.2.2; appVersion: 0.45.2
 # Chart archive SHA256: b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d
 # Renderer: Helm v4.3.1; releaseName: falco; namespace: falco; kubeVersion: 1.37.0
-# Values: values.yaml; no extra values, API versions, or --set overrides
+# Values: values.yaml; rules/peakorder-rules.yaml via --set-file customRules.peakorder-rules\.yaml
+# No extra values files, API versions, or other --set overrides.
 # Common labels and access restrictions are applied by kustomization.yaml.
 # Normalization: UTF-8 without BOM, LF newlines, trailing whitespace removed.
 ---
@@ -153,6 +154,7 @@ data:
     rule_matching: all
     rules_files:
     - /etc/falco/falco_rules.yaml
+    - /etc/falco/rules.d/peakorder-rules.yaml
     stdout_output:
       enabled: true
     syscall_event_drops:
@@ -218,6 +220,253 @@ data:
       url: https://falcosecurity.github.io/falcoctl/index.yaml
 
 ---
+# Source: falco/templates/rules-configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-rules
+  namespace: falco
+  labels:
+    helm.sh/chart: falco-9.2.2
+    app.kubernetes.io/name: falco
+    app.kubernetes.io/instance: falco
+    app.kubernetes.io/version: "0.45.2"
+    app.kubernetes.io/managed-by: Helm
+data:
+  peakorder-rules.yaml: |-
+    # SPDX-License-Identifier: Apache-2.0
+    # Copyright (C) 2025 The Falco Authors (adapted upstream conditions).
+    # License: https://www.apache.org/licenses/LICENSE-2.0
+    # Peak Order additions for Falco 0.45.2, after falco-rules:5.2.0.
+    # Sources: https://github.com/falcosecurity/rules/tree/falco-rules-5.2.0/rules
+    # The unshare condition is adapted from the incubating rule by The Falco Authors.
+    # Do not load the entire incubating ruleset or override Stable macros/rules.
+    # New priorities other than Non-TTY NOTICE / denied WARNING / write-open ERROR
+    # are review proposals, documented in deploy/local/README.md (#652).
+
+    - macro: po_scope
+      condition: (container and k8s.ns.name=peakorder)
+
+    - macro: po_sensitive_fd
+      condition: >
+        (sensitive_files or fd.name startswith /etc/sudoers.d/ or fd.name startswith /etc/pam.d/)
+
+    - macro: po_sensitive_path
+      condition: >
+        (po_sensitive_fd or fs.path.name in (sensitive_file_names) or
+         fs.path.name in (/etc/sudoers.d, /etc/pam.d) or
+         fs.path.name startswith /etc/sudoers.d/ or fs.path.name startswith /etc/pam.d/)
+
+    # fs.path.* only exposes successful filesystem operations in libs 0.26.1.
+    # Failed opens instead use fd.name when available and the syscall name argument.
+    - macro: po_sensitive_failed_open
+      condition: >
+        (po_sensitive_fd or evt.arg.name in (sensitive_file_names) or
+         evt.arg.name startswith /etc/sudoers.d/ or evt.arg.name startswith /etc/pam.d/)
+
+    - macro: po_sensitive_rename_source
+      condition: >
+        ((evt.type!=renameat and (fs.path.source in (sensitive_file_names) or
+         fs.path.source in (/etc/sudoers.d, /etc/pam.d) or
+         fs.path.source startswith /etc/sudoers.d/ or fs.path.source startswith /etc/pam.d/)) or
+         (evt.type=renameat and (evt.abspath.src in (sensitive_file_names) or
+          evt.abspath.src in (/etc/sudoers.d, /etc/pam.d) or
+          evt.abspath.src startswith /etc/sudoers.d/ or evt.abspath.src startswith /etc/pam.d/)))
+
+    - macro: po_sensitive_rename_target
+      condition: >
+        ((evt.type!=renameat and (fs.path.target in (sensitive_file_names) or
+         fs.path.target in (/etc/sudoers.d, /etc/pam.d) or
+         fs.path.target startswith /etc/sudoers.d/ or fs.path.target startswith /etc/pam.d/)) or
+         (evt.type=renameat and (evt.abspath.dst in (sensitive_file_names) or
+          evt.abspath.dst in (/etc/sudoers.d, /etc/pam.d) or
+          evt.abspath.dst startswith /etc/sudoers.d/ or evt.abspath.dst startswith /etc/pam.d/)))
+
+    - macro: po_uid_request
+      condition: (evt.type in (setuid, setreuid, setresuid))
+
+    # Do not trust comm alone. This is a fail-closed runtime-init heuristic:
+    # stage name + executable identity + a containerd-shim executable ancestor.
+    # Missing identity/ancestry does not qualify. No failed UID request is exempted.
+    - macro: po_runc_init_identity
+      condition: >
+        (proc.name in (runc:[1:CHILD], runc:[2:INIT]) and
+         proc.exepath in ("memfd:runc_cloned:/proc/self/exe", /usr/bin/runc, /usr/sbin/runc, /usr/local/sbin/runc) and
+         proc.aexepath in (/usr/bin/containerd-shim-runc-v2, /usr/local/bin/containerd-shim-runc-v2))
+
+    # Stable 5.2.0 open_read requires fd.typechar='f'. Match only directory
+    # descriptors for the two exact roots, independently of regular file reads.
+    - macro: po_sensitive_directory_open
+      condition: >
+        (evt.type in (open,openat,openat2) and evt.is_open_read=true and
+         fd.num>=0 and fd.type=directory and
+         fd.name in (/etc/sudoers.d, /etc/pam.d))
+
+    - macro: po_runtime_sensitive_directory_read
+      condition: >
+        (po_runc_init_identity and fd.type=directory and
+         fd.name in (/etc/sudoers.d, /etc/pam.d))
+
+    - macro: po_high_risk_effective_caps
+      condition: >
+        (thread.cap_effective contains CAP_SYS_ADMIN or
+         thread.cap_effective contains CAP_SYS_MODULE or
+         thread.cap_effective contains CAP_SYS_PTRACE or
+         thread.cap_effective contains CAP_SETUID or
+         thread.cap_effective contains CAP_SETGID or
+         thread.cap_effective contains CAP_SETPCAP or
+         thread.cap_effective contains CAP_DAC_OVERRIDE or
+         thread.cap_effective contains CAP_DAC_READ_SEARCH)
+
+    - rule: PeakOrder Non-TTY Shell
+      desc: Successful non-TTY shell exec, including child shells; not limited to container_entrypoint.
+      condition: po_scope and spawned_process and evt.rawres>=0 and shell_procs and proc.tty=0
+      output: >
+        PeakOrder non-TTY shell | evt_type=%evt.type result=%evt.res process=%proc.name parent=%proc.pname pid=%proc.pid uid=%user.uid tty=%proc.tty container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, shell, mitre_execution, T1059]
+
+    - rule: PeakOrder Nested TTY Shell
+      desc: Successful TTY shell exec outside container_entrypoint; supplements the Stable terminal shell rule.
+      condition: po_scope and spawned_process and evt.rawres>=0 and shell_procs and proc.tty!=0 and not container_entrypoint
+      output: >
+        PeakOrder nested TTY shell | evt_type=%evt.type result=%evt.res process=%proc.name parent=%proc.pname pid=%proc.pid uid=%user.uid tty=%proc.tty container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, shell, mitre_execution, T1059]
+
+    - rule: PeakOrder Sensitive File Opened For Reading
+      desc: Sensitive file opened with read access, including readers excluded by Stable rules; does not prove bytes were read.
+      condition: po_scope and open_read and po_sensitive_path and not po_runtime_sensitive_directory_read
+      output: >
+        PeakOrder sensitive file opened for reading | file=%fd.name fd_type=%fd.type path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: WARNING
+      tags: [peakorder, filesystem, mitre_credential_access, T1555]
+
+    - rule: PeakOrder Sensitive Directory Opened For Reading
+      desc: Successful read-open of an exact sensitive directory root without verified runtime ancestry.
+      condition: po_scope and po_sensitive_directory_open and not po_runc_init_identity
+      output: >
+        PeakOrder sensitive directory open | file=%fd.name fd_type=%fd.type path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: WARNING
+      tags: [peakorder, filesystem, mitre_credential_access, T1555]
+
+    - rule: PeakOrder Runtime Sensitive Directory Open
+      desc: Successful read-open of exact sensitive directory roots by identified runc init stages. Retain audit at NOTICE; not a blanket runc exception.
+      condition: po_scope and po_sensitive_directory_open and po_runc_init_identity
+      output: >
+        PeakOrder runtime sensitive directory open | file=%fd.name fd_type=%fd.type path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, filesystem, runtime_init]
+
+    - rule: PeakOrder Sensitive File Access Denied
+      desc: EACCES or EPERM from a sensitive-file open attempt; unresolved relative paths may not match.
+      condition: po_scope and evt.type in (open, openat, openat2) and evt.rawres in (-13, -1) and po_sensitive_failed_open
+      output: >
+        PeakOrder sensitive file open denied | file=%fd.name requested_path=%evt.arg.name evt_type=%evt.type result=%evt.res raw_result=%evt.rawres process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: WARNING
+      tags: [peakorder, filesystem, mitre_credential_access, T1555]
+
+    - rule: PeakOrder Sensitive File Opened For Writing
+      desc: Successful writable file open using Stable open_write; not proof of a write or a content change.
+      condition: po_scope and open_write and po_sensitive_path
+      output: >
+        PeakOrder sensitive file opened for writing | file=%fd.name path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: ERROR
+      tags: [peakorder, filesystem, mitre_defense_evasion, T1565]
+
+    - rule: PeakOrder Sensitive Path Removed
+      desc: Successful unlink/unlinkat/rmdir of a sensitive path; path coverage depends on available cwd/FD state.
+      condition: po_scope and evt.type in (unlink, unlinkat, rmdir) and evt.rawres=0 and po_sensitive_path
+      output: >
+        PeakOrder sensitive path removed | path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: ERROR
+      tags: [peakorder, filesystem, mitre_impact, T1485]
+
+    - rule: PeakOrder Sensitive Path Renamed
+      desc: Successful sensitive rename. For renameat only use evt.abspath.src/dst because libs 0.26.1 fs.path falls back to cwd rather than dirfd. No symlink/inode alias guarantee.
+      condition: po_scope and evt.type in (rename, renameat, renameat2) and evt.rawres=0 and (po_sensitive_rename_source or po_sensitive_rename_target)
+      output: >
+        PeakOrder sensitive path renamed | engine_source=%fs.path.source engine_target=%fs.path.target dirfd_source=%evt.abspath.src dirfd_target=%evt.abspath.dst raw_source=%fs.path.sourceraw raw_target=%fs.path.targetraw olddirfd=%evt.rawarg.olddirfd newdirfd=%evt.rawarg.newdirfd evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid vpid=%proc.vpid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: ERROR
+      tags: [peakorder, filesystem, mitre_defense_evasion, T1565]
+
+    - rule: PeakOrder Sensitive File Mode Set
+      desc: Successful chmod/fchmod/fchmodat on a sensitive path; not a before/after mode comparison.
+      condition: po_scope and evt.type in (chmod, fchmod, fchmodat) and evt.rawres=0 and po_sensitive_path
+      output: >
+        PeakOrder sensitive file permissions set | path=%fs.path.name mode=%evt.arg.mode evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: ERROR
+      tags: [peakorder, filesystem, mitre_defense_evasion, T1222]
+
+    - rule: PeakOrder Sensitive File Ownership Set
+      desc: Successful chown/lchown/fchown/fchownat request on a sensitive path; not a before/after owner comparison.
+      condition: po_scope and evt.type in (chown, lchown, fchown, fchownat) and evt.rawres=0 and po_sensitive_path
+      output: >
+        PeakOrder sensitive file ownership set | path=%fs.path.name requested_uid=%evt.arg.uid requested_gid=%evt.arg.gid evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: ERROR
+      tags: [peakorder, filesystem, mitre_defense_evasion, T1222]
+
+    - rule: PeakOrder UID Change Request
+      desc: Record setuid/setreuid/setresuid request and outcome, including no-op/drop requests; not proof of elevation.
+      condition: po_scope and po_uid_request
+      output: >
+        PeakOrder UID change request | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres requested_uid=%evt.arg.uid requested_ruid=%evt.arg.ruid requested_euid=%evt.arg.euid requested_suid=%evt.arg.suid raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, users, mitre_privilege_escalation, T1548]
+
+    - rule: PeakOrder UID Change Denied
+      desc: EACCES/EPERM on setuid/setreuid/setresuid, including but not limited to root requests. Raw UID literals cannot be compared by this pinned engine. No runtime exemption for denial.
+      condition: po_scope and po_uid_request and evt.rawres in (-13, -1)
+      output: >
+        PeakOrder UID change denied (target not restricted to root) | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: WARNING
+      tags: [peakorder, users, mitre_privilege_escalation, T1548]
+
+    - rule: PeakOrder Root UID State After Change
+      desc: Successful UID call with observed effective UID 0 outside identified runtime init. Not proof of a prior non-root state or detection of all root-valued ruid/suid requests.
+      condition: po_scope and po_uid_request and evt.rawres=0 and user.uid=0 and not po_runc_init_identity
+      output: >
+        PeakOrder root UID state after successful UID call | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: WARNING
+      tags: [peakorder, users, mitre_privilege_escalation, T1548]
+
+    - rule: PeakOrder Capability Change Request
+      desc: Audit capset and result only; reductions/repeated sets are not classified as actual elevation.
+      condition: po_scope and evt.type=capset
+      output: >
+        PeakOrder capability change call (requested bits unavailable) | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres event_post_effective=%evt.rawarg.cap_effective event_post_permitted=%evt.rawarg.cap_permitted event_post_inheritable=%evt.rawarg.cap_inheritable tracked_effective=%thread.cap_effective tracked_permitted=%thread.cap_permitted tracked_inheritable=%thread.cap_inheritable process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, capabilities, mitre_privilege_escalation, T1548]
+
+    - rule: PeakOrder High Risk Effective Capabilities After Capset
+      desc: Successful capset leaves high-risk effective capabilities. A risk-state signal, not proof that bits increased from the prior set.
+      condition: po_scope and evt.type=capset and evt.rawres=0 and po_high_risk_effective_caps
+      output: >
+        PeakOrder high-risk effective capability state after capset (not a delta) | evt_type=%evt.type result=%evt.res event_post_effective=%evt.rawarg.cap_effective event_post_permitted=%evt.rawarg.cap_permitted tracked_effective=%thread.cap_effective tracked_permitted=%thread.cap_permitted process=%proc.name pid=%proc.pid vpid=%proc.vpid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: ERROR
+      tags: [peakorder, capabilities, mitre_privilege_escalation, T1548]
+
+    - rule: PeakOrder User Or Mount Namespace Unshare Request
+      desc: Selected incubating unshare logic scoped to peakorder and user/mount flags; legitimate sandboxing is possible, not proof of host escape.
+      condition: >
+        po_scope and evt.type=unshare and
+        (evt.arg.flags contains CLONE_NEWUSER or evt.arg.flags contains CLONE_NEWNS)
+      output: >
+        PeakOrder user or mount namespace request | flags=%evt.arg.flags result=%evt.res raw_result=%evt.rawres effective=%thread.cap_effective process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, namespace, maturity_incubating, mitre_privilege_escalation, T1611]
+
+    - rule: PeakOrder User Or Mount Namespace Setns Request
+      desc: Audit setns user/mount or unspecified type, with result. Unspecified type and legitimate uses require review; no host-target inference.
+      condition: >
+        po_scope and evt.type=setns and
+        (evt.arg.nstype contains CLONE_NEWUSER or evt.arg.nstype contains CLONE_NEWNS or evt.rawarg.nstype=0)
+      output: >
+        PeakOrder namespace entry request | nstype=%evt.arg.nstype fd=%evt.arg.fd result=%evt.res raw_result=%evt.rawres process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: NOTICE
+      tags: [peakorder, namespace, mitre_privilege_escalation, T1611]
+
+---
 # Source: falco/templates/daemonset.yaml
 apiVersion: apps/v1
 kind: DaemonSet
@@ -246,8 +495,8 @@ spec:
         app: falco
         team: team02
       annotations:
-        checksum/config: 95cff2642b2f4ade7988cf9d876482cb956e2fdf09a40651ac702b56870dbaeb
-        checksum/rules: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        checksum/config: b5f9bbb5fb133d7dbc63ad95f5f95650bfc5296f90667d4d8d9942684fe99323
+        checksum/rules: 4dc191f8adde5ab519c375a27495109f117d07ddb06046ad64e5808df4a47828
         checksum/certs: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         container.apparmor.security.beta.kubernetes.io/falco: unconfined
     spec:
@@ -350,6 +599,8 @@ spec:
             - mountPath: /etc/falco/falco.yaml
               name: falco-yaml
               subPath: falco.yaml
+            - mountPath: /etc/falco/rules.d
+              name: rules-volume
       initContainers:
         - name: falcoctl-artifact-install
           image: docker.io/falcosecurity/falcoctl:0.14.3
@@ -419,5 +670,8 @@ spec:
             items:
             - key: falco.yaml
               path: falco.yaml
+        - name: rules-volume
+          configMap:
+            name: falco-rules
   updateStrategy:
     type: RollingUpdate
