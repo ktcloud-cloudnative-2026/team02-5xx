@@ -35,6 +35,10 @@ const object = (kind, name, spec = {}, namespace = "peakorder") => ({
   metadata: { name, ...(namespace ? { namespace } : {}) },
   spec,
 });
+const pdb = (name, namespace) => ({
+  ...object("PodDisruptionBudget", name, { maxUnavailable: 1 }, namespace),
+  apiVersion: "policy/v1",
+});
 const deployment = (name, tag = "new") =>
   object("Deployment", `${name}-service`, {
     replicas: 1,
@@ -342,6 +346,19 @@ test("ServiceAccount는 peakorder의 등록된 서비스 이름만 허용한다 
     );
 });
 
+test("PDB는 peakorder의 등록된 서비스 이름만 허용한다 (#632)", () => {
+  const names = ["auth-service", "web-frontend"];
+  for (const name of names)
+    assert.doesNotThrow(() => validateResource(pdb(name), names));
+  for (const name of ["default", "auth-service-pdb", "unregistered-service"])
+    assert.throws(() => validateResource(pdb(name), names), /자동 적용 범위 밖/);
+  for (const namespace of ["default", "prod", "envoy-gateway-system", null])
+    assert.throws(
+      () => validateResource(pdb(names[0], namespace), names),
+      /자동 적용 범위 밖/,
+    );
+});
+
 test("EnvoyProxy는 envoy-gateway-system의 peakorder-proxy만 허용한다 (#650)", () => {
   const names = ["auth-service", "other-proxy"];
   const proxy = (name, namespace) => ({
@@ -479,10 +496,11 @@ test("모든 이미지를 먼저 준비하고 변경 앱만 하나씩 적용·ro
   assert.match(operations[6].input, /menu-service/);
 });
 
-test("ServiceAccount·EnvoyProxy를 먼저 적용하고 Deployment는 순차 배포한다", (t) => {
+test("ServiceAccount·PDB·EnvoyProxy를 먼저 적용하고 Deployment는 순차 배포한다", (t) => {
   const f = fixture(t);
   for (const name of ["auth", "menu"]) {
     f.apps.push(object("ServiceAccount", `${name}-service`));
+    f.apps.push(pdb(`${name}-service`));
     const app = f.apps.find(
       (resource) =>
         resource.kind === "Deployment" &&
@@ -510,7 +528,9 @@ test("ServiceAccount·EnvoyProxy를 먼저 적용하고 Deployment는 순차 배
     }),
     [
       "ServiceAccount/auth-service",
+      "PodDisruptionBudget/auth-service",
       "ServiceAccount/menu-service",
+      "PodDisruptionBudget/menu-service",
       "EnvoyProxy/peakorder-proxy",
       "Deployment/auth-service",
       "deployment/auth-service",

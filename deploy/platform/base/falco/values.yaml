@@ -1,0 +1,129 @@
+# #575: falcosecurity/falco 9.2.2 / Falco 0.45.2.
+# chart.yaml 생성 원본. 공통 Kustomize 패치는 렌더 결과에 별도로 적용한다.
+image:
+  tag: "0.45.2"
+
+controller:
+  kind: daemonset
+  labels:
+    app: falco
+    team: team02
+podLabels:
+  app: falco
+  team: team02
+
+nodeSelector:
+  kubernetes.io/os: linux
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+            - key: node-role.kubernetes.io/master
+              operator: DoesNotExist
+tolerations: []
+
+driver:
+  enabled: true
+  kind: modern_ebpf
+  modernEbpf:
+    leastPrivileged: true
+  # modern_ebpf는 loader를 실행하지 않는다. false로 바꾸면 차트가
+  # Falco 본체에 /boot, /usr, /lib/modules를 마운트하므로 기본값을 유지한다.
+  loader:
+    enabled: true
+
+# 이 값을 지정하면 차트의 자동 securityContext 전체를 대체한다.
+# 차트가 명시한 4개만 남기며 SYS_ADMIN과 기본 Linux capability는 부여하지 않는다.
+containerSecurityContext:
+  privileged: false
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+    add: [BPF, SYS_RESOURCE, PERFMON, SYS_PTRACE]
+
+collectors:
+  enabled: true
+  kubernetes:
+    enabled: false
+  containerEngine:
+    enabled: true
+    pluginRef: ghcr.io/falcosecurity/plugins/plugin/container:0.7.6
+    engines:
+      docker:
+        enabled: false
+      podman:
+        enabled: false
+      containerd:
+        enabled: false
+      cri:
+        enabled: true
+        sockets: [/run/containerd/containerd.sock]
+      lxc:
+        enabled: false
+      libvirt_lxc:
+        enabled: false
+      bpm:
+        enabled: false
+
+# API 메타데이터 수집·auto driver 선택을 쓰지 않아 API 권한이 불필요하다.
+rbac:
+  create: false
+scc:
+  create: false
+
+falcoctl:
+  artifact:
+    install:
+      enabled: true
+      securityContext:
+        privileged: false
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+        seccompProfile:
+          type: RuntimeDefault
+    follow:
+      enabled: false
+  config:
+    artifact:
+      install:
+        refs: [falco-rules:5.2.0]
+      follow:
+        refs: []
+
+customRules: {}
+falcosidekick:
+  enabled: false
+responseActions:
+  enabled: false
+metrics:
+  enabled: false
+  service:
+    create: false
+serviceMonitor:
+  create: false
+grafana:
+  dashboards:
+    enabled: false
+
+falco:
+  rule_matching: all
+  json_output: true
+  stdout_output:
+    enabled: true
+  syslog_output:
+    enabled: false
+  # 이전 Helm release의 사용자 정의 규칙은 로드하지 않는다.
+  rules_files: [/etc/falco/falco_rules.yaml]
+
+# 차트 기본 자원값. 실측한 최소/권장값이 아니며 설치 후 재평가한다.
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1024Mi

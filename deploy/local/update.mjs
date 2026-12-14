@@ -267,16 +267,17 @@ export function validateCluster(run) {
 
 export function validateResource(resource, names) {
   const { kind, apiVersion, metadata } = resource;
+  const serviceResource = [
+    "Deployment",
+    "Service",
+    "ServiceAccount",
+    "PodDisruptionBudget",
+  ].includes(kind);
   const app =
     metadata?.namespace === "peakorder" &&
-    [
-      "Deployment",
-      "Service",
-      "ServiceAccount",
-      "ConfigMap",
-      "HTTPRoute",
-      "SecurityPolicy",
-    ].includes(kind);
+    (serviceResource
+      ? names.includes(metadata.name)
+      : ["ConfigMap", "HTTPRoute", "SecurityPolicy"].includes(kind));
   const policy =
     kind === "NetworkPolicy" && metadata?.namespace === "peakorder";
   const gateway =
@@ -293,9 +294,7 @@ export function validateResource(resource, names) {
     !/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9]+)?$/.test(apiVersion ?? "") ||
     !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(metadata?.name ?? "") ||
     metadata.generateName ||
-    !(app || policy || gateway) ||
-    (["Deployment", "Service", "ServiceAccount"].includes(kind) &&
-      !names.includes(metadata.name))
+    !(app || policy || gateway)
   )
     throw new Error(
       `자동 적용 범위 밖의 리소스: ${kind ?? "unknown"}/${metadata?.name ?? "unknown"}. Secret·DB·PVC·플랫폼은 별도 절차를 사용하세요.`,
