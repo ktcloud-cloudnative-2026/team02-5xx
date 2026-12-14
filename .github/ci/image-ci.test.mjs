@@ -877,6 +877,10 @@ test("워크플로의 이미지 작업·최종 판정은 Trivy 검사를 필수�
       job,
       /key: trivy-db-\$\{\{ steps\.workspace\.outputs\.day \}\}/,
     );
+    // Issue #603: root가 만든 fanal(0700)은 runner가 읽지 못해 저장이 실패하므로 DB 디렉터리만 캐시한다.
+    assert.match(job, /\$\{\{ runner\.temp \}\}\/trivy-cache\/db\n/);
+    assert.match(job, /\$\{\{ runner\.temp \}\}\/trivy-cache\/java-db\n/);
+    assert.doesNotMatch(job, /path: \$\{\{ runner\.temp \}\}\/trivy-cache\n/);
     assert.ok(
       job.indexOf("Restore Trivy vulnerability DB cache") <
         job.indexOf("image-ci.mjs check"),
