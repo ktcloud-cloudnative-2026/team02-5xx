@@ -767,7 +767,22 @@ Falco 실행 리소스와 Pod 템플릿이 동일하므로 이번 구조 변경�
 | values 비교 | PASS, falco.rule_matching 추가 외 설정값 동일 |
 | `git diff --check` | PASS |
 
-checksum/config는 `2fa2895a96265c38ca1d7577474ac7f34e82056d970742e13c40e7f53580e89b`에서 `56be6accb1b04bb4e2ebaa4c350dda5d7ed24865fe15f751ad1c20e5cdda920d`로 바뀌었다. 향후 적용하면 이 Pod template 변경에 따른 롤링이 예상되지만 이번에는 클러스터에 적용하지 않았다. 같은 이벤트의 다중 규칙 매칭으로 출력량·평가 비용이 달라질 수 있으므로 이전 실제 탐지 건수와 자원 실측을 all 설정의 검증 결과로 간주하지 않는다. all 적용 후 실제 탐지·성능 영향은 미검증이며 기존 기록은 보존한다. Commit·Push·PR 수정은 수행하지 않았다.
+checksum/config는 `2fa2895a96265c38ca1d7577474ac7f34e82056d970742e13c40e7f53580e89b`에서 `56be6accb1b04bb4e2ebaa4c350dda5d7ed24865fe15f751ad1c20e5cdda920d`로 바뀌었다. 이 정적 검증 당시에는 클러스터에 적용하지 않았다. 이후 all 실제 적용·대표 탐지는 아래 PR #584 검증 기록으로 보완한다. 같은 이벤트의 다중 규칙 매칭으로 출력량·평가 비용이 달라질 수 있으므로 2026-12-09 탐지 건수·자원 실측을 all 설정의 성능 검증 결과로 간주하지 않는다. 기존 정적 검증 기록은 보존한다.
+
+### PR #584의 all 실제 적용·대표 탐지 기록 (2026-12-11)
+
+출처는 [병합된 PR #584의 실제 검증 기록](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/584)이며 기준 커밋은 `a3d10c1`이다. #652에서 재실행한 시험과 구분한다.
+
+| 항목 | PR에 기록된 실제 결과 |
+| --- | --- |
+| 실행 설정·Worker | rule_matching all 확인, Worker 2/2 Ready·재시작 0회 |
+| 설정·Stable 규칙 | 양쪽 Pod의 설정 및 Stable 규칙 스키마 검증 성공, Modern eBPF·container plugin 0.7.6 초기화 확인 |
+| TTY 대표 시험 | 15:44:24 KST web-frontend에서 `sh -c echo falco-575-all-check`, Notice JSON 및 Namespace·Pod·Container 식별 확인 |
+| 반복 확인 | 16:10:13 KST 같은 대표 탐지·식별 확인 |
+| kind 공유 커널 | 다른 Worker의 메타데이터 누락 중복 1건, 정상 식별 이벤트와 구분 |
+| 기존 워크로드 | 앱 7개 및 RabbitMQ Running 확인. 전체 업무 기능 회귀 시험과 구분 |
+
+따라서 all 자체의 런타임 적용과 기본 TTY 탐지는 미검증이 아니다. 여러 규칙의 동시 일치 상세 시험은 #652의 후속 Local 확인, 동일 부하 성능·event drop 비교는 별도 미검증 사항으로 남긴다.
 
 ### 남은 미검증 사항
 
@@ -778,9 +793,9 @@ checksum/config는 `2fa2895a96265c38ca1d7577474ac7f34e82056d970742e13c40e7f53580
 | 독립 VM 탐지 | 미검증, kind 공유 커널 결과와 구분 |
 | 설치 전후 동일 부하 성능 비교·event drop 변화 | 미검증 |
 | ARM64/macOS, 장시간·부하·장애 시험 | 미검증, 후속 범위 |
-| PSA 예외·공통 인프라 관련 담당자 리뷰 | 0de473a 기준 승인 3건 및 구조 의견 확인. 이번 수정의 재검토는 대기 |
+| PSA 예외·공통 인프라 관련 담당자 리뷰 | #584 병합 완료. #652 신규 규칙의 제안 심각도·예외 조건은 별도 검토 필요 |
 
-Alloy/Loki/Grafana·Falcosidekick·Prometheus 연동, 사용자 정의 규칙 및 Dev·Prod 배포는 이번 범위에서 제외했다. Local 실제 배포와 기본 동작은 위 사용자 실행 결과로 확인했으며 남은 미검증 사항과 담당자 리뷰는 구분해 관리한다. 이번 리뷰 반영은 구조·Namespace 관리 위치·렌더 결과 고정과 문서 정리에 한정했다. 추가 기능 구현·클러스터 시험 및 최종 Commit·Push·PR 수정은 수행하지 않았다.
+위 #575/#584 작업에서는 Alloy/Loki/Grafana·Falcosidekick·Prometheus 연동, 사용자 정의 규칙 및 Dev·Prod 배포를 제외했다. Local 실제 배포와 기본 동작은 위 사용자/PR 기록으로 확인했다. 아래 #652의 사용자 정의 규칙 추가와 구분하며 기존 검증 기록을 보존한다.
 
 ## 8. Local 환경 지속적 동기화 (#638)
 
@@ -840,3 +855,123 @@ Alloy/Loki/Grafana·Falcosidekick·Prometheus 연동, 사용자 정의 규칙 �
 - 계획 해시에는 현재 파일 해시와 이전 갱신 기록 전체(`previous`)가 포함된다. 승인 실행으로 비교 기준이 갱신되면 리소스와 이미지 변경이 없어도 다음 계획 해시는 달라질 수 있다. 이번 목록과 해시 변화는 정상 동작에 부합한다. 재적용 시에는 새 계획을 검토하고 해당 계획의 해시를 사용한다.
 
 **이번 실측의 미검증 범위**는 변경 리소스가 있는 경우의 실제 적용·롤아웃, PDB 실환경 적용, macOS 실환경 실행이다.
+
+## 9. Falco 사용자 정의 규칙 구현 및 검증 (#652)
+
+### 최초 구현 정적 검증 (이후 Local 결함과 보완은 아래에 기록)
+
+검증일: 2026-12-11. 브랜치 `infra/652-falco-rules`, 기준 `9bdf60d`(검증 시작 시 origin/main과 동일), 작업 시작 시 변경사항 없음. Windows / PowerShell 5.1에서 수행했다. **Kubernetes 조회·변경 및 실제 Local 탐지 시험은 실행하지 않았다.** Commit·Push·PR 생성·병합 및 다른 Worktree 변경도 수행하지 않았다.
+
+현재 규칙별 조건·심각도 및 근거는 [README의 #652 규칙 표](README.md#사용자-정의-탐지-규칙-652)를 따른다. 아래 표는 최초 15개 규칙 구현 시점의 결과다. Stable 원본을 변경하거나 Incubating 전체를 설치하지 않았으며 원본은 render.ps1의 `--set-file` 입력으로 관리했다. 생성 chart.yaml은 직접 편집하지 않았다. 이후 실제 시험에서 드러난 UID 판별·renameat·런타임 노이즈 결함을 정적 컴파일 성공으로 덮지 않는다.
+
+| 정적 검증 | 실제 결과 |
+| --- | --- |
+| 필드·이벤트 지원 | PASS, 실제 falcosecurity/falco:0.45.2의 --list/--list-events 및 libs 0.26.1 구현 확인. UID raw 인자의 비교 불가를 엔진에서 확인하고 CHARBUF evt.arg.* 조건으로 작성 |
+| 실제 엔진 컴파일 | PASS, Falco 0.45.2 + container plugin 0.7.6에서 Stable 5.2.0과 추가 15개 규칙 검증. 최종 렌더 ConfigMap의 설정·규칙을 입력하여 양쪽 schema_valid/successful=true, errors/warnings 빈 목록 확인. Docker에서 파일 검증만 수행, 호스트 socket·privileged·이벤트 수집 없음 |
+| 원본·렌더 일치 | PASS, 공식 차트 SHA256 확인 후 render.ps1으로 재생성, render.ps1 -Check 성공. 차트의 YAML block scalar가 제거하는 마지막 개행 외 규칙 내용·YAML 구조 동일 |
+| 일반 Local Kustomize | PASS, --enable-helm 없이 리소스 5개(ServiceAccount 1, ConfigMap 3, DaemonSet 1) 빌드 |
+| Kubernetes 1.37.0 strict 스키마 | PASS, kubeconform v0.7.0: Valid 5 / Invalid 0 / Errors 0 / Skipped 0 |
+| 변경 전후 리소스 비교 | PASS, ConfigMap falco-rules 추가, falco 설정의 rules_files 순서, DaemonSet의 사용자 규칙 volume/mount 및 config/rules checksum만 변경 |
+| 보존 범위 | PASS, Stable 규칙·버전·rule_matching all, 기존 capability·PSA·hostPath·소켓 readOnly·토큰 차단·리소스·스케줄링 설정 유지. Alloy·Dev/Prod·공통 Namespace·Kustomize 패치 변경 없음 |
+| 규칙 범위·출력 | PASS, 추가 15개 모두 po_scope, 이름 중복·Stable 재정의 없음. 명령 인자·환경 변수·파일 내용 신규 출력 없음. NOTICE 포함 모든 이벤트 기록 설계 유지 |
+| git diff --check | PASS |
+
+실제 엔진 컴파일 통과는 이벤트 발생·탐지 성공의 증거가 아니다. 호스트 proc/runtime을 마운트하지 않은 검증 컨테이너에서 host init proc root를 읽을 수 없다는 초기화 진단이 출력되었지만, 규칙 검증 결과는 오류·경고 없이 성공했다. 이번 규칙 ConfigMap 추가와 Pod template 변경은 향후 적용 시 롤링과 동작 변화를 발생시키므로 #584의 TTY 검증만으로 #652를 완료 처리하지 않는다.
+
+### 미확정 설계 및 Local 확인 필요 사항
+
+- 합의된 Non-TTY NOTICE·접근 거부 WARNING·쓰기 열기 ERROR 외 신규 심각도, 고위험 capability 목록 및 정상 예외는 **제안**이다. 읽기 감사의 Stable 중복·정상 초기화, 이미 root인 UID 요청, sandbox Namespace 사용의 노이즈를 검토해야 한다. 기존 Stable 심각도와 Warning 이상 알림 설계는 변경하지 않았다.
+- UID/capability의 정확한 이전→이후 상승은 현재 stateless 필드로 확정하지 않았다. UID 요청·결과, capset 감사와 성공 후 고위험 effective 상태를 구분해 기록한다. capset 호출·성공만으로 상승이라고 판단하지 않는다. 실제 차이 판정에는 별도 상태/증거 설계가 필요하다.
+- user/mount Namespace 요청은 정상 sandbox와 탈출을 단독 구분하지 못한다. flags와 성공/실패를 기록하며 host Namespace 진입이나 host root 획득을 확정하지 않는다. nstype=0은 실제 종류도 미확정이다.
+- 파일은 read/write 가능한 open, 성공한 삭제·rename·mode/owner 설정을 탐지한다. 실제 bytes 읽기/쓰기나 이전 대비 mode/owner 변경은 입증하지 않는다. 실패한 상대 경로, dirfd/FD 상태 누락·alias 및 Shell의 fork-only 동작에는 한계가 있다.
+- 최초 시험 계획에는 Shell·파일·FD/dirfd·UID/capset/Namespace 대조가 있었다. 이후 완료된 시험은 아래 사용자 실제 결과로 갱신한다. 실제 중요 파일 대신 승인된 일회성 canary/격리 fixture를 사용하고 PSA·권한을 완화하지 않는다. 현재 정책에서 불가능한 양성 시험은 미검증으로 남긴다.
+- rule_matching all의 다중 규칙 출력과 kind 미식별 중복을 구분하고 JSON priority·대상 메타데이터·기존 #585 Loki 수집, 앱 7개/RabbitMQ 보존을 확인해야 한다. 최초 정적 검증 당시에는 수집·조회·알림 실험을 수행하지 않았다. Loki 수집과 앱 상태의 최종 확인 결과는 아래에 기록했다.
+
+### 사용자 Local 증거 및 결함 확인 (2026-12-11)
+
+증거는 저장소 밖 `peakorder-652-probe-20261211-170839/results`의 프로그램 JSONL·Falco 원문이다. 사용자가 실행한 결과를 파일로 확인했으며 에이전트가 Kubernetes 조회/변경이나 탐지 시험을 재실행하지 않았다. Shell 4종·중요 파일 절대/상대 대표·복수 규칙 동시 탐지·일반 파일 읽기 음성 대조·unshare/setns 거부는 사용자 완료 기록을 재사용하고 반복하지 않았다.
+
+| 항목 | 확인된 실제 결과 |
+| --- | --- |
+| 이벤트 총계 | 162건, 이 중 runc 관련 138건. 이벤트 수이며 고유 행위/공격 수와 구분 |
+| FD/dirfd | fchmod/fchown 동일 소유자, fchmodat/fchownat, renameat2/unlinkat 탐지. fchown root 거부는 현재 성공 전용 규칙의 대상이 아님 |
+| renameat | 프로그램 rc=0, 중요 경로 이벤트 없음. 고정 fs.path 구현의 상대 dirfd 처리 누락과 일치 |
+| UID | 동일 UID 3건 및 root 요청 거부 3건의 일반 NOTICE 탐지. root 거부 3건의 기존 Root UID Request WARNING은 미탐지 |
+| 런타임 노이즈 | RabbitMQ 정상 runc의 Root UID WARNING 10건, 시험 Pod 초기화의 중요 디렉터리 읽기 WARNING 1건 |
+| capset | 동일 집합 성공 및 SYS_ADMIN 추가 거부의 NOTICE 탐지. 프로그램 전후 UID/capability 유지 확인 |
+| 기존 자동 대응 결함 | 고정 ±50ms 때문에 모두 0건 후보로 표시. 실제 Falco 시각이 프로그램보다 약 0.8초 앞섬 |
+
+원본 파일 SHA256을 보존하고 별도 폴더에서 오프라인 재분석했다. 고유 syscall·반환값·파일명으로 얻은 17개 anchor의 센서별 차이 중앙값은 **798.846164ms**(program minus Falco), 범위 폭 **0.025714ms**였다. 시간 보정·호출 순서·실제 인자·host/container PID 매핑으로 19개 호출 중 **17개에 이벤트 후보**를 연결했다. 남은 것은 예상된 fchown 거부와 실제 renameat 미탐지다. 기존 correlation.csv와 원문은 덮어쓰지 않았고 SHA256 일치를 확인했다. 여러 규칙/센서의 이벤트는 원문에서 제거하지 않았으며 대응 후보를 자동 PASS로 처리하지 않는다. 기존 로그에 없는 raw UID와 runtime 실행 신원은 이 분석으로 복원했다고 주장하지 않는다.
+
+### 결함 보완 및 정적 재검증 (2026-12-11)
+
+HEAD `9bdf60d`, fetch한 origin/main `d986eda`(#646)보다 1개 커밋 뒤이며 미커밋 작업을 보존하고 통합하지 않았다. 별도 PR #649는 DIRTY, 요청된 타인 리뷰는 없었다. 이번 저장소 수정은 사용자 규칙 원본·재생성 chart·기존 Local 문서 2개다. 기존 values/render/Kustomize 설정 및 다른 작업 내용은 유지했다.
+
+| 보완 | 구현 및 한계 |
+| --- | --- |
+| UID 숫자 | raw UID 출력 추가. UID 타입 equality의 기존 실패는 재실행하지 않았다. 소스에서 별도로 처리하는 in(0)을 실제 Falco 0.45.2에서 시험했지만 UID 타입 불가로 실패. rawarg transformer도 지원되지 않아 정확한 root 요청 숫자 필터를 제공한다고 주장하지 않음 |
+| 지원되는 UID 대안 | 기존 Root UID Request를 UID Change Denied(EPERM/EACCES, 다른 UID 대상도 포함)와 Root UID State After Change(성공 후 user.uid=0) WARNING으로 교체. 일반 NOTICE 유지. 후자는 euid가 비-root인 ruid/suid-only root 요청·이전→이후 상승을 포괄하지 않음 |
+| runtime 분류 | init 단계명·실행 파일·containerd-shim 조상 경로가 모두 일치해야 정상 후보. 성공 후 root 상태는 일반 UID NOTICE로 남고 정확한 중요 디렉터리 read-open은 별도 NOTICE로 남음. 이름만 위장한 내부 프로세스·신원 누락·UID 거부는 분류하지 않음. 기존 로그에 신원이 없어 실제 138건의 조건 일치·노이즈 해소는 아직 미검증 |
+| renameat | 이 호출만 evt.abspath.src/dst로 양쪽 dirfd 복원. rename/renameat2는 기존 fs.path 조건 유지. 출력에 양쪽 복원값·raw 경로·dirfd 추가. 다른 성공 파일 규칙은 불변 |
+| capset | 실제 요청 bit는 고정 Modern eBPF가 제공하지 않음. event_post_*와 tracked_*를 명시하고 evt.type/vpid 추가. 고위험 상태 조건 유지, 실제 증가라고 표현하지 않음 |
+| 시험 도구 | 별도 출력 폴더·센서별 offset 추정·순서·인자·PID 매핑. 구버전 capset 출력에 없는 evt.type은 해당 규칙명으로 보완했다고 표시. ambiguous/no-evidence는 성공 처리하지 않음 |
+
+| 재검증 | 실제 결과 |
+| --- | --- |
+| 최종 엔진 컴파일 | PASS, Falco 0.45.2 / container 0.7.6, Stable 5.2.0 + 사용자 17개. 최종 렌더 ConfigMap 입력에서 schema_valid/successful=true, errors/warnings 빈 목록 |
+| render.ps1 -Check | PASS, 기존 고정 Chart 9.2.2·SHA256·재생성 체계 유지 |
+| 일반 Kustomize / Kubernetes 1.37 strict | PASS, Falco 리소스 5/5. 임시 재검증 Pod 1/1도 별도 정적 검증 |
+| 보완 전후 렌더 비교 | PASS, falco-rules의 규칙 내용 및 DaemonSet checksum/rules만 변경. config checksum·권한·PSA·볼륨·리소스·버전·Alloy·Dev/Prod는 동일 |
+| 성공 규칙 보존 | PASS, Shell 2개·접근 거부·쓰기 열기·삭제·mode·owner·Namespace 2개 총 9개 원문 동일. capability 두 규칙의 조건 동일. Stable 재정의 없음 |
+| 증거 보존·도구 준비 | PASS, 원본 SHA256 불변. 새 C 프로그램 -Wall/-Wextra/-Werror 빌드 및 제한된 Docker 예비 실행 18개 반환값 예상 일치. PS 문법/도움말 확인. Kubernetes admission·실제 이벤트 검증과 구분 |
+| git diff --check | PASS, 사용자 규칙 원본의 공백도 별도 확인 |
+
+**2026-12-11 당시 Local 재검증 대기:** UID 동일값·root/다른 UID 거부 및 raw 출력, renameat source-only/target-only와 일반 경로 음성 대조, 정상 runc의 실행 신원과 NOTICE 분류, comm만 runc로 바꾼 내부 프로세스의 디렉터리 WARNING 유지, capset post-state 출력. 이미 통과한 전체 시험·앱 재설치/재시작은 반복하지 않는다. 실제 root 전환·고위험 capability 양성은 Restricted를 완화하지 않고 미검증으로 유지한다. Stable이 별도로 발생시키는 WARNING은 유지한다. Kubernetes 조회/변경 및 Commit·Push·PR 생성은 수행하지 않았다.
+
+### 2026-12-14 Local 재검증 및 디렉터리 조건 보완
+
+사용자가 실행한 `peakorder-652-fix-20261211-173211/recheck/results`의 원문과 `analysis-15abda9bd0344ef1a8d7be603631e946`을 대조했다. 아래 실측은 디렉터리 조건 보완 전 결과다. 기존 증거 15개는 original-sha256.json과 일치한다.
+
+| 항목 | 결과 |
+| --- | --- |
+| 커널 호출 | 18/18 예상 반환값 일치 |
+| Falco 탐지 및 일반 경로 대조 | 16/18 기대 일치. 탐지 후보 13건과 일반 경로 음성 대조 3건. 이벤트 122건 중 runc 관련 104건은 호출별 합격 수와 별개 |
+| 검증 완료 | renameat 출발지·목적지 경로 복원, UID 원본 숫자와 거부 WARNING, Capability 호출 후 상태 기록. 해당 규칙은 수정하거나 다시 시험하지 않음 |
+| 디렉터리 미탐지 | controls.jsonl의 일반 호출과 runc로 이름 변경을 시도한 호출 모두 /etc/sudoers.d를 O_RDONLY 및 O_DIRECTORY로 openat 성공(FD 3). 대응 이벤트 두 건 모두 없음 |
+| 정상 runtime 반복 경고 | rabbitmq-0의 PeakOrder Root UID State After Change WARNING 6건. proc.name은 runc:[1:CHILD], proc.pname은 runc, proc.exepath와 proc.aexepath는 모두 /usr/local/sbin/runc |
+
+Stable 5.2.0의 `open_read`는 일반 파일 유형만 허용하므로 디렉터리 분기를 통과할 수 없었다. 기존 파일 규칙과 Stable을 유지하고 정확히 두 디렉터리 루트에 대한 읽기 성공 조건을 분리했다. 기존 runtime 신원 조건 충족 시 NOTICE, 나머지는 WARNING으로 기록한다.
+
+[libs 0.26.1의 compare_full_aexepath](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/sinsp_filtercheck_thread.cpp)는 인덱스가 없으면 확인 가능한 모든 조상을 비교한다. 원문에 shim 경로가 없어 조상 인덱스를 바꿔도 신원을 입증할 수 없다. 실제 조상 부재와 센서의 관측 누락은 구분할 수 없다. 정상 RabbitMQ 반복 WARNING은 잔여 한계로 유지한다. UID 거부 및 Stable 예외는 추가하지 않았다.
+
+**보완 후 정적 검증**
+
+- Helm 4.3.1, 차트 9.2.2 재생성 및 render.ps1 -Check 통과. Local Kustomize와 Kubernetes 1.37.0 strict 스키마 5/5 통과. 보완 직전 대비 규칙 ConfigMap 내용과 DaemonSet checksum/rules만 변경됐다.
+- 최종 렌더 설정과 규칙으로 Falco 0.45.2, container 0.7.6, Stable 5.2.0 및 사용자 규칙 18개 컴파일 통과. 검증 컨테이너의 기본 config.d를 비워 플러그인 중복 로드를 방지했다. 두 규칙 파일 모두 schema_valid 및 successful이 true이며 규칙 오류·경고는 없다.
+- 이 단계에서는 정적 검증만 수행했다. 아래 최종 실측은 사용자가 이후 실행한 결과다.
+
+### 2026-12-14 최종 Local 실측 및 종료
+
+증거는 저장소 밖 `po652-1557fdd8-273f-42ce-9be6-a341c40529bd/controls/results`의 `controls.jsonl`, `falco.raw.log`, `falco.events.jsonl`이다. 앞선 18건 중 미탐지된 두 호출만 보완 후 다시 실행했다. 전체 18건을 같은 버전에서 재시험한 결과로 합산하지 않는다.
+
+| 호출 | Falco 시각(UTC) | 결과 |
+| --- | --- | --- |
+| nonruntime-directory-warning | 00:40:24.744444024 | openat 반환 FD 3, WARNING |
+| comm-only-runc-directory-warning | 00:40:25.094778035 | openat 반환 FD 3, WARNING. 이름 위장 상태 식별 미확인 |
+
+두 호출 모두 `/etc/sudoers.d`를 열었다. 시험 Pod `po652-dir-1557fdd8`의 호출 시각·순서, 호스트 PID 17190과 컨테이너 PID 12, 실행 경로 `/po652-probe`를 대조했다. `PeakOrder Sensitive Directory Opened For Reading` **2/2 WARNING**을 확인했다. 두 이벤트 모두 `proc.name=po652-probe`였다. 두 번째 호출에서 Falco가 runc라는 이름을 관측하거나 위장을 식별했다고 판단할 수 없다.
+
+최종 수집 구간에도 rabbitmq-0에서 Root UID WARNING 6건이 기록됐다. 정상 runtime을 신뢰할 수 있게 구분할 shim 조상 경로가 확인되지 않아 예외를 확대하지 않았다. UID 변경 거부 및 Stable 탐지를 유지했다.
+
+**사용자가 확인한 운영 결과**
+
+- 기존 Alloy·Loki 경로에서 디렉터리 WARNING 두 건 모두 수집 확인. 알림 전달이나 전체 규칙 수집 범위는 이 결과로 판단하지 않는다.
+- 당일 시험 Pod 2개 제거 완료. 기존 애플리케이션 Pod 유지, 애플리케이션 7/7 Ready, RabbitMQ 정상, Falco 2/2 Ready 및 재시작 0회.
+
+**남은 한계**는 실제 권한 상승(루트 전환·고위험 Capability 획득) 양성 및 runtime NOTICE 양성 미검증, 이름 위장 상태 식별 미확인, 정상 runtime WARNING 반복이다. PSA와 권한은 유지했다.
+
+**제출 전 확인**에서 #584와 #646을 포함한 `origin/main`의 `d986eda`로 fast-forward했다. Helm 렌더 재현성 검사 통과, Local Kustomize 출력은 보완 후 컴파일에 사용한 매니페스트와 동일했고 Kubernetes 1.37.0 strict 스키마 5/5가 통과했다. 추가 탐지 시험이나 클러스터 작업은 수행하지 않았다.
+
+### 후속 Local 통합 및 Dev 검증
+
+팀 리뷰에서 제기된 정상 동작의 탐지 영향을 Local 통합 환경과 Dev에서 각각 확인한다. RabbitMQ의 주기적인 exec probe, 백엔드 6개 서비스의 종료 시 Shell 기반 preStop 실행, Istio sidecar의 기동·운영·종료 시점을 구분해 규칙명, 심각도, 대상 컨테이너, 반복 빈도 및 알림 영향을 대조한다. 기존 RabbitMQ runtime WARNING 관측만으로 이 동작들이 원인이라고 단정할 수 없다. 이 항목들은 미검증이며 이번 통합에서 탐지 예외나 심각도를 변경하지 않았다.
