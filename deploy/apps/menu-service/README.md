@@ -167,8 +167,8 @@ Service 통신 및 실제 dev/prod 배포는 미검증입니다.
 
 ## Pod 수 관리(HPA 준비) — Issue #367
 
-- Argo CD Application(`deploy/argocd/dev/menu-service.yaml`)은 Deployment의 `/spec/replicas`를 비교에서 제외하고 `RespectIgnoreDifferences=true`로 Sync가 그 값을 되돌리지 않게 한다(Order #204와 같은 방식, 자동 동기화 설정은 그대로). 이후 HPA가 Pod 수를 정하거나 2 Pod 시험을 위해 수동으로 늘려도 Sync가 Git의 `replicas: 1`로 되돌리지 않는다.
-- 이 파일은 Argo CD가 관리하지 않아, 바꾸면 dev에서 `kubectl apply -f deploy/argocd/dev/menu-service.yaml`로 다시 적용해야 반영된다.
+- Argo CD Application(`deploy/argocd/services/` ApplicationSet이 만드는 `menu-service-dev`)은 Deployment의 `/spec/replicas`를 비교에서 제외하고 `RespectIgnoreDifferences=true`로 Sync가 그 값을 되돌리지 않게 한다(Order #204와 같은 방식, 자동 동기화 설정은 그대로). 이후 HPA가 Pod 수를 정하거나 2 Pod 시험을 위해 수동으로 늘려도 Sync가 Git의 `replicas: 1`로 되돌리지 않는다.
+- 이 ApplicationSet은 Argo CD가 관리하지 않아, 바꾸면 dev에서 `kubectl apply -k deploy/argocd/services/overlays/dev`로 다시 적용해야 반영된다.
 
 ## 후속 연동
 
