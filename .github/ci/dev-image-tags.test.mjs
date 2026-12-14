@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,7 +73,12 @@ function fixture(t, services) {
       })),
     }),
   );
-  for (const { id, dir, tag, auto } of services) {
+  for (const { id, dir, tag, auto, localTag = shaA } of services) {
+    write(
+      root,
+      `deploy/apps/${dir}/overlays/local/kustomization.yaml`,
+      overlay(id, localTag),
+    );
     write(root, `services/${dir}/src.txt`, "v1\n");
     if (tag !== null)
       write(
@@ -114,6 +120,145 @@ test("latest나 짧은 태그로는 바꾸지 않고, 대상 이미지가 없으
     () => replaceDevTag(content, imageName(repository, "menu"), `sha-${shaB}`),
     /찾을 수 없습니다/,
   );
+});
+
+test("주석·빈 줄·CRLF가 있는 Local 이미지 항목도 태그만 바꾼다", () => {
+  const image = imageName(repository, "auth");
+  for (const eol of ["\n", "\r\n"]) {
+    const content = overlay("auth", shaA)
+      .replace(
+        `/auth\n`,
+        `/auth # image\n    # keep comment\n\n    # another comment\n`,
+      )
+      .replace(`sha-${shaA}`, `sha-${shaA} # tag`)
+      .replace(/\n/g, eol);
+    assert.equal(readDevTag(content, image), `sha-${shaA}`);
+    assert.equal(
+      replaceDevTag(content, image, `sha-${shaB}`),
+      content.replace(shaA, shaB),
+    );
+  }
+  const otherImage = overlay("auth", shaA).replace(
+    `    newTag: sha-${shaA}`,
+    `  - name: other/image\n    newTag: sha-${shaB}`,
+  );
+  assert.equal(readDevTag(otherImage, image), null);
+});
+
+test("Dev 선정 결과에만 Local을 동기화하고 미변경·게시 실패·최신 서비스는 유지한다", (t) => {
+  const services = [
+    { id: "auth", dir: "auth-service", tag: shaA },
+    { id: "menu", dir: "menu-service", tag: shaA },
+    { id: "order", dir: "order-service", tag: shaA },
+    { id: "cooking", dir: "cooking-service", tag: shaB },
+  ];
+  const root = fixture(t, services);
+  const local = (dir) => `deploy/apps/${dir}/overlays/local/kustomization.yaml`;
+  const original = new Map(
+    services.map(({ dir }) => [
+      dir,
+      readFileSync(join(root, local(dir)), "utf8"),
+    ]),
+  );
+  const { updates, skipped } = planUpdates({
+    root,
+    repository,
+    sha: shaB,
+    published: publishedIds(
+      JSON.stringify(
+        services.map(({ id }) => ({
+          id,
+          image: `x/${id}:sha-${shaB}`,
+          publish: { status: id === "order" ? "failure" : "success" },
+        })),
+      ),
+      shaB,
+    ),
+    changed: (from, to, paths) =>
+      paths[0] === "services/menu-service" ? "unchanged" : "changed",
+  });
+  assert.deepEqual(
+    updates.map(({ id }) => id),
+    ["auth"],
+  );
+  assert.equal(updates[0].localOverlay, local("auth-service"));
+  assert.equal(updates[0].localOldTag, `sha-${shaA}`);
+  assert.equal(
+    updates[0].localContent,
+    original.get("auth-service").replace(shaA, shaB),
+  );
+  assert.deepEqual(
+    skipped.map(({ id }) => id),
+    ["menu", "order", "cooking"],
+  );
+  for (const { dir } of services)
+    assert.equal(
+      readFileSync(join(root, local(dir)), "utf8"),
+      original.get(dir),
+    );
+});
+
+test("선정된 Local 파일이 없거나 태그가 잘못되면 파일 수정 전에 실패한다", (t) => {
+  const root = fixture(t, [
+    { id: "auth", dir: "auth-service", tag: shaA },
+    { id: "menu", dir: "menu-service", tag: shaA },
+  ]);
+  const local = "deploy/apps/menu-service/overlays/local/kustomization.yaml";
+  const options = {
+    root,
+    repository,
+    sha: shaB,
+    published: new Set(["auth", "menu"]),
+    changed: () => "changed",
+  };
+  for (const content of [
+    null,
+    overlay("menu", shaA).replace(`sha-${shaA}`, "latest"),
+  ]) {
+    if (content === null) unlinkSync(join(root, local));
+    else write(root, local, content);
+    assert.throws(() => planUpdates(options), /local overlay/);
+    for (const env of ["dev", "local"]) {
+      const auth = readFileSync(
+        join(
+          root,
+          `deploy/apps/auth-service/overlays/${env}/kustomization.yaml`,
+        ),
+        "utf8",
+      );
+      assert.equal(
+        readDevTag(auth, imageName(repository, "auth")),
+        `sha-${shaA}`,
+      );
+    }
+  }
+});
+
+test("open의 파일 제한은 dev·local만 허용하고 base·prod·경로 이탈을 거부한다", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "peakorder-devtag-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [file, allowed] of [
+    ["deploy/apps/auth-service/overlays/dev/kustomization.yaml", true],
+    ["deploy/apps/auth-service/overlays/local/kustomization.yaml", true],
+    ["deploy/apps/auth-service/overlays/prod/kustomization.yaml", false],
+    ["deploy/apps/auth-service/base/kustomization.yaml", false],
+    ["deploy/apps/../overlays/local/kustomization.yaml", false],
+  ]) {
+    const result = spawnSync(process.execPath, [script, "open"], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        DEV_TAG_TOKEN: "test-token",
+        DEV_TAG_FILES: file,
+        GITHUB_SHA: shaB,
+        RUNNER_TEMP: root,
+        GITHUB_STEP_SUMMARY: "",
+      },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, allowed ? /ENOENT/ : /overlay가 아닌 파일/);
+  }
 });
 
 test("이번 main SHA로 게시에 성공한 이미지만 대상으로 한다", () => {
@@ -240,12 +385,13 @@ test("plan 명령은 바뀐 overlay만 수정하고 결과를 출력값으로 �
   const root = fixture(t, [
     { id: "auth", dir: "auth-service", tag: shaA, auto: true },
     { id: "menu", dir: "menu-service", tag: shaA, auto: false },
+    { id: "order", dir: "order-service", tag: shaA, auto: true },
   ]);
   git(root, "init", "-q", "-b", "main");
   git(root, "add", ".");
   git(root, "commit", "-q", "-m", "first");
   const first = git(root, "rev-parse", "HEAD");
-  for (const id of ["auth", "menu"]) {
+  for (const id of ["auth", "menu", "order"]) {
     const dir = `${id}-service`;
     write(
       root,
@@ -255,16 +401,17 @@ test("plan 명령은 바뀐 overlay만 수정하고 결과를 출력값으로 �
   }
   git(root, "commit", "-q", "-am", "pin dev tags");
   write(root, "services/auth-service/src.txt", "v2\n");
+  write(root, "services/order-service/src.txt", "v2\n");
   git(root, "commit", "-q", "-am", "auth change");
   const head = git(root, "rev-parse", "HEAD");
 
   const temp = mkdtempSync(join(tmpdir(), "peakorder-devtag-out-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const outputFile = join(temp, "output.txt");
-  const results = ["auth", "menu"].map((id) => ({
+  const results = ["auth", "menu", "order"].map((id) => ({
     id,
     image: `ghcr.io/${repository}/${id}:sha-${head}`,
-    publish: { status: "success" },
+    publish: { status: id === "order" ? "failure" : "success" },
   }));
   const result = spawnSync(process.execPath, [script, "plan"], {
     cwd: root,
@@ -284,13 +431,31 @@ test("plan 명령은 바뀐 overlay만 수정하고 결과를 출력값으로 �
   assert.match(outputs, /^changed=true$/m);
   assert.match(
     outputs,
-    /^files=deploy\/apps\/auth-service\/overlays\/dev\/kustomization\.yaml$/m,
+    /^files=deploy\/apps\/auth-service\/overlays\/dev\/kustomization\.yaml deploy\/apps\/auth-service\/overlays\/local\/kustomization\.yaml$/m,
   );
   const changedFiles = git(root, "diff", "--name-only");
   assert.equal(
     changedFiles,
-    "deploy/apps/auth-service/overlays/dev/kustomization.yaml",
+    [
+      "deploy/apps/auth-service/overlays/dev/kustomization.yaml",
+      "deploy/apps/auth-service/overlays/local/kustomization.yaml",
+    ].join("\n"),
   );
+  for (const env of ["dev", "local"]) {
+    assert.equal(
+      readDevTag(
+        readFileSync(
+          join(
+            root,
+            `deploy/apps/auth-service/overlays/${env}/kustomization.yaml`,
+          ),
+          "utf8",
+        ),
+        imageName(repository, "auth"),
+      ),
+      `sha-${head}`,
+    );
+  }
   assert.match(
     readFileSync(join(temp, "dev-image-tags-body.md"), "utf8"),
     /Refs #281/,
@@ -362,6 +527,7 @@ test("PR 본문은 추적 Issue를 Refs로 연결하고 필수 리뷰와 수동 
       {
         id: "auth",
         oldTag: `sha-${shaA}`,
+        localOldTag: `sha-${shaA}`,
         newTag: `sha-${shaB}`,
         autoSync: true,
         note: "",
@@ -369,13 +535,17 @@ test("PR 본문은 추적 Issue를 Refs로 연결하고 필수 리뷰와 수동 
       {
         id: "menu",
         oldTag: `sha-${shaA}`,
+        localOldTag: `sha-${shaA}`,
         newTag: `sha-${shaB}`,
         autoSync: false,
         note: "",
       },
     ],
     skipped: [
-      { id: "order", reason: "이전 dev 태그 이후 서비스 소스·공통 Dockerfile 변경 없음" },
+      {
+        id: "order",
+        reason: "이전 dev 태그 이후 서비스 소스·공통 Dockerfile 변경 없음",
+      },
     ],
   });
   assert.match(body, /Refs #281/);
