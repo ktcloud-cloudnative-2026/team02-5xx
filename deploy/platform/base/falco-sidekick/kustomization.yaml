@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: falco
+resources:
+  - chart.yaml
+  - ingress-policy.yaml
+labels:
+  - pairs:
+      app: falcosidekick
+      team: team02
+    includeSelectors: false
+    includeTemplates: true
+configMapGenerator:
+  - name: falco-discord-relay
+    files: [relay.mjs]
+patches:
+  # No chart-wide Secret, Kubernetes API token or endpoint discovery permission.
+  - target:
+      kind: Deployment
+      name: falco-falcosidekick
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/serviceAccountName
+      - op: remove
+        path: /spec/template/spec/containers/0/envFrom
+  - path: relay-patch.yaml
