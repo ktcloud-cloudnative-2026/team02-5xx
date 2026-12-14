@@ -1057,14 +1057,64 @@ kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clu
 - Modern eBPF와 `leastPrivileged`를 켠다. `drop: ALL` 후 `BPF`·`PERFMON`(eBPF 수집), `SYS_RESOURCE`(자원 한도), `SYS_PTRACE`(프로세스 정보)만 허용한다. privileged 컨테이너·SYS_ADMIN·hostPID·hostNetwork는 사용하지 않는다. 차트가 생성하는 AppArmor unconfined 주석은 유지하므로 호스트 보안 모듈 호환성은 적용 후 확인한다.
 - hostPath는 `/proc`(프로세스 상태), `/etc`(호스트 사용자 정보), `/sys/kernel`(커널 tracing 접근), `/run/containerd`(CRI 메타데이터)만 읽기 전용으로 남긴다. 차트의 미사용 `/boot`·`/lib/modules`·`/usr` 볼륨은 후처리에서 삭제한다. 소켓 디렉터리를 마운트하여 Runtime 재시작 시 소켓 교체를 따라간다. 읽기 전용 마운트도 소켓 API 호출 권한까지 제한하지는 않는다.
 - CRI 엔진의 `/run/containerd/containerd.sock`만 사용한다. Docker·Podman·다른 CRI 소켓 및 k8s-metacollector는 끈다. Pod/namespace/container 식별은 Runtime 라벨을 사용하므로 Kubernetes API RBAC를 만들지 않고 서비스 계정 토큰 자동 마운트도 끈다. ServiceAccount는 Pod 실행 ID로만 남긴다.
-- `falcoctl:0.14.3` init container가 `falco-rules:5.2.0` 및 container plugin `0.7.6`을 설치한다. artifact follow는 끄고 Stable 규칙 파일만 읽는다. JSON stdout은 켜고 syslog는 끈다. customRules는 비어 있다. 초기 설치에는 이미지 저장소·OCI artifact·공식 index 접근이 필요하다.
-- 합의한 `falco.rule_matching: all`을 명시한다. 첫 일치 규칙에서 중단하지 않고 같은 이벤트에 일치하는 다른 규칙도 평가하여 규칙 순서에 따른 탐지 가림을 피한다([Falco 0.45.2 공식 설정](https://github.com/falcosecurity/falco/blob/0.45.2/falco.yaml#L669-L690)). 같은 커널 이벤트가 여러 규칙에 일치하면 출력 건수가 늘 수 있으며 kind 공유 커널 중복과 구분한다. 기존 실제 검증 건수·자원 실측은 변경 전 기록이고, all 적용 후 실제 탐지·성능 영향은 미검증이다.
-- Falcosidekick, 자동 대응, Prometheus metrics·ServiceMonitor·Grafana dashboard는 끈다. 8765 포트는 Pod health probe용이며 Service를 만들지 않는다. Alloy/Loki/Grafana 연동 및 Dev·Prod 구성은 이 단계에 포함하지 않는다.
+- `falcoctl:0.14.3` init container가 `falco-rules:5.2.0` 및 container plugin `0.7.6`을 설치한다. artifact follow는 끄고 Stable 파일을 먼저, #652의 별도 사용자 규칙 파일을 뒤에 읽는다. JSON stdout은 켜고 syslog는 끈다. 사용자 규칙은 render.ps1이 단일 원본에서 주입한다. 초기 설치에는 이미지 저장소·OCI artifact·공식 index 접근이 필요하다.
+- 합의한 `falco.rule_matching: all`을 유지한다. 첫 일치 규칙에서 중단하지 않고 같은 이벤트에 일치하는 다른 규칙도 평가한다([공식 설정](https://github.com/falcosecurity/falco/blob/0.45.2/falco.yaml#L669-L690)). [PR #584](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/584)의 2026-12-11 실제 검증에서 실행 설정 all, Worker 2/2 Ready·재시작 0, 15:44:24/16:10:13 KST TTY Notice 탐지·대상 식별을 확인했다. 다중 규칙 동시 출력의 상세 시험은 #652, 동일 부하 성능·drop 비교는 후속 범위다. 같은 이벤트의 다중 규칙 매칭과 kind 공유 커널 중복은 구분한다.
+- Falcosidekick, 자동 대응, Prometheus metrics·ServiceMonitor·Grafana dashboard는 끈다. 8765 포트는 Pod health probe용이며 Service를 만들지 않는다. Local 로그 수집은 [기존 Alloy·Loki 경로](../platform/logging/README.md)를 사용한다. #652에서 수집 설정과 Grafana·Dev·Prod 구성은 변경하지 않는다.
 - 자원은 차트 기본값(Pod당 request 100m/512Mi, limit 1000m/1024Mi)을 유지한다. Worker 2대의 본체 request 합계는 200m/1Gi이며 실측한 최소 요구량이 아니다. 설치 전후 CPU·RAM·재시작·이벤트 drop을 확인한다.
+
+### 사용자 정의 탐지 규칙 (#652)
+
+원본은 `deploy/platform/base/falco/rules/peakorder-rules.yaml` 하나다. `render.ps1`이 `--set-file customRules.peakorder-rules\.yaml=<원본>`으로 읽어 `chart.yaml`의 별도 ConfigMap `falco-rules`를 생성한다. Stable `/etc/falco/falco_rules.yaml` 다음에 `/etc/falco/rules.d/peakorder-rules.yaml`을 로드한다. Stable 기본 규칙·심각도는 Worker 전체에 유지하며, 추가 18개 규칙은 모두 `po_scope`(`container and k8s.ns.name=peakorder`)로 제한한다. Incubating 전체 파일은 설치하지 않는다. 필요한 이벤트 결과·PID/UID·실행 파일/조상 실행 파일 경로·기존 컨테이너/Namespace/Pod 정보를 출력하며 명령 인자·환경 변수·파일 내용은 새로 출력하지 않는다.
+
+규칙 원문과 근거는 [Stable 5.2.0](https://github.com/falcosecurity/rules/blob/falco-rules-5.2.0/rules/falco_rules.yaml), 필요한 조건만 참고한 [Incubating](https://github.com/falcosecurity/rules/blob/falco-rules-5.2.0/rules/falco-incubating_rules.yaml), 실제 Falco 0.45.2 `--list/--list-events`다. 12월 14일 Local 재검증에서 커널 반환값 18/18, 탐지와 음성 대조 16/18이 기대와 일치했다. 디렉터리 조건 보완 후 해당 두 호출만 다시 실행해 WARNING 2건과 Loki 수집 2건을 확인했다. 아래 **제안**은 코드에 사용한 검토용 값으로 최종 합의나 변경 후 탐지 성공을 의미하지 않는다. 정상 런타임의 좁은 분류 조건은 아래 한계를 따른다.
+
+| 규칙(공통 PeakOrder 접두어 생략) | 범위·조건 | 심각도 / 근거 |
+| --- | --- | --- |
+| Non-TTY Shell | execve/execveat 성공, Stable shell_procs, tty=0. container_entrypoint 제한 제거로 실행형 하위 Shell 포함 | NOTICE, 기존 합의 유지 |
+| Nested TTY Shell | 성공한 TTY Shell exec 중 not container_entrypoint | NOTICE 제안, Stable Terminal shell과 같은 수준 |
+| Sensitive File Opened For Reading | 기존 Stable open_read 및 중요 경로 | WARNING 제안. 일반 파일 조건 유지 |
+| Sensitive Directory Opened For Reading | open/openat/openat2 읽기 성공, fd.num≥0, fd.type=directory, fd.name이 /etc/sudoers.d 또는 /etc/pam.d와 정확히 일치하고 아래 runtime 신원 조건 미충족 | WARNING 제안. 프로세스명만으로 예외 처리하지 않음 |
+| Runtime Sensitive Directory Open | init 단계 이름 + 실행 파일 + containerd-shim 조상 경로가 모두 일치하며 fd.type=directory, 정확히 /etc/sudoers.d 또는 /etc/pam.d를 read-open | NOTICE 제안. 기록 유지, 파일·하위 경로 읽기를 일괄 제외하지 않음 |
+| Sensitive File Access Denied | open/openat/openat2, evt.rawres in (-13,-1), 중요 경로 | WARNING, 사전 합의 유지 |
+| Sensitive File Opened For Writing | Stable open_write: evt.is_open_write=true, fd.typechar=f, fd.num>=0 | ERROR, 사전 합의 유지. 쓰기 가능 open이지 실제 내용 변경의 증거는 아님 |
+| Sensitive Path Removed | unlink/unlinkat/rmdir 성공, 중요 경로 | ERROR 제안, 중요 파일·디렉터리 제거 |
+| Sensitive Path Renamed | rename/renameat2는 기존 fs.path 유지. renameat만 evt.abspath.src/dst로 양쪽 dirfd 복원 | ERROR 제안, 이동·덮어쓰기 양쪽 경로 포함 |
+| Sensitive File Mode Set | chmod/fchmod/fchmodat 성공, 중요 경로 | ERROR 제안. 동일 mode 재설정도 포함, 이전/새 mode 비교는 아님 |
+| Sensitive File Ownership Set | chown/lchown/fchown/fchownat 성공, 중요 경로 | ERROR 제안. 동일 소유자·-1 유지 요청도 포함 가능 |
+| UID Change Request | setuid/setreuid/setresuid 및 요청 인자·결과 기록 | NOTICE 제안, 일반 UID 변경·권한 하강·무변경도 감사하며 상승이라고 판정하지 않음 |
+| UID Change Denied | setuid/setreuid/setresuid의 EPERM/EACCES. root뿐 아니라 다른 UID 대상의 거부도 포함 | WARNING 제안. 사용자명에 무관한 지원 대안이며 runtime 거부도 제외하지 않음 |
+| Root UID State After Change | 위 호출 성공 후 user.uid=0, 좁은 runtime init 조건 제외 | WARNING 제안. 이전 UID·요청 대상 전체를 판별하는 규칙이 아님. euid가 비-root인 ruid/suid-only root 요청은 포괄하지 못함 |
+| Capability Change Request | capset 결과, driver event의 호출 후 E/P/I와 thread에 추적된 상태를 구분 | NOTICE 제안. 실제 요청 bit는 고정 driver가 제공하지 않으며 시험 프로그램에서 별도 기록 |
+| High Risk Effective Capabilities After Capset | capset 성공 후 effective에 SYS_ADMIN/MODULE/PTRACE, SETUID/GID/PCAP, DAC_OVERRIDE/READ_SEARCH 중 하나 존재 | ERROR 제안, 고위험 **상태** 신호. 이전 집합 대비 bit 증가의 증거는 아님 |
+| User Or Mount Namespace Unshare Request | unshare의 CLONE_NEWUSER 또는 CLONE_NEWNS, 성공/실패 결과 기록 | NOTICE 제안, Incubating unshare와 같은 수준. 정상 sandbox일 수도 있음 |
+| User Or Mount Namespace Setns Request | setns의 user/mount 또는 nstype=0(자동 판별) | NOTICE 제안. nstype=0은 실제 대상 종류/host 여부를 확정하지 못함 |
+
+**기본 규칙과의 관계:** Stable `Terminal shell in container`는 TTY와 container_entrypoint를 요구하고, `Run shell untrusted`는 protected spawner·부모 및 여러 정상 예외 조건을 둔다. 추가 Shell 규칙은 이 조건으로 빠지는 성공한 Shell exec를 보완한다. Stable `Read sensitive file untrusted`·`Read sensitive file trusted after startup`은 WARNING을 유지하며 변경하지 않는다. 추가 읽기는 Stable과 중복될 수 있다. UID 일반 요청 NOTICE는 항상 유지하고 조건에 따라 거부/관측 root 상태 WARNING을 함께 기록한다. `rule_matching: all`의 다중 규칙 매칭과 kind 메타데이터 누락 중복은 구분한다. 기존 `PeakOrder Root UID Request`는 사용자명 해석에 따른 미탐지가 확인되어 이름과 의미가 명확한 두 WARNING 규칙으로 교체했다.
+
+**경로·타입·판정 한계:**
+
+- 중요 경로는 Stable sensitive_file_names(`/etc/shadow`, `/etc/sudoers`, `/etc/pam.conf`, `/etc/security/pwquality.conf`)·sensitive_files와 `/etc/sudoers.d/`, `/etc/pam.d/` 하위 경로를 재사용한다. 삭제/rename/mode/owner에는 디렉터리 자체도 포함한다. 단순한 `/etc` 전체 확대는 하지 않는다.
+- Falco 0.45.2의 [libs 0.26.1 fs.path 구현](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/sinsp_filtercheck_fspath.cpp)은 성공한 호출에서만 fs.path.*를 제공한다. 접근 거부는 fd.name과 evt.arg.name을 사용한다. 실패한 상대 경로는 cwd/dirfd가 복원되지 않으면 미탐지할 수 있다.
+- [고정 fs.path 구현](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/sinsp_filtercheck_fspath.cpp)은 renameat2만 dirfd 특수 처리를 하고 renameat의 상대 경로는 cwd로 복원한다. 따라서 renameat에 한해 [evt.abspath.src/dst 구현](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/sinsp_filtercheck_event.cpp)을 사용한다. 출력의 engine_source/target은 renameat에서 잘못 복원될 수 있으며 이 호출은 dirfd_source/target으로 판단한다. 절대 경로 및 다른 rename 조건은 그대로다. FD 상태 누락, alias·symlink/hardlink·지원 이벤트 밖 호출까지 보장하지 않는다.
+- UID raw 인자는 UID 타입이다. [비교 허용 검사](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/filter_compare.cpp)가 UID에 대한 숫자 비교를 거부한다. 기존 실패한 equality를 반복하지 않았으며, 별도 set-membership 경로인 in(0)도 실제 엔진에서 실패했다. evt.rawarg는 transformer도 허용하지 않아 숫자 cast 대안을 지원한다고 주장하지 않는다. evt.arg.* 사용자명 의존 조건과 취약한 evt.args 텍스트 파싱은 사용하지 않는다. raw 요청 숫자는 출력에 보존하며 정확한 root 대상 필터는 후속 JSON 조회에서 구분할 수 있다. Falco WARNING 대안은 **root 전용보다 넓은 UID 거부**, 성공 후 **effective root 상태**로 탐지 범위가 달라진다.
+- Stable 5.2.0의 `open_read`는 `fd.typechar='f'`를 요구한다. 디렉터리 두 곳의 성공한 읽기 열기는 별도 매크로로 판정한다. [libs 0.26.1 파서](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/parsers.cpp)는 O_DIRECTORY 플래그로 디렉터리 FD를 분류한다. 해당 플래그 없는 접근 전반이나 실제 내용 열람을 보장하지 않는다.
+- runtime init 분류에는 기존 단계 이름, 허용된 runc 실행 경로, containerd-shim-runc-v2 조상 경로가 모두 필요하다. [고정 버전 구현](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/sinsp_filtercheck_thread.cpp)에서 `proc.aexepath[1]`은 부모, `[2]`는 조부모다. 인덱스가 없으면 조건에서 확인 가능한 조상 각각을 비교하고 출력에는 경로를 공백으로 연결한다.
+- 12월 14일 RabbitMQ의 Root UID WARNING 6건에서 조상 경로로 보인 값은 `/usr/local/sbin/runc`뿐이다. shim을 확인할 수 없어 WARNING을 유지한다. 이름이나 경로만으로 예외를 넓히지 않는다. 기존 조건을 충족하는 디렉터리 열기만 NOTICE로 기록한다. UID 변경 거부와 Stable 탐지에는 이 분류를 적용하지 않는다.
+- [libs 파서](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/parsers.cpp)는 성공한 UID/capset 호출의 상태를 먼저 갱신한다. observed_uid나 thread.cap_effective는 호출 전 상태가 아니다. [Modern eBPF capset](https://github.com/falcosecurity/libs/blob/0.26.1/driver/modern_bpf/programs/tail_called/events/syscall_dispatched_events/capset.bpf.c)은 사용자 요청 구조체 대신 호출 후 현재 task의 E/P/I를 읽는다. event_post_*는 이 값, tracked_*는 thread 추적 상태다. **실제 요청 bit와 정확한 이전/이후 상승은 이 이벤트만으로 제공되지 않는다.** 시험 프로그램의 요청/전후 기록은 별도 증거이며 고정 엔진 규칙이 요청값을 관측한 것으로 간주하지 않는다.
+- user namespace 성공 시 parser가 capability 집합을 갱신하므로 Incubating의 사후 not CAP_SYS_ADMIN 조건을 그대로 복제하면 성공 사례를 놓칠 수 있다. user/mount flag를 명시적으로 제한하고 사후 cap 조건은 쓰지 않았다. CLONE_FILES/CLONE_FS 등만 사용하는 unshare와 명시적 network-only setns는 이 규칙에서 제외한다. 정상 sandbox·권한 하강·같은 namespace 재진입은 여전히 가능하므로 실제 상승/탈출로 판정하지 않는다.
+- Shell은 Stable shell_binaries에 있는 이름의 exec를 대상으로 한다. fork-only `( ... )`, eval/source 같은 Shell 내부 동작과 목록 밖 Shell까지 탐지한다고 주장하지 않는다. namespace 메타데이터가 없는 이벤트는 사용자 규칙의 확정 scope에 매칭하지 못하며 기본 규칙/기존 수집의 미식별 중복을 삭제하지 않는다.
+
+모든 이벤트 기록 및 Warning 이상 알림이라는 기존 설계를 유지한다. NOTICE를 알림 대상으로 올리지 않고 Stable 우선순위도 바꾸지 않는다. 신규 제안 심각도·고위험 capability 목록·정상 예외는 관련 담당자 검토 후 확정해야 한다.
+
+**Local 최종 실측 (2026-12-14)**
+
+- 격리된 시험 Pod에서 일반 호출과 이름 변경을 시도한 호출이 모두 `/etc/sudoers.d` 열기에 성공했다. Falco가 각각 WARNING을 기록했고 사용자가 Loki에서 두 이벤트를 확인했다. 두 번째도 `proc.name=po652-probe`로 기록되어 이름 위장 상태의 식별은 확인하지 못했다.
+- RabbitMQ의 정상 runtime에서 Root UID WARNING 6건이 관측됐다. 조상 신원 조건은 유지했다. 실제 권한 상승 및 runtime NOTICE 양성은 미검증이다.
+- 시험 Pod 2개를 제거했고 기존 애플리케이션 Pod가 유지됐다. 애플리케이션 7/7 Ready, RabbitMQ 정상, Falco 2/2 Ready 및 재시작 0회를 확인했다. [단계별 검증 기록](verification.md#8-falco-사용자-정의-규칙-구현-및-검증-652)에 실측 근거와 한계를 구분했다.
 
 ### Local 빌드 및 적용
 
-저장소 루트에서 일반 kubectl 내장 Kustomize로 빌드한다. 빌드에는 Helm·독립 Kustomize·외부 차트 다운로드·`--enable-helm`이 필요 없다. 출력은 ServiceAccount 1, ConfigMap 2, DaemonSet 1의 **4개**이며 Namespace는 별도다. 실행 중인 Pod의 이미지·규칙·플러그인 다운로드 요구는 기존과 같다.
+저장소 루트에서 일반 kubectl 내장 Kustomize로 빌드한다. 빌드에는 Helm·독립 Kustomize·외부 차트 다운로드·`--enable-helm`이 필요 없다. 출력은 ServiceAccount 1, ConfigMap 3(설정·falcoctl·사용자 규칙), DaemonSet 1의 **5개**이며 Namespace는 별도다. 실행 중인 Pod의 이미지·규칙·플러그인 다운로드 요구는 기존과 같다.
 
 ```powershell
 $manifest = Join-Path $env:TEMP 'peakorder-falco-575.yaml'
@@ -1107,9 +1157,9 @@ kubectl --context kind-peakorder-local -n falco logs -l app=falco -c falco --sin
 
 ### 고정 렌더 결과 재생성·비교
 
-공식 차트 저장소는 `https://falcosecurity.github.io/charts`, 소스는 [falco-9.2.2](https://github.com/falcosecurity/charts/tree/falco-9.2.2/charts/falco)다. `falco-9.2.2.tgz` 아카이브 SHA256은 `b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d`다. 렌더 조건은 Helm v4.3.1, releaseName/namespace `falco`, kubeVersion `1.37.0`, `base/falco/values.yaml` 하나이며 추가 values·API versions·`--set`은 없다. 아카이브 SHA256은 다운로드한 파일의 동일성을 확인하는 값이며 OCI 규칙·플러그인 서명 검증과 구분한다.
+공식 차트 저장소는 `https://falcosecurity.github.io/charts`, 소스는 [falco-9.2.2](https://github.com/falcosecurity/charts/tree/falco-9.2.2/charts/falco)다. `falco-9.2.2.tgz` 아카이브 SHA256은 `b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d`다. 렌더 조건은 Helm v4.3.1, releaseName/namespace `falco`, kubeVersion `1.37.0`, `base/falco/values.yaml` 및 `--set-file`로 전달하는 `rules/peakorder-rules.yaml`이다. 다른 values·API versions·`--set`은 없다. 아카이브 SHA256은 다운로드한 파일의 동일성을 확인하는 값이며 OCI 규칙·플러그인 서명 검증과 구분한다.
 
-`chart.yaml`은 직접 수정하지 않는다. values 또는 차트 버전을 변경할 때만 아래 스크립트로 재생성하고, 원본과 최종 Kustomize diff를 검토한다. 비교 모드는 파일을 덮어쓰지 않고 불일치 시 종료 코드가 실패한다. 이 개발 절차에는 Helm과 외부 차트 저장소 접근이 필요하며, 일반 빌드·배포에는 필요 없다.
+`chart.yaml`은 직접 수정하지 않는다. values·규칙 원본 또는 차트 버전을 변경할 때 아래 스크립트로 재생성하고, 원본과 최종 Kustomize diff를 검토한다. 규칙을 values의 customRules 문자열에 수동 복사하거나 규칙 입력 없이 helm template을 따로 실행하지 않는다. 비교 모드는 파일을 덮어쓰지 않고 불일치 시 종료 코드가 실패한다. 이 개발 절차에는 Helm과 외부 차트 저장소 접근이 필요하며, 일반 빌드·배포에는 필요 없다.
 
 ```powershell
 # 출처 아카이브 SHA256 검증 후 chart.yaml 재생성

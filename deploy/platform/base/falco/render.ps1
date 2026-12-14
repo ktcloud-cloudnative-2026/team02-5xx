@@ -21,7 +21,9 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant
     throw 'Chart archive SHA256 mismatch. Do not regenerate chart.yaml.'
 }
 
-$rendered = & helm template falco $archive --namespace falco --kube-version 1.37.0 -f (Join-Path $PSScriptRoot 'values.yaml')
+$rulesFile = (Join-Path $PSScriptRoot 'rules/peakorder-rules.yaml').Replace('\', '/')
+if (-not (Test-Path -LiteralPath $rulesFile)) { throw 'PeakOrder rules source is missing.' }
+$rendered = & helm template falco $archive --namespace falco --kube-version 1.37.0 -f (Join-Path $PSScriptRoot 'values.yaml') --set-file "customRules.peakorder-rules\.yaml=$rulesFile"
 if ($LASTEXITCODE -ne 0) { throw 'Helm rendering failed.' }
 $rendered = @($rendered | ForEach-Object { $_.TrimEnd() })
 $header = @(
@@ -31,7 +33,8 @@ $header = @(
     '# Chart: falco 9.2.2; appVersion: 0.45.2'
     "# Chart archive SHA256: $chartSha256"
     '# Renderer: Helm v4.3.1; releaseName: falco; namespace: falco; kubeVersion: 1.37.0'
-    '# Values: values.yaml; no extra values, API versions, or --set overrides'
+    '# Values: values.yaml; rules/peakorder-rules.yaml via --set-file customRules.peakorder-rules\.yaml'
+    '# No extra values files, API versions, or other --set overrides.'
     '# Common labels and access restrictions are applied by kustomization.yaml.'
     '# Normalization: UTF-8 without BOM, LF newlines, trailing whitespace removed.'
 )
@@ -41,9 +44,9 @@ if ($Check) {
     if (-not (Test-Path -LiteralPath $output)) { throw 'chart.yaml is missing.' }
     $existing = [System.IO.File]::ReadAllText($output).Replace("`r`n", "`n")
     if ($existing -cne $candidate) {
-        throw 'chart.yaml differs from the pinned chart + values.yaml. Regenerate and review the diff.'
+        throw 'chart.yaml differs from the pinned chart + values.yaml + rules source. Regenerate and review the diff.'
     }
-    Write-Output 'PASS: chart.yaml matches the pinned chart archive and values.yaml.'
+    Write-Output 'PASS: chart.yaml matches the pinned chart archive, values.yaml, and rules source.'
 } else {
     [System.IO.File]::WriteAllText($output, $candidate, (New-Object System.Text.UTF8Encoding($false)))
     Write-Output 'Generated chart.yaml. Review the source diff and the final Kustomize output.'
