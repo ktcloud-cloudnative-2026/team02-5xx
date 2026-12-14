@@ -122,6 +122,7 @@ helm template monitoring prometheus-community/kube-prometheus-stack --version 93
 
 - 이 규칙들(라벨 `team: team02`)만 Discord로 보낸다(아래 "알림 채널"). 차트 기본 규칙은 지금처럼 Prometheus Alerts·Alertmanager 화면에서만 확인한다.
 - `OrderOutboxPending`·`OrderCancelFollowUpManualRequired`는 Order ServiceMonitor(#309)로 수집한다. Sync 전에는 값이 없어 울리지 않는다(Inactive). 6번은 Order 담당 의견(#292 리뷰)에 따라 `outbox-pending` 그룹에 함께 둔다(PrometheusRule 리소스 수는 그대로).
+- `tracing-pipeline`(#666): `TempoDown`·`AlloyDown`·`TraceExportStuck`·`TraceSpansDropped`. 수집 대상은 ServiceMonitor `tempo`, PodMonitor `alloy`이며 Trace 송수신 지표만 저장한다. 대응은 [런북 Tracing](../../../docs/runbook.md#tracing).
 - Outbox 알림은 DB 조회 실패로 지표 값이 NaN이면 울리지 않는다(`docs/observability.md` 4-2 감시 한계).
 - 2·4·7번(`service-health` 그룹)은 차트 기본 규칙 `TargetDown`(10분, warning)·`KubePodCrashLooping`(상태 15분)·`KubeDeploymentReplicasMismatch`(15분)와 겹친다. 기본 규칙은 그대로 두고 peakorder만 더 빠르게(critical) 본다. 같은 사고에 둘 다 울릴 수 있다. 2번은 수집 대상(현재 Cooking·Order·RabbitMQ)만, 7번은 peakorder의 모든 Deployment를 본다.
 

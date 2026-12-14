@@ -42,6 +42,56 @@ defaultRules:
 # --- 팀 알림 규칙 (docs/observability.md 4-2) ---
 # 이 규칙들(team: team02)은 Discord로 간다(아래 Alertmanager 절, #630).
 additionalPrometheusRulesMap:
+  # #666 분산 추적 수집 경로. Tempo·Alloy가 멈춰도 업무 요청은 정상이라, 알림이 없으면 Trace가 끊긴 것을 모른다.
+  # Alloy·Tempo를 설치하지 않은 환경에서는 "중단" 알림 2개가 울린 상태로 남는다.
+  tracing-pipeline:
+    groups:
+      - name: tracing-pipeline
+        rules:
+          - alert: TempoDown
+            expr: 'absent(up{job="tempo"} == 1)'
+            for: 5m
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Tempo가 응답하지 않아 Trace를 저장·조회할 수 없습니다
+              description: 업무 요청은 처리되지만 이 동안의 Trace는 유실될 수 있습니다. 런북 분산 추적 절차로 tempo-0 상태를 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
+          - alert: AlloyDown
+            expr: 'absent(up{job="monitoring/alloy"} == 1) or kube_daemonset_status_number_unavailable{namespace="monitoring",daemonset="alloy"} > 0'
+            for: 5m
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Alloy가 멈춰 로그와 Trace 수집이 끊겼습니다
+              description: 전부 또는 일부 노드의 Alloy가 준비되지 않았습니다. 런북 분산 추적 절차로 DaemonSet 상태를 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
+          # 전송이 막힘: 보낼 Trace가 대기열에 남는다. 대기 시간은 Alloy 재시도(기본 최대 5분)보다 짧아야 울린다(Local에서 5m은 안 울림).
+          - alert: TraceExportStuck
+            expr: 'max by (pod) (otelcol_exporter_queue_size{data_type="traces"}) > 0'
+            for: 2m
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Alloy가 Trace를 Tempo로 보내지 못하고 있습니다
+              description: 대기열이 2분 넘게 비지 않았습니다. 런북 분산 추적 절차로 Tempo와 Alloy 로그를 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
+          # 버려졌거나 받지 않은 Trace. 실패 지표는 처음 실패할 때 생겨 increase()로는 첫 증가를 놓치므로 10분 전 값과 뺀다.
+          - alert: TraceSpansDropped
+            expr: |-
+              (sum(otelcol_exporter_send_failed_spans_total) - (sum(otelcol_exporter_send_failed_spans_total offset 10m) or vector(0))) > 0
+              or (sum(otelcol_exporter_enqueue_failed_spans_total) - (sum(otelcol_exporter_enqueue_failed_spans_total offset 10m) or vector(0))) > 0
+              or sum(increase(otelcol_receiver_refused_spans_total[10m])) > 0
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Trace 일부가 저장되지 않고 버려졌습니다
+              description: 최근 10분 안에 Alloy가 Trace를 보내지 못했거나 받지 않았습니다. 런북 분산 추적 절차로 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
   rabbitmq-dlq:
     groups:
       - name: rabbitmq-dlq
@@ -159,6 +209,22 @@ prometheusOperator:
 prometheus:
   # 차트 밖 수집 대상 (#187, #278, #309)
   additionalServiceMonitors:
+    # #666 추적 저장소: Tempo Service의 지표 포트(3200). 알림과 확인에 쓰는 지표만 저장한다.
+    - name: tempo
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: tempo
+      namespaceSelector:
+        matchNames:
+          - monitoring
+      endpoints:
+        - port: tempo-prom-metrics
+          path: /metrics
+          interval: 30s
+          metricRelabelings:
+            - sourceLabels: [__name__]
+              regex: tempo_distributor_spans_received_total|tempo_discarded_spans_total|tempo_build_info
+              action: keep
     # RabbitMQ 큐별 지표: peakorder의 rabbitmq Service 포트 prometheus(15692, #206).
     # 큐 이름(queue) 라벨이 붙은 묶음만 가져온다 → DLQ 메시지 수(docs/observability.md 4-2 알림 1번)
     - name: rabbitmq
@@ -292,6 +358,22 @@ prometheus:
   # → 선언된 http-envoy-prom(15090)으로 Pod당 대상 1개를 만들고 주소만 15020으로 바꾼다(Istio prometheus-operator 예시와 같은 방식).
   # 메시 전에는 대상이 없어 TargetDown이 나지 않는다. 편입 후에는 count(up{namespace="peakorder", job="<서비스>"}) = Pod 수로 확인한다.
   additionalPodMonitors:
+    # #666 추적 수집기: Alloy는 Service를 끈 상태(#323)라 Pod에서 직접 읽는다. Trace 송수신 지표만 저장한다.
+    - name: alloy
+      namespaceSelector:
+        matchNames:
+          - monitoring
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: alloy
+      podMetricsEndpoints:
+        - port: http-metrics
+          path: /metrics
+          interval: 30s
+          metricRelabelings:
+            - sourceLabels: [__name__]
+              regex: otelcol_(receiver|processor)_.*spans.*|otelcol_exporter_(sent|send_failed|enqueue_failed)_spans.*|otelcol_exporter_queue_(size|capacity)|alloy_build_info
+              action: keep
     - name: peakorder-mesh
       selector:
         matchLabels:
