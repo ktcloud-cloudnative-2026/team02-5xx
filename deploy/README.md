@@ -2,6 +2,114 @@
 
 Kubernetes 매니페스트와 Argo CD 설정을 둡니다. 확정 규칙 원본은 [CLAUDE.md](../CLAUDE.md), 담당자는 [역할표](../docs/roles.md)를 확인합니다.
 
+### Falco 보안 이벤트 대시보드 (#647, Local 선택 구성)
+
+대시보드 JSON은 [platform/base/falco-dashboard/peakorder-falco-security.json](platform/base/falco-dashboard/peakorder-falco-security.json), 공통 ConfigMap 생성은 같은 디렉터리의 Kustomization, Local 진입점은 `platform/local/falco-dashboard`다. 기존 monitoring values·데이터 소스·Grafana·Alloy·Loki 설정과 선택 인프라 관리 방식은 변경하지 않는다. #584의 센서와 #646의 로그 수집 경로를 사용한다. Dev/Prod 진입점·Application은 추가하지 않는다.
+
+- ConfigMap `monitoring/falco-security-dashboard`, 공통 라벨 `app: falco-dashboard`, `team: team02`, 감시 라벨 `grafana_dashboard: "1"`.
+- 안정적 UID `peakorder-falco-security`, 제목 **피크오더 · Falco 보안 이벤트**, JSON 파일명도 다른 대시보드와 겹치지 않게 고정했다. 실제 Local의 수동 생성 대시보드와 충돌 여부는 적용 전 확인한다.
+- kube-prometheus-stack **93.2.2**의 공통+Local values 렌더 기준: sidecar는 monitoring Namespace의 위 라벨을 WATCH하고 `/tmp/dashboards`에 저장한다. `sidecarProvider`는 30초 주기로 읽으며 folder/folderUid는 비어 있어 **General**에 표시된다. `foldersFromFilesStructure: false`, `allowUiUpdates: false`, `disableDeletion: false`를 그대로 사용한다. 별도 폴더·provider·권한은 추가하지 않는다.
+- 기존 Loki UID **`P8E80F9AEF21F6940`**만 참조한다. 로그·Trace 연결 설정은 유지한다. 데이터 소스를 새로 만들지 않는다.
+
+**조회 기준**
+
+스트림은 `{namespace="falco",app="falco",container="falco"}`다. 센서 Pod는 스트림의 `pod`, 센서 노드는 JSON `hostname`이다. 탐지 대상은 `output_fields`의 `k8s.ns.name`, `k8s.pod.name`, `container.name`으로 구분한다. 비거나 `<NA>`인 대상 값은 **미식별**로 묶는다. 심각도는 Falco JSON `priority`를 사용하며 누락 시 Unclassified로 남긴다. Loki의 `detected_level`은 사용하지 않는다.
+
+아래 E는 집계용 파이프라인의 약칭이다. 필요한 JSON 필드를 추출하고 `__error__=""`, 비어 있지 않은 `rule`, 원문 전체의 `fromJson (__line__)` 검사를 거친다. 필드 추출만으로는 rule 뒤에서 잘린 JSON을 놓칠 수 있다. 필터 적용 후 `keep`으로 집계에 필요한 라벨만 남긴다. 실행 가능한 전체 쿼리는 JSON의 `targets[].expr`에 있다.
+
+| 패널 | 조회 내용 |
+| --- | --- |
+| 전체 탐지 건수 | 선택 범위의 `sum(count_over_time(E[$__range])) or vector(0)` |
+| 심각도별 탐지 건수 | `sum by (severity) (count_over_time(E[$__range]))` |
+| 시간대별 탐지 추이 | `sum(count_over_time(E[$__interval])) or vector(0)`. 첫 구간에 선택 시작 전 이벤트가 포함될 수 있어 구간 합을 전체 건수로 사용하지 않는다 |
+| 대상별 탐지 건수 | `sum by (target_namespace, target_container) (count_over_time(E[$__range]))`. 서비스 구분은 대상 컨테이너 기준 |
+| 최근 이벤트 및 센서 로그 | 발생 시각, 심각도, 규칙, 센서 노드·Pod, 대상 Namespace·Pod·컨테이너. 비이벤트 및 JSON 파싱 실패는 규칙 열에 별도 표시 |
+| 이벤트 상세 및 원문 | 발생 시각 링크로 이동해 기존 로그의 상세 필드를 확인한다. 같은 시각의 복수 이벤트도 표시한다 |
+
+기본 조회는 최근 6시간, Loki 보관은 기존 72시간이다. 심각도·대상 Namespace·규칙·대상 Pod로 좁힐 수 있다. 상세 발생 시각은 원문 패널에만 적용한다. 전체 필터에서 목록과 원문은 비이벤트와 파싱 실패를 포함해 각각 최근 200줄을 표시한다. 이 제한은 집계에 적용하지 않는다. kind 공유 커널의 중복도 제거하지 않는다. **탐지 이벤트 수는 고유 공격 수가 아니며 0건으로 센서 정상 여부를 판단할 수 없다.**
+
+**Local 적용 전 확인**
+
+기존 Grafana에 로그인해 위 UID와 제목이 사용 중인지 확인한다. 필요하면 별도 터미널에서 `kubectl --context kind-peakorder-local -n monitoring port-forward --address 127.0.0.1 svc/monitoring-grafana 13149:80`을 실행하고 `http://127.0.0.1:13149`에 접속한다. 기존 대시보드와 Loki UID, Grafana Pod와 재시작 수를 기록한다. 동명 ConfigMap·파일·UID가 이미 있거나 감시 조건이 다르면 적용을 중단한다.
+
+```powershell
+$ctx = 'kind-peakorder-local'
+$entry = 'deploy/platform/local/falco-dashboard'
+kubectl --context $ctx -n monitoring get pods -l app.kubernetes.io/name=grafana
+kubectl --context $ctx -n monitoring get cm -l grafana_dashboard=1 -o 'custom-columns=NAME:.metadata.name'
+kubectl --context $ctx -n monitoring get cm falco-security-dashboard --ignore-not-found
+$grafana = kubectl --context $ctx -n monitoring get deployment monitoring-grafana -o json | ConvertFrom-Json
+($grafana.spec.template.spec.containers | Where-Object name -eq 'grafana-sc-dashboard').env | Where-Object { $_.name -in @('METHOD','LABEL','LABEL_VALUE','NAMESPACE','FOLDER') } | Select-Object name,value
+kubectl --context $ctx -n monitoring get cm monitoring-grafana-config-dashboards -o 'jsonpath={.data.provider\.yaml}'
+kubectl kustomize $entry
+```
+
+**최초 적용 및 실측**
+
+아래 명령은 기존 리소스를 덮어쓰지 않도록 create를 사용한다. 렌더 대상은 ConfigMap 한 개다. Helm 설치·Grafana 재시작·추가 탐지 시험은 필요 없다.
+
+```powershell
+kubectl --context $ctx -n monitoring create --dry-run=server -k $entry
+if ($LASTEXITCODE -ne 0) { throw 'Dashboard dry-run failed' }
+kubectl --context $ctx -n monitoring create -k $entry
+if ($LASTEXITCODE -ne 0) { throw 'Dashboard creation failed' }
+kubectl --context $ctx -n monitoring get cm falco-security-dashboard --show-labels
+kubectl --context $ctx -n monitoring logs -l app.kubernetes.io/name=grafana -c grafana-sc-dashboard --since=5m --prefix
+kubectl --context $ctx -n monitoring get pods -l app.kubernetes.io/name=grafana
+```
+
+1. provider 갱신 후 General에서 제목을 검색하거나 `/d/peakorder-falco-security`를 연다. 기존 대시보드·데이터 소스와 Pod·재시작 수가 유지되고 Query inspector의 Loki UID가 일치하는지 확인한다.
+2. #652에서 Loki 수집이 확인된 **2026-12-14 09:40:00~09:41:00 KST**(00:40~00:41 UTC)를 절대 범위로 선택한다. 심각도 Warning, 규칙 `PeakOrder Sensitive Directory Opened For Reading`, 대상 Namespace `peakorder`, 대상 Pod `po652-dir-1557fdd8`로 좁힌다. 다른 runtime 경고가 있으므로 필터 없는 전체 건수를 2로 가정하지 않는다.
+3. 같은 범위에서 기존 Loki Explore의 아래 쿼리와 대조한다. 예상값은 전체 2, Warning 2, 대상 peakorder/probe 2다. 센서 `falco-7qgr6` / `peakorder-local-worker2`와 대상 Pod를 구분한다. 최근 목록의 두 시각을 각각 클릭해 원문 `time`이 `00:40:24.744444024Z`, `00:40:25.094778035Z`로 끝나는지 확인한다.
+
+```logql
+{namespace="falco",app="falco",container="falco"}
+| json event_rule="rule", event_priority="priority", target_namespace="output_fields[\"k8s.ns.name\"]", target_pod="output_fields[\"k8s.pod.name\"]"
+| __error__="" | event_priority="Warning" | event_rule="PeakOrder Sensitive Directory Opened For Reading"
+| target_namespace="peakorder" | target_pod="po652-dir-1557fdd8"
+```
+
+4. 필터를 초기화하고 심각도별 합계와 대상별 합계를 각각 전체와 비교한다. 미식별 표본이 있으면 대상 Namespace에 미식별을 입력해 확인한다. 이벤트가 없는 범위에서 총합 0을 확인한다. 보관 기간 만료나 표본 부재로 확인할 수 없는 항목은 미검증으로 남긴다. 시험을 다시 발생시키지 않는다.
+
+제거가 필요한 경우 **이번에 생성한 ConfigMap만** `kubectl --context $ctx -n monitoring delete configmap falco-security-dashboard`로 제거한다. provider 갱신 후 기존 대시보드와 데이터 소스가 유지되는지 확인한다.
+
+**기존 ConfigMap 갱신**
+
+기존 #647 ConfigMap을 갱신할 때는 위 최초 생성 절차 대신 저장소 루트에서 다음 명령을 실행한다. 변경 대상이 대시보드 ConfigMap 한 개이고 기존 UID가 일치하는지 확인한다.
+
+```powershell
+$ctx = 'kind-peakorder-local'
+$entry = 'deploy/platform/local/falco-dashboard'
+kubectl --context $ctx -n monitoring get cm falco-security-dashboard --show-labels
+if ($LASTEXITCODE -ne 0) { throw 'Existing dashboard ConfigMap not found' }
+kubectl --context $ctx -n monitoring diff -k $entry
+if ($LASTEXITCODE -gt 1) { throw 'Dashboard diff failed' }
+```
+
+차이를 확인한 후 `kubectl --context $ctx -n monitoring apply -k $entry`로 반영한다. provider 갱신 후 브라우저를 새로 고친다. 총합이 축약 없는 정수인지, 심각도별 막대와 최근 목록의 색상이 일치하는지, 대상별 표에 Namespace·컨테이너·탐지 건수가 모두 보이는지 확인한다. 최근 목록은 대시보드 시간대의 밀리초까지 표시하고 원문 링크에는 원래 나노초 시각을 전달한다.
+
+**정적 검증 및 격리 시험 기록**
+
+- 2026-12-11 기존 격리 시험에서 Grafana 13.3.1 파일 provisioning, Loki UID 조회, 최근 로그 labels 프레임을 확인했다. 당시 JSON 기준이다.
+- 2026-12-14 #584·#646 통합 후 Helm 93.2.2 렌더에서 위 provider·감시 조건과 Loki UID를 확인했다. 기본 대시보드 24개와 UID·제목·파일명 충돌이 없고 ConfigMap 이름도 중복되지 않았다. Kustomize 단일 ConfigMap, Kubernetes 1.37 strict 1/1 통과.
+- 격리 Loki 3.7.10에서 6개 패널 쿼리 통과. 합성 이벤트 6건, 미식별 3건, 동일 시각 2건 보존, 빈 범위 0 확인. 별도 시험에서 #652 두 건의 조회 필드만 재사용했다. Warning 2건, 대상 필터 및 시각별 상세 조회가 일치했고 비이벤트 1줄·파싱 실패 3줄은 집계에서 제외되고 목록과 원문에 남았다.
+- Local 화면에서 심각도별 패널의 `No numeric fields found`가 보고됐다. Grafana 13.3.1 변환 코드로 기존 필터가 `Value` 외의 숫자 열을 제거하는 경우를 재현했다. 실제 오류 당시의 집계 프레임은 확보하지 못했다. 두 집계 패널은 라벨을 열로 분리하고 병합한 뒤 시간 열만 제외하며 숫자 타입에 탐지 건수 서식을 지정한다.
+- 수정 후 모의 집계 프레임과 기존 격리 Grafana 로그 응답으로 변환 결과를 확인했다. 이전 Loki 실행 검증과 별개로 쿼리·필터가 그대로인지 비교했다.
+
+**최종 Local 실측 (2026-12-14)**
+
+사용자가 기존 Local Grafana와 Loki에서 확인한 결과다. 전체 집계와 #652의 두 이벤트를 좁혀 본 결과를 구분했다. 추가 탐지 시험은 수행하지 않았다.
+
+| 확인 항목 | 실측 결과 |
+| --- | --- |
+| 자동 로드 및 갱신 | 기존 sidecar가 대시보드 ConfigMap을 자동으로 로드하고 변경 사항도 반영했다. 갱신 후 심각도별 패널의 `No numeric fields found` 오류가 해소됐다. |
+| 전체 집계 | 같은 조회 조건에서 전체 **3,518건**, 심각도별 합계 **3,518건**, 대상별 합계 **3,518건**이 일치했다. 대상 미식별 **68건**은 전체에 포함된다. |
+| #652 기존 이벤트 | 09:40~09:41 KST에 위 조건으로 조회한 `PeakOrder Sensitive Directory Opened For Reading` Warning 2건의 필터·집계 결과, 발생 시각, 센서 및 대상 정보가 기존 증거와 일치했다. |
+| 상세 조회 및 빈 상태 | 개별 발생 시각을 클릭해 해당 JSON 원문 1건을 확인했다. 일치하는 이벤트가 없는 조건에서는 전체 0건과 빈 상태가 정상 표시됐다. |
+| 운영 상태 | Grafana 3/3 Ready, 적용 이후 재시작 없음. 기존 대시보드 ConfigMap 24개 유지, 신규 1개 추가로 총 25개를 확인했다. |
+
+기존 ConfigMap 수량과 이번 대시보드의 Loki 조회 동작을 확인했다. 기존 대시보드 각각의 화면과 모든 데이터 소스를 전수 검증하지는 않았다.
+
 서비스별 Kustomize Base + dev/prod Overlay를 사용합니다. [Auth 배포 구성](apps/auth-service/README.md)과 [Argo CD dev 연결 절차](argocd/README.md)를 참고합니다.
 
 ```text
