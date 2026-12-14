@@ -69,13 +69,35 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 - background·cleanup·reports는 차트 기본 한도(128Mi)의 70~77%를 쓴다. admission은 요청보다 많이 쓴다. Enforce 전환(admission 이중화)과 함께 공통 values의 요청·한도를 다시 정한다. 반영 직후(12-09)에는 reports가 첫 검사로 CPU 216m를 썼다.
 
+### admission controller 이중화 (#613)
+
+Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대로다.
+
+| 항목 | 이전 | #613 |
+| --- | --- | --- |
+| admission controller | 1개 | 2개, 노드별 분산(`topologySpreadConstraints` hostname, ScheduleAnyway), PDB `minAvailable: 1` |
+| admission 메모리 요청 / 한도 | 128Mi / 384Mi | 192Mi / 384Mi |
+| background·cleanup·reports 메모리 요청 / 한도 | 64Mi / 128Mi | 128Mi / 256Mi (replica 1 유지, leader election) |
+
+- worker가 2대라 admission은 2개로 했다. 3개면 한 노드에 2개가 몰린다.
+- Local 시험(2026-12-10, kind worker 2대). 0.5초 간격으로 latest 태그 Deployment를 `--dry-run=server`로 만들어, Warn 응답이 왔는지(검사가 실행됐는지) 셌다.
+
+| 시험 | admission 1개 | admission 2개 |
+| --- | --- | --- |
+| admission Pod 1개 삭제 | 60회 중 24회 검사 없이 통과(약 20초 동안) | 60회 모두 검사 |
+| worker 1대 정지(`docker stop`) | — | 120회 모두 검사. 응답 중앙값 217ms, 최대 506ms |
+
+- 실패 정책을 Ignore로 강제하고 있어, 1개일 때 검사가 빠진 요청은 거부되지 않고 그냥 통과했다. Enforce 뒤라면 이 동안 서명 없는 이미지도 배포될 수 있었다.
+- 확인하지 못한 것: kind의 `docker stop`은 멈춘 Pod 주소로의 연결이 바로 실패한다. 실제 VM이 꺼지면 연결이 시간 초과(webhook 기본 10초)까지 기다릴 수 있다. dev 노드 장애 시험에서 같은 방식으로 다시 잰다.
+- dev 요청 증가: CPU +100m, 메모리 약 +450Mi. 12-10 dev worker 2대의 메모리 요청 합계는 6,226Mi이고, 반영 후 약 6,670Mi다. worker 1대의 할당 가능 메모리(약 7,770Mi) 안에 들어간다.
+
 ## Enforce(Deny) 전환 조건
 
 | 정책 | 조건 |
 | --- | --- |
 | 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 |
 | 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후, 팀 GHCR 이미지를 쓰는 Deployment 7개 각각의 `verify-image-signatures` 결과가 pass인지 확인. pass 건수 합계로 판단하지 않는다 |
-| 공통 | admission controller 2~3개와 PDB, webhook 실패 정책 Ignore 강제 해제 여부 결정 |
+| 공통 | admission controller 2개와 PDB(#613). webhook 실패 정책 Ignore 강제 해제 여부는 Enforce 전환 PR에서 결정 |
 
 전환은 `validationActions`를 `[Deny]`로 바꾸는 PR로 한다(필수 리뷰 대상). Local에서 먼저 확인한다.
 

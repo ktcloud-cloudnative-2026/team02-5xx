@@ -204,6 +204,7 @@ Argo CD AppProject:
 - **dev 반영(2026-12-09, #590)**: Argo CD `kyverno-dev`·`kyverno-policies-dev`를 Sync했고, 둘 다 Synced·Healthy다. 정책은 Audit·Warn이라 배포를 막지 않는다.
   - PolicyReport(2026-12-10, `peakorder` Deployment 7·StatefulSet 2 기준): 허용 목록 위반 0, latest 위반 0, 서명 검증 pass 5·fail 2(auth·web-frontend, 2-1 참고).
   - 배포 차단 정책이 있는 환경: Dev·Prod 0 → Dev 1(보고 단계). prod는 아직이다.
+- **admission controller 이중화(#613, Local)**: 1개 → 2개. admission Pod 하나를 지우는 동안 검사 없이 통과한 요청이 60회 중 24회 → 0회가 됐다([kyverno.md](kyverno.md#admission-controller-이중화-613)).
 
 ### 4-3. 사용자 RBAC 역할 Local 검증 (#579)
 
