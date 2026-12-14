@@ -44,7 +44,7 @@ export function sender(url, { request = fetch, now = Date.now, wait = sleep, log
       let status = 0;
       try {
         const response = await request(url, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+          method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(timeout),
           headers: { 'Content-Type': 'application/json' }, body,
         });
         status = response.status;
@@ -57,7 +57,8 @@ export function sender(url, { request = fetch, now = Date.now, wait = sleep, log
           const seconds = Math.max(header, Number(data?.retry_after) || 0, reset);
           next = Math.max(next, now() + (seconds > 0 ? seconds : 5) * 1000);
         } else {
-          await response.body?.cancel();
+          // Cleanup failures must not reclassify a received status as a transport failure.
+          try { await response.body?.cancel(); } catch {}
         }
       } catch {
         status = 0;

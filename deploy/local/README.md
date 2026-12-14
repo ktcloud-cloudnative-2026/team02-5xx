@@ -1258,7 +1258,7 @@ Kustomize 구성과 Helm upgrade/rollback/uninstall을 혼용하면 동일 리�
 - 기존 센서 ServiceAccount는 변경하지 않는다. Sidekick은 1 replica, ClusterIP TCP 2801만 사용한다. NetworkPolicy가 같은 Namespace의 Falco Pod에서 오는 수신만 허용한다. CNI 정책 집행과 다른 허용 정책의 합산은 실환경에서 확인한다. 의존 차트의 API 토큰·Role·RoleBinding·Secret 전체 참조·보조 포트는 사용하지 않는다. UI, 외부 노출, 자동 대응 및 별도 데이터 소스는 없다.
 - 내장 Discord 출력은 원문과 문자열 필드를 넣는다. [고정 버전 Webhook 출력](https://github.com/falcosecurity/falcosidekick/blob/2.32.0/outputs/webhook.go)에 `WEBHOOK_MINIMUMPRIORITY=warning`을 설정하고 `127.0.0.1:9910/event`로만 전달한다. 동일 Pod의 Node.js 표준 모듈 전송기가 우선순위를 다시 확인한다. 내장 Test rule의 임계값 우회도 차단한다. 전송기 전용 Service는 없다.
 - 전송기만 `falco/falco-discord` Secret의 `webhook-url` 키를 참조한다. Local overlay의 `ALERT_ENVIRONMENT=Local`은 메시지에 고정 표시된다. 이후 Dev·Prod는 각자 별도 채널·Secret과 Dev 또는 Prod 값을 사용해야 한다. 이번에는 연결하지 않았다.
-- 전송 내용은 환경·원래 심각도·규칙·탐지 UTC 시각·센서 노드·대상 Namespace/Pod/컨테이너 8개뿐이다. 값은 각각 240 Unicode 코드 포인트까지이며 누락은 Unknown이다. [Discord embed 한도](https://docs.discord.com/developers/resources/message#embed-limits)를 지킨다. 원문, 명령 인자, 파일 내용, 자유 형식 오류는 전달하지 않는다. 멘션은 끄고 TLS 인증서 검증을 유지한다. URL은 discord.com의 HTTPS Webhook 기본 주소만 받으며 리다이렉트를 따라가지 않는다. 로그에는 상태·시도 번호 및 고정 실패 문구만 남긴다.
+- 전송 내용은 환경·원래 심각도·규칙·탐지 UTC 시각·센서 노드·대상 Namespace/Pod/컨테이너 8개뿐이다. 값은 각각 240 Unicode 코드 포인트까지이며 누락은 Unknown이다. [Discord embed 한도](https://docs.discord.com/developers/resources/message#embed-limits)를 지킨다. 원문, 명령 인자, 파일 내용, 자유 형식 오류는 전달하지 않는다. 멘션은 끄고 TLS 인증서 검증을 유지한다. URL은 discord.com의 HTTPS Webhook 기본 주소만 받으며 Node.js fetch의 `redirect: 'manual'`로 3xx 응답을 직접 확인한다. 목적지로 이동하거나 재시도하지 않고, 본문 정리 실패 시에도 확인된 상태를 유지한다. 로그에는 상태·시도 번호 및 고정 실패 문구만 남긴다.
 
 ### 재현과 규칙 보존
 
@@ -1266,16 +1266,13 @@ Kustomize 구성과 Helm upgrade/rollback/uninstall을 혼용하면 동일 리�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File deploy/platform/base/falco/render.ps1 -Check
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File deploy/platform/base/falco/render.ps1 -Sidekick -Check
 node --test deploy/platform/base/falco-sidekick/relay.test.mjs
-git fetch origin pull/657/head
-$rev = '7d1dbc97df6072211c7b430e2543e10fe11617c6'
-if ((git rev-parse FETCH_HEAD) -ne $rev) { throw 'Review updated #657 before rendering' }
-$bundle = powershell.exe -NoProfile -ExecutionPolicy Bypass -File deploy/platform/local/falco-alerts/prepare.ps1 -RulesRef $rev | Select-Object -Last 1
+$bundle = powershell.exe -NoProfile -ExecutionPolicy Bypass -File deploy/platform/local/falco-alerts/prepare.ps1 | Select-Object -Last 1
 if ($LASTEXITCODE -ne 0 -or !$bundle) { throw 'Integration render failed' }
 ```
 
-**#657 병합 전에는 이 브랜치의 falco 및 falco-alerts 디렉터리를 직접 적용하지 않는다.** 현재 main에는 사용자 규칙이 없다. 준비 스크립트는 지정한 Git 커밋의 센서만 임시 폴더로 내보내고 현재 알림 구성을 결합한다. 18개 규칙 수·로드 경로를 확인한 뒤 `sidekick.yaml`, `alerts.yaml`, `rollback.yaml`을 만든다. 복구본은 같은 센서에서 HTTP만 꺼진 구성이다. 현재 설치본과 다르면 중단하고 실제 설치 revision을 확인한다.
+#657이 main에 병합되어 별도 PR 참조 없이 통합 HEAD를 사용한다. 센서 렌더는 사용자 규칙 18개를 포함하고 `-Sidekick` 분기는 의존 차트의 Service와 Deployment를 생성한다. 두 `-Check`와 테스트가 모두 성공한 뒤 진행한다. `prepare.ps1`은 기본적으로 HEAD에서 센서를 내보내고 작업 디렉터리의 알림 overlay와 Sidekick 구성을 사용해 임시 폴더에 `sidekick.yaml`, `alerts.yaml`, `rollback.yaml`을 생성한다. 이 과정에서 클러스터에 접근하지 않는다. 활성화·복구 센서의 차이는 HTTP 출력 인자뿐이어야 하며 Stable 다음에 사용자 규칙이 로드되는지, ConfigMap 마운트와 JSON stdout이 유지되는지 대조한다.
 
-#657 병합 후 최신 main을 통합하고 사용자 규칙을 주입하는 기존 render.ps1 경로와 -Sidekick 분기를 모두 유지한다. 두 -Check를 실행하고 위 prepare.ps1에서 -RulesRef를 생략해 통합 HEAD로 다시 만든다. 두 센서 간 HTTP 인자 외 차이가 없는지, 18개 규칙 원문과 ConfigMap 마운트, strict 스키마를 다시 대조한다. 규칙 수가 바뀌면 검토 후 검증 기준을 갱신한다.
+**현재 Local에는 #662의 Prometheus 자체 관측성 구성이 적용돼 있다.** 위 두 센서 파일은 Git 기준 검증 산출물이며 현재 설치본의 백업이 아니다. #662 설정을 포함하지 않는 활성화본과 복구본 모두 현재 Local에 적용하지 않는다. 향후 시험 전 설치된 지표 설정과 정책을 보존하는 동일 기준으로 두 파일을 다시 만들고, 기존 센서와 복구본의 diff가 0이 아니면 중단한다. 과거 시험의 복구본도 재사용하지 않는다.
 
 ### 실제 Local 적용 순서 (사용자 실행)
 
@@ -1361,7 +1358,7 @@ kubectl --context $ctx -n falco get ds,deploy,pods
 
 **전송 한계** — 전송기는 한 번에 한 요청, 시작 간격 최소 1초로 동작한다. 요청 제한 4초, 최초 포함 최대 3회, 429는 [Discord의 Retry-After와 rate limit 응답](https://docs.discord.com/developers/topics/rate-limits)을 따르며 5xx·연결 오류에는 1초·2초 대기한다. 그 외 4xx와 리다이렉트는 재시도하지 않는다. 전송기 수락 후 최대 25초, 대기 포함 32건 한도로 초과 시 실패를 기록하고 503을 반환한다. Sidekick 자체 대기와 네트워크 지연은 별도다. 영속 큐와 exactly-once 보장은 없으며 타임아웃 재시도 시 중복 도달할 수 있다. 실패를 이유로 탐지 원문을 삭제하거나 임계값을 변경하지 않는다. 반복 경고 운영 방침은 Dev 재평가와 Prod 적용 전에 협의한다.
 
-### #659 정적 검증 및 격리 시험 (2026-12-14)
+### #659 정적 검증 및 격리 시험 (2026-12-14, #657 병합 전 기록)
 
 | 범위 | 결과 |
 | --- | --- |
@@ -1371,6 +1368,8 @@ kubectl --context $ctx -n falco get ds,deploy,pods
 | 격리 전송 | 외부 네트워크가 없는 Docker에서 실제 Sidekick 2.32.0 → Node.js 24.24.0 → 모의 수신처로 확인했다. 8단계 중 Emergency·Alert·Critical·Error·Warning만 전달하고 Notice·Informational·Debug는 미전달했다. 환경·시각·센서·대상 8개 필드와 원문/명령 인자 제외를 확인했다. |
 | 제한·실패 | 모의 429 후 대기 및 성공, 503 3회로 종료, 400 즉시 실패, 4초 타임아웃 후 재시도 성공. 표준 모듈 테스트 7/7 통과. 토큰 대신 사용한 시험 표식이 전송 본문·오류 로그에 출력되지 않았다. |
 | 기록 경로 | [libs 0.26.1 공개 캡처](https://github.com/falcosecurity/libs/blob/0.26.1/test/libsinsp_e2e/resources/captures/test_ipv6_client.scap)를 임시 시험 규칙으로 오프라인 재생했다. HTTP 연결 실패 2회에도 JSON stdout 2건이 남았다. 이 두 줄을 격리 Loki 3.7.10에 직접 넣고 원문 일치 2/2를 확인했다. 이 격리 시험은 Alloy를 거치지 않았다. 실제 Local 수집 결과는 아래에 별도로 기록했다. |
+
+**#657 병합 후 재검증** — main `b810420` 통합 후 센서와 Sidekick 고정 렌더가 각각 일치했고 Kubernetes 1.37 strict 검사에서 Sidekick 4개·알림 센서 5개·복구 센서 5개가 통과했다. 두 센서의 HTTP 출력 인자 외 차이는 없었다. Node.js 24 테스트 9/9가 통과했다. 실제 fetch와 loopback HTTP 302 응답에서 최초 요청 1회, 목적지 요청 0회, 최종 실패 반환 및 고정 상태·실패 문구만 기록됨을 확인했다. 별도 모의 시험에서 3xx 본문 정리 실패도 재시도로 이어지지 않았다. 외부 Discord 전송이나 Local 재적용은 하지 않았다.
 
 #652 마지막 표본에서 rabbitmq-0의 정상 Root UID WARNING이 약 50초 관측 중 6건 발생했다. 약 30초마다 3건이 발생했고 가장 가까운 두 건은 약 0.294초 간격이었다. 이 표본의 평균만으로 리밋 여유를 판단할 수 없다. 1초 간격 전송 시 인접 두 건은 순차 대기하고, 다른 규칙·센서 중복·429 재시도가 겹치면 대기 시간이 더 늘어난다. Discord의 실제 한도는 응답 헤더 기준이며 고정 건수로 가정하지 않는다. 기존 경고의 심각도·예외·중복 처리에는 손대지 않았다.
 
@@ -1389,6 +1388,8 @@ kubectl --context $ctx -n falco get ds,deploy,pods
 | 복구 | HTTP 출력 비활성화 후 Git for Windows의 diff.exe를 사용한 `kubectl diff`에서 복구본과 일치(종료 코드 0). 사용자 정의 규칙 18개 유지, Falco 2/2 Ready, 앱 7/7 Ready 및 기존 Pod 유지, RabbitMQ 1/1 Ready |
 
 **판정 한계** — 4건의 HTTP 응답 지연은 모두 30초 미만이다. 실제 Discord 메시지 생성 시각과 탐지 시각의 정확한 차이는 측정하지 않아 30초 도달 목표의 최종 판정은 보류한다. Notice 이하 미전달은 격리 시험에서 통과했고 실제 Local에서는 미검증이다.
+
+**후속 검증** — RabbitMQ의 readiness(15초)·liveness(30초) exec probe 주기는 30초 동안 세 차례 실행되는 패턴과 맞지만 반복 WARNING의 원인인지는 확인하지 못했다. Local 통합 및 Dev에서 실행 시각·프로세스·대상 컨테이너를 이벤트와 대조한다. relay readiness probe는 10초마다 별도 `node -e` 프로세스를 시작하므로 전송 중 probe가 겹칠 때의 최대 메모리와 128Mi 제한 대비 여유도 측정한다. 이번 검증에서는 측정하지 않았다.
 
 **후속 조치** — Dev에서 정상 runtime WARNING 발생률과 채널 전송 제한 영향을 재평가하고 Prod 적용 전에 처리 방침을 확정한다. 이번 시험을 근거로 이벤트 심각도나 탐지 예외, 중복 처리 기준을 변경하지 않는다.
 

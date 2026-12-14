@@ -1,10 +1,10 @@
-# Offline build only. Until #657 merges, pass its reviewed commit, not an unrelated worktree.
+# Offline build only. Use the integrated sensor revision by default.
 [CmdletBinding()]
 param([string]$RulesRef = 'HEAD')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 $revision = git -C $root rev-parse --verify --end-of-options "$RulesRef^{commit}"
-if ($LASTEXITCODE -ne 0) { throw 'Missing rules commit. Fetch the reviewed #657 revision.' }
+if ($LASTEXITCODE -ne 0) { throw 'Missing sensor commit. Check RulesRef.' }
 $out = Join-Path ([IO.Path]::GetTempPath()) ('po659-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $out | Out-Null
 $archive = Join-Path $out 'sensor.tar'

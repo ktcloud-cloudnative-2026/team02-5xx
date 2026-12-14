@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { message, receiver, sender } from './relay.mjs';
 
@@ -30,7 +31,7 @@ function fixture(responses) {
     now: () => time, wait: async ms => { time += ms; }, log: x => logs.push(x),
     request: async (_, options) => {
       attempts.push(time);
-      assert.equal(options.redirect, 'error');
+      assert.equal(options.redirect, 'manual');
       const entry = responses.shift();
       if (!entry) throw new Error('PRIVATE_MARKER');
       const [status, headers, text] = entry;
@@ -110,4 +111,49 @@ test('a timed out request is aborted before the bounded retry', async () => {
   assert.equal(calls, 2);
   assert.equal(aborted, true);
   assert(Date.now() - start >= 3900);
+});
+
+test('manual redirects fail once even if response cleanup fails', async () => {
+  for (const status of [300, 301, 302, 303, 307, 308, 399]) {
+    let calls = 0;
+    const logs = [];
+    const send = sender('PRIVATE_URL', {
+      log: line => logs.push(line),
+      request: async () => {
+        calls++;
+        return {
+          status, headers: new Headers(),
+          body: { cancel: async () => { throw new Error('PRIVATE_BODY'); } },
+        };
+      },
+    });
+    assert.equal(await send(event), false);
+    assert.equal(calls, 1);
+    assert.deepEqual(logs, ['discord status=' + status + ' attempt=1', 'discord delivery failed']);
+  }
+});
+
+test('real fetch neither follows nor retries redirects and logs only status', async t => {
+  let initial = 0, destination = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.url === '/PRIVATE_URL?token=PRIVATE_TOKEN') {
+      initial++;
+      res.writeHead(302, { Location: '/PRIVATE_DESTINATION' }).end('PRIVATE_RESPONSE');
+    } else {
+      destination++;
+      res.writeHead(204).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const logs = [];
+  const url = 'http://127.0.0.1:' + server.address().port + '/PRIVATE_URL?token=PRIVATE_TOKEN';
+  const send = sender(url, { log: line => logs.push(line) });
+  assert.equal(await send({ content: 'PRIVATE_REQUEST' }), false);
+  assert.equal(initial, 1);
+  assert.equal(destination, 0);
+  assert.deepEqual(logs, ['discord status=302 attempt=1', 'discord delivery failed']);
 });
