@@ -1,0 +1,73 @@
+# #510 작업 5-2(#664): 서비스 간 내부 호출의 Outlier Detection(이상 Pod 일시 제외).
+# - dev만 둔다. Local은 replica 1이라 제외할 Pod가 없어 의미가 없다.
+# - 5xx 연속 5번이면 그 Pod를 30s 제외, 10s마다 판정. 한 번에 최대 50%만 제외(나머지는 계속 받음).
+# - 호출하는 쪽 sidecar가 판정한다. 호출자 편입 전에는 동작하지 않는다.
+# - tls를 적지 않는다(auto mTLS 유지). PERMISSIVE/STRICT 전환과 무관하다.
+# - 되돌리기: kustomization.yaml에서 이 파일 한 줄을 빼고 Sync.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: menu-service
+  namespace: peakorder
+  labels:
+    app: mesh-policies
+    team: team02
+spec:
+  host: menu-service.peakorder.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: inventory-service
+  namespace: peakorder
+  labels:
+    app: mesh-policies
+    team: team02
+spec:
+  host: inventory-service.peakorder.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: payment-service
+  namespace: peakorder
+  labels:
+    app: mesh-policies
+    team: team02
+spec:
+  host: payment-service.peakorder.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: cooking-service
+  namespace: peakorder
+  labels:
+    app: mesh-policies
+    team: team02
+spec:
+  host: cooking-service.peakorder.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
