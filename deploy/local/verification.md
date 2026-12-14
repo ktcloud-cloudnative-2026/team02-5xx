@@ -974,4 +974,4 @@ Stable 5.2.0의 `open_read`는 일반 파일 유형만 허용하므로 디렉터
 
 ### 후속 Local 통합 및 Dev 검증
 
-팀 리뷰에서 제기된 정상 동작의 탐지 영향을 Local 통합 환경과 Dev에서 각각 확인한다. RabbitMQ의 주기적인 probe와 종료 시 preStop 실행, Istio sidecar의 기동·운영·종료 시점을 구분해 규칙명, 심각도, 대상 컨테이너, 반복 빈도 및 알림 영향을 대조한다. 기존 RabbitMQ runtime WARNING 관측만으로 이 동작들이 원인이라고 단정할 수 없다. 이 항목들은 미검증이며 이번 통합에서 탐지 예외나 심각도를 변경하지 않았다.
+팀 리뷰에서 제기된 정상 동작의 탐지 영향을 Local 통합 환경과 Dev에서 각각 확인한다. RabbitMQ의 주기적인 exec probe, 백엔드 6개 서비스의 종료 시 Shell 기반 preStop 실행, Istio sidecar의 기동·운영·종료 시점을 구분해 규칙명, 심각도, 대상 컨테이너, 반복 빈도 및 알림 영향을 대조한다. 기존 RabbitMQ runtime WARNING 관측만으로 이 동작들이 원인이라고 단정할 수 없다. 이 항목들은 미검증이며 이번 통합에서 탐지 예외나 심각도를 변경하지 않았다.
