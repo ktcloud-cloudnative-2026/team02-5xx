@@ -40,7 +40,7 @@ defaultRules:
     windows: false
 
 # --- 팀 알림 규칙 (docs/observability.md 4-2) ---
-# 알림 채널(#138)이 정해지기 전까지는 Prometheus·Alertmanager 화면에서만 확인한다.
+# 이 규칙들(team: team02)은 Discord로 간다(아래 Alertmanager 절, #630).
 additionalPrometheusRulesMap:
   rabbitmq-dlq:
     groups:
@@ -341,9 +341,48 @@ prometheus:
         memory: 1Gi
 
 # --- Alertmanager ---
-# 알림 채널은 #138 결정 전이라 기본 설정 그대로 두고 화면에서만 확인한다. dev에서는 저장소 없이 시작.
+# #630: 팀 알림 규칙(라벨 team: team02)만 Discord로 보낸다. 차트 기본 규칙(Watchdog 등)은 보내지 않는다.
+# - webhook URL은 Git에 없다. dev에 직접 만든 Secret alertmanager-discord(키 webhook-url)를 마운트해 파일로 읽는다(README "알림 채널").
+# - Local은 Secret이 없어 local/monitoring/values.yaml에서 마운트와 Discord route를 끈다.
+# - routes·receivers는 목록이라 차트 기본값을 통째로 바꾼다 → 기본값의 null·Watchdog도 여기 다시 적는다. inhibit_rules·templates는 차트 기본값 그대로.
 alertmanager:
+  config:
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"
+          matchers:
+            - alertname = "Watchdog"
+        - receiver: discord
+          matchers:
+            - team = "team02"
+    receivers:
+      - name: "null"
+      - name: discord
+        discord_configs:
+          - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord/webhook-url
+            send_resolved: true
+            # Discord 제한: 제목 256자, 본문 2,000자. 알림마다 요약·대상·시작 시각·런북만 보낸다.
+            title: >-
+              [{{ .Status | toUpper }}{{ if eq .Status "firing" }} {{ .Alerts.Firing | len }}건{{ end }}]
+              {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})
+            # 본문은 줄바꿈을 유지해야 해서 |- 로 쓴다(>-는 한 줄로 합쳐짐). 시각은 KST(tz 함수, v0.35.0 확인).
+            message: |-
+              {{ range .Alerts -}}
+              **{{ .Annotations.summary }}**
+              대상: {{ .Labels.namespace }}{{ with .Labels.job }} / {{ . }}{{ end }}{{ with .Labels.deployment }} / {{ . }}{{ end }}
+              시작: {{ (.StartsAt | tz "Asia/Seoul").Format "01-02 15:04" }} KST
+              {{ with .Annotations.runbook_url }}런북: {{ . }}
+              {{ end }}
+              {{ end -}}
   alertmanagerSpec:
+    # Operator가 /etc/alertmanager/secrets/<이름>/ 에 마운트한다. Secret은 dev에 직접 만든다(값은 Git에 없음).
+    secrets:
+      - alertmanager-discord
     podMetadata:
       labels:
         app: alertmanager

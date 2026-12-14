@@ -4,6 +4,6 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/web-frontend
-    newTag: sha-a989671a419cf02ec8d806fbc7cd277261aacfb9
+    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
 patches:
   - path: resources-patch.yaml

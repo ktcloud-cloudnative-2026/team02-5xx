@@ -23,3 +23,8 @@ Thumbs.db
 kubeconfig
 kubeconfig.*
 admin.conf
+
+# Personal Local overlays and update records (no credentials in update records)
+deploy/local/.local-image-overrides/
+deploy/local/.update-state.json*
+deploy/local/.update.lock

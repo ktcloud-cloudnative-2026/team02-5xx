@@ -1,5 +1,6 @@
 // Issue #281: main에서 게시한 이미지 중 소스가 바뀐 서비스만 dev overlay 태그 갱신 PR로 만든다.
 // Issue #598: 공통 Dockerfile(.github/ci/docker/)이 바뀌어도 이미지 내용이 바뀌므로 갱신 대상에 넣는다.
+// Issue #638: 같은 PR에서 선정된 서비스의 Local 이미지 태그도 Dev와 맞춘다.
 // 배포 경로(Git PR → Argo CD)는 그대로 두고, 사람이 만들던 태그 PR 작성만 자동화한다.
 // base·prod overlay는 변경하지 않으며 latest 같은 고정 태그를 쓰지 않는다.
 import { spawnSync } from "node:child_process";
@@ -27,7 +28,8 @@ function escapeRegExp(value) {
 
 function tagPattern(imageName) {
   return new RegExp(
-    `(-\\s+name:\\s+${escapeRegExp(imageName)}\\s*\\r?\\n\\s+newTag:\\s+)(sha-[a-f0-9]{40})\\b`,
+    `(^[ \\t]*-[ \\t]+name:[ \\t]+${escapeRegExp(imageName)}[ \\t]*(?:#[^\\r\\n]*)?\\r?\\n(?:[ \\t]*(?:#[^\\r\\n]*)?\\r?\\n)*[ \\t]+newTag:[ \\t]+)(sha-[a-f0-9]{40})(?=[ \\t]*(?:#[^\\r\\n]*)?\\r?$)`,
+    "m",
   );
 }
 
@@ -45,7 +47,7 @@ export function replaceDevTag(content, image, newTag) {
   }
   const pattern = tagPattern(image);
   if (!pattern.test(content)) {
-    throw new Error(`dev overlay에서 ${image}의 newTag를 찾을 수 없습니다.`);
+    throw new Error(`overlay에서 ${image}의 newTag를 찾을 수 없습니다.`);
   }
   return content.replace(pattern, `$1${newTag}`);
 }
@@ -136,9 +138,24 @@ export function planUpdates({ root, repository, sha, published, changed }) {
       skip("이전 dev 태그 이후 서비스 소스·공통 Dockerfile 변경 없음");
       continue;
     }
+    const localOverlay = `deploy/apps/${deployName}/overlays/local/kustomization.yaml`;
+    const localFile = join(root, localOverlay);
+    if (!existsSync(localFile)) {
+      throw new Error(`local overlay 없음: ${localOverlay}`);
+    }
+    const localContent = readFileSync(localFile, "utf8");
+    const localOldTag = readDevTag(localContent, image);
+    if (!localOldTag) {
+      throw new Error(
+        `local overlay에서 sha 태그를 찾지 못함: ${localOverlay}`,
+      );
+    }
     updates.push({
       id: service.id,
       overlay,
+      localOverlay,
+      localOldTag,
+      localContent: replaceDevTag(localContent, image, newTag),
       image,
       oldTag,
       newTag,
@@ -160,7 +177,7 @@ export function prBody({ sha, repository, updates, skipped }) {
   const lines = [
     "## 무엇을 바꿨나",
     "",
-    `main \`${sha.slice(0, 7)}\`에서 GHCR에 게시된 이미지 중, 이전 dev 태그 이후 **서비스 소스나 공통 Dockerfile이 바뀐 서비스만** dev overlay 태그를 갱신합니다. CI가 자동으로 만든 PR입니다.`,
+    `main \`${sha.slice(0, 7)}\`에서 GHCR에 게시된 이미지 중, 이전 dev 태그 이후 **서비스 소스나 공통 Dockerfile이 바뀐 서비스만** dev·local overlay 태그를 함께 갱신합니다. CI가 자동으로 만든 PR입니다.`,
     "",
     "| 서비스 | 이전 태그 | 새 태그 | Argo CD 반영 |",
     "| --- | --- | --- | --- |",
@@ -171,7 +188,12 @@ export function prBody({ sha, repository, updates, skipped }) {
         }${update.note ? ` (${update.note})` : ""} |`,
     ),
     "",
-    "- 변경 범위: 각 서비스의 `overlays/dev/kustomization.yaml` `newTag` 한 줄. base·prod는 변경하지 않습니다.",
+    "- 변경 범위: 선정된 서비스의 `overlays/dev/kustomization.yaml`과 `overlays/local/kustomization.yaml`의 `newTag`만. base·prod와 환경별 설정은 변경하지 않습니다.",
+    "- Local은 Git의 이미지 기준만 동기화합니다. 개인 환경 반영은 직접 수행하며 Argo CD 배포 정책은 유지합니다.",
+    ...updates.map(
+      (update) =>
+        `- ${update.id} Local: ${short(update.localOldTag)} → ${short(update.newTag)}`,
+    ),
     `- 포함된 커밋: https://github.com/${repository}/compare/${updates[0]?.oldTag.slice(4) ?? sha}...${sha} (서비스마다 이전 태그가 다를 수 있음)`,
   ];
   if (skipped.length) {
@@ -302,6 +324,7 @@ function plan(root, env) {
   });
   for (const update of result.updates) {
     writeFileSync(join(root, update.overlay), update.content, "utf8");
+    writeFileSync(join(root, update.localOverlay), update.localContent, "utf8");
   }
   const body = prBody({ sha, repository, ...result });
   if (env.RUNNER_TEMP) {
@@ -317,7 +340,12 @@ function plan(root, env) {
             .join("\n"),
   );
   output("changed", result.updates.length ? "true" : "false");
-  output("files", result.updates.map((update) => update.overlay).join(" "));
+  output(
+    "files",
+    result.updates
+      .flatMap((update) => [update.overlay, update.localOverlay])
+      .join(" "),
+  );
   return result;
 }
 
@@ -335,9 +363,13 @@ async function open(root, env, fetchImpl = fetch) {
   if (!files.length) throw new Error("커밋할 overlay 파일 목록이 없습니다.");
   for (const file of files) {
     if (
-      !/^deploy\/apps\/[a-z-]+\/overlays\/dev\/kustomization\.yaml$/.test(file)
+      !/^deploy\/apps\/[a-z-]+\/overlays\/(dev|local)\/kustomization\.yaml$/.test(
+        file,
+      )
     ) {
-      throw new Error(`dev overlay가 아닌 파일은 커밋하지 않습니다: ${file}`);
+      throw new Error(
+        `dev·local overlay가 아닌 파일은 커밋하지 않습니다: ${file}`,
+      );
     }
   }
   const branch = BRANCH_PREFIX + sha.slice(0, 7);
