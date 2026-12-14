@@ -5,6 +5,7 @@ resources:
   - hpa.yaml
 components:
   - ../../../../components/jwt-dev
+  - ../../../../components/tracing
 patches:
   - path: hikari-patch.yaml
 images:
