@@ -132,7 +132,7 @@ helm template monitoring prometheus-community/kube-prometheus-stack --version 93
 - 묶음: `alertname`·`namespace`별, 처음 30초 대기, 묶음이 바뀌면 5분 뒤, 같은 알림은 4시간마다 다시 보낸다. 해제(RESOLVED)도 보낸다.
 - 메시지: 제목 `[FIRING n건] 규칙 이름 (심각도)`, 본문은 알림마다 요약·대상(namespace / job·deployment)·시작 시각(KST)·런북 링크.
 - **webhook URL은 비밀값이다.** Git·PR·문서·채팅·셸 기록에 남기지 않는다. dev에 직접 만든 Secret `alertmanager-discord`(키 `webhook-url`)를 Operator가 `/etc/alertmanager/secrets/alertmanager-discord/`에 마운트하고, Alertmanager가 파일로 읽는다(`webhook_url_file`).
-- **Secret이 없으면 Alertmanager Pod가 뜨지 않을 수 있다(확인 필요).** 그래서 dev 순서는 채널·webhook 생성 → Secret 생성 → Sync다.
+- **Secret이 없으면 Alertmanager Pod가 뜨지 않을 수 있다(미시험: 2026-12-14 dev는 Secret을 먼저 만들고 Sync했다).** 그래서 dev 순서는 채널·webhook 생성 → Secret 생성 → Sync다.
 - Local은 Secret이 없다. `local/monitoring/values.yaml`에서 마운트(`secrets: []`)와 Discord route를 뺀다.
 - prod에 monitoring을 구성할 때도 같은 values를 쓰므로 prod에도 Secret `alertmanager-discord`를 먼저 만들어야 한다(prod 채널을 따로 둘지는 그때 정한다).
 
@@ -183,12 +183,14 @@ kubectl -n monitoring port-forward --address 127.0.0.1 svc/monitoring-kube-prome
 kubectl -n monitoring port-forward --address 127.0.0.1 svc/monitoring-grafana 3000:80
 #   → http://127.0.0.1:3000 : grafana-admin Secret 계정으로 로그인, Prometheus 데이터 소스·기본 대시보드
 
-# Discord 알림(#630): 시험 알림을 하나 넣어 채널에 오는지 본다(확인 필요: Pod 이름·amtool 포함 여부)
+# Discord 알림(#630): 시험 알림을 하나 넣어 채널에 오는지 본다(Pod 이름·amtool 포함은 2026-12-14 dev 확인)
 kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
   amtool alert add --alertmanager.url=http://127.0.0.1:9093 \
   alertname=DiscordTest team=team02 severity=warning namespace=monitoring \
   --annotation=summary='Discord 연결 시험'
-#   → 30초쯤 뒤 채널에 [FIRING 1건] DiscordTest (warning). 시험 알림은 기본 5분 뒤 해제되고 RESOLVED가 온다(확인 필요).
+#   → 30초쯤 뒤 채널에 [FIRING 1건] DiscordTest (warning). 시험 알림은 5분 뒤 자동 해제되고, 다음 묶음 전송 때 RESOLVED가 온다(2026-12-14 dev 확인).
+#   시험 알림은 severity=warning 이상으로 넣는다. info는 차트 기본 억제 규칙 InfoInhibitor가 막아 Discord로 가지 않는다.
+#   알림이 오지 않으면 억제됐는지 본다: 같은 Pod에서 amtool alert query -i --alertmanager.url=http://127.0.0.1:9093 (억제된 알림까지 표시)
 ```
 
 화면은 외부에 노출하지 않는다(HTTPRoute 없음). 내 PC에서 볼 때는 Argo CD와 같은 방식으로 SSH 터널을 연다.
