@@ -28,6 +28,12 @@ Kubernetes 매니페스트와 Argo CD 설정을 둡니다. 확정 규칙 원본�
 
 기본 조회는 최근 6시간, Loki 보관은 기존 72시간이다. 심각도·대상 Namespace·규칙·대상 Pod로 좁힐 수 있다. 상세 발생 시각은 원문 패널에만 적용한다. 전체 필터에서 목록과 원문은 비이벤트와 파싱 실패를 포함해 각각 최근 200줄을 표시한다. 이 제한은 집계에 적용하지 않는다. kind 공유 커널의 중복도 제거하지 않는다. **탐지 이벤트 수는 고유 공격 수가 아니며 0건으로 센서 정상 여부를 판단할 수 없다.**
 
+**집계 해석과 Dev 전환 전 확인**
+
+- 대상별 표는 Namespace와 컨테이너 이름으로 묶는다. Istio 편입 후 같은 Namespace의 여러 서비스에서 발생한 sidecar 이벤트는 `peakorder / istio-proxy` 한 행에 합산된다. 서비스별로 확인하려면 대상 Pod 필터로 좁힌다. 기동 시 UID·Capability 관련 이벤트나 RabbitMQ의 주기적인 exec probe로 인한 Shell NOTICE가 집계에 미치는 영향도 함께 확인한다.
+- 대상 Namespace 필터는 부분 일치다. 예를 들어 `peakorder`를 입력하면 `peakorder-test`도 포함될 수 있다. 정확한 범위가 필요하면 대상별 표에서 실제 Namespace를 확인하고 Loki Explore에서 추출한 `target_namespace`에 등호 조건을 사용한다.
+- Dev 연결 전 해당 Grafana에서 Loki 데이터 소스 UID가 `P8E80F9AEF21F6940`과 일치하는지 확인한다. 대시보드의 기본 자동 새로고침은 1분이며 쿼리마다 로그 줄의 JSON을 파싱한다. 대표 로그량과 조회 범위에서 Grafana·Loki의 CPU·메모리 사용량, 리소스 제한 대비 여유와 쿼리 지연을 확인한다. 이번 Local 검증에는 Dev 실측이 포함되지 않는다.
+
 **Local 적용 전 확인**
 
 기존 Grafana에 로그인해 위 UID와 제목이 사용 중인지 확인한다. 필요하면 별도 터미널에서 `kubectl --context kind-peakorder-local -n monitoring port-forward --address 127.0.0.1 svc/monitoring-grafana 13149:80`을 실행하고 `http://127.0.0.1:13149`에 접속한다. 기존 대시보드와 Loki UID, Grafana Pod와 재시작 수를 기록한다. 동명 ConfigMap·파일·UID가 이미 있거나 감시 조건이 다르면 적용을 중단한다.
@@ -75,18 +81,55 @@ kubectl --context $ctx -n monitoring get pods -l app.kubernetes.io/name=grafana
 
 **기존 ConfigMap 갱신**
 
-기존 #647 ConfigMap을 갱신할 때는 위 최초 생성 절차 대신 저장소 루트에서 다음 명령을 실행한다. 변경 대상이 대시보드 ConfigMap 한 개이고 기존 UID가 일치하는지 확인한다.
+기존 #647 ConfigMap을 갱신할 때는 저장소 루트에서 먼저 대상과 UID를 확인한다. 아래 명령은 PowerShell 기준이다.
 
 ```powershell
 $ctx = 'kind-peakorder-local'
 $entry = 'deploy/platform/local/falco-dashboard'
-kubectl --context $ctx -n monitoring get cm falco-security-dashboard --show-labels
-if ($LASTEXITCODE -ne 0) { throw 'Existing dashboard ConfigMap not found' }
-kubectl --context $ctx -n monitoring diff -k $entry
-if ($LASTEXITCODE -gt 1) { throw 'Dashboard diff failed' }
+$key = 'peakorder-falco-security.json'
+$current = kubectl --context $ctx -n monitoring get cm falco-security-dashboard -o json
+if ($LASTEXITCODE -ne 0) { throw '기존 ConfigMap 조회 실패' }
+$cm = $current | ConvertFrom-Json -ErrorAction Stop
+if (($cm.data.$key | ConvertFrom-Json -ErrorAction Stop).uid -cne 'peakorder-falco-security') {
+    throw '기존 대시보드 UID 불일치'
+}
 ```
 
-차이를 확인한 후 `kubectl --context $ctx -n monitoring apply -k $entry`로 반영한다. provider 갱신 후 브라우저를 새로 고친다. 총합이 축약 없는 정수인지, 심각도별 막대와 최근 목록의 색상이 일치하는지, 대상별 표에 Namespace·컨테이너·탐지 건수가 모두 보이는지 확인한다. 최근 목록은 대시보드 시간대의 밀리초까지 표시하고 원문 링크에는 원래 나노초 시각을 전달한다.
+Windows에서 kubectl이 외부 diff 실행 파일을 찾지 못하면 Git for Windows의 `diff.exe`를 사용한다. 실제 확인한 설정이며 현재 PowerShell 세션에만 적용된다.
+
+```powershell
+$gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
+$diffDir = Join-Path $gitRoot 'usr\bin'
+$env:PATH = "$diffDir;$env:PATH"
+$env:KUBECTL_EXTERNAL_DIFF = 'diff.exe -u -N -r'
+Get-Command diff.exe -ErrorAction Stop
+```
+
+```powershell
+kubectl --context $ctx -n monitoring diff -k $entry
+$diffExit = $LASTEXITCODE
+if ($diffExit -notin 0,1) { throw "diff 실패($diffExit). 적용 중단" }
+```
+
+- 종료 코드 0은 차이가 없어 적용할 필요가 없다.
+- 1은 차이가 있다는 뜻이다. 출력에서 `monitoring/falco-security-dashboard` ConfigMap 하나만 변경되고 UID·감시 라벨이 유지되는지 확인한다. 예상 밖 변경이 있으면 중단한다.
+- 2 이상은 오류이므로 적용하지 않는다. 인증·권한·연결·렌더·서버 검증 오류는 원인을 해결한 뒤 다시 확인한다.
+
+**외부 diff 실행이 불가능할 때의 대체 확인** — 실행 파일 문제로 diff를 사용할 수 없는 경우에만 실제 사용한 서버 측 dry-run으로 대상과 유효성을 확인한다. dry-run은 변경 전후 차이를 보여 주지 않으므로 기존 JSON과 렌더 내용도 직접 대조한다.
+
+```powershell
+$targets = @(kubectl --context $ctx -n monitoring apply --dry-run=server -k $entry -o name)
+if ($LASTEXITCODE -ne 0 -or $targets.Count -ne 1 -or $targets[0] -cne 'configmap/falco-security-dashboard') {
+    throw '서버 검증 실패 또는 단일 ConfigMap 대상 불일치'
+}
+$cm.data.$key
+kubectl kustomize $entry
+if ($LASTEXITCODE -ne 0) { throw '렌더 실패' }
+```
+
+렌더의 Namespace가 `monitoring`이고 기존 이름·UID·감시 라벨이 일치해야 한다. 확인할 수 없거나 의도하지 않은 변경이 있으면 중단한다.
+
+변경이 필요하고 위 확인을 통과한 경우에만 `kubectl --context $ctx -n monitoring apply -k $entry`로 반영한다. provider 갱신 후 브라우저를 새로 고친다. 총합이 축약 없는 정수인지, 심각도별 막대와 최근 목록의 색상이 일치하는지, 대상별 표에 Namespace·컨테이너·탐지 건수가 모두 보이는지 확인한다. 최근 목록은 대시보드 시간대의 밀리초까지 표시하고 원문 링크에는 원래 나노초 시각을 전달한다.
 
 **정적 검증 및 격리 시험 기록**
 
