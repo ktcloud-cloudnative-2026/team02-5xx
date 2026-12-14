@@ -99,8 +99,20 @@ falcosidekick:
   enabled: false
 responseActions:
   enabled: false
+# #662: scrape the existing web port per worker, without emitting metric events.
 metrics:
-  enabled: false
+  enabled: true
+  interval: 30s
+  outputRule: false
+  rulesCountersEnabled: true
+  kernelEventCountersEnabled: true
+  includeEmptyValues: true
+  kernelEventCountersPerCPUEnabled: false
+  kernelIterEventCountersEnabled: false
+  libbpfStatsEnabled: false
+  pluginsMetricsEnabled: false
+  resourceUtilizationEnabled: false
+  stateCountersEnabled: false
   service:
     create: false
 serviceMonitor:

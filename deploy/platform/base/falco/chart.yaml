@@ -95,6 +95,21 @@ data:
     log_level: info
     log_stderr: true
     log_syslog: true
+    metrics:
+      convert_memory_to_mb: true
+      enabled: true
+      include_empty_values: true
+      interval: 30s
+      jemalloc_stats_enabled: false
+      kernel_event_counters_enabled: true
+      kernel_event_counters_per_cpu_enabled: false
+      kernel_iter_event_counters_enabled: false
+      libbpf_stats_enabled: false
+      output_rule: false
+      plugins_metrics_enabled: false
+      resource_utilization_enabled: false
+      rules_counters_enabled: true
+      state_counters_enabled: false
     output_timeout: 2000
     outputs_queue:
       capacity: 0
@@ -159,7 +174,7 @@ data:
       k8s_healthz_endpoint: /healthz
       listen_address: 0.0.0.0
       listen_port: 8765
-      prometheus_metrics_enabled: false
+      prometheus_metrics_enabled: true
       ssl_certificate: /etc/falco/falco.pem
       ssl_enabled: false
       threadiness: 0
@@ -231,7 +246,7 @@ spec:
         app: falco
         team: team02
       annotations:
-        checksum/config: 56be6accb1b04bb4e2ebaa4c350dda5d7ed24865fe15f751ad1c20e5cdda920d
+        checksum/config: 95cff2642b2f4ade7988cf9d876482cb956e2fdf09a40651ac702b56870dbaeb
         checksum/rules: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         checksum/certs: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         container.apparmor.security.beta.kubernetes.io/falco: unconfined
