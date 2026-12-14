@@ -189,8 +189,8 @@ kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-alertmanager-
   alertname=DiscordTest team=team02 severity=warning namespace=monitoring \
   --annotation=summary='Discord 연결 시험'
 #   → 30초쯤 뒤 채널에 [FIRING 1건] DiscordTest (warning). 시험 알림은 5분 뒤 자동 해제되고, 다음 묶음 전송 때 RESOLVED가 온다(2026-12-14 dev 확인).
-#   시험 알림은 severity=warning 이상으로 넣는다. info는 차트 기본 억제 규칙 InfoInhibitor가 막아 Discord로 가지 않는다.
-#   알림이 오지 않으면 억제됐는지 본다: 같은 Pod에서 amtool alert query -i --alertmanager.url=http://127.0.0.1:9093 (억제된 알림까지 표시)
+#   시험 알림은 severity=warning 이상으로 넣는다. info는 같은 namespace에 차트 기본 알림 InfoInhibitor가 떠 있으면 억제되어 Discord로 가지 않을 수 있다.
+#   알림이 오지 않으면 억제됐는지 본다: 같은 Pod에서 amtool alert query -i --alertmanager.url=http://127.0.0.1:9093 (억제된 알림만 표시)
 ```
 
 화면은 외부에 노출하지 않는다(HTTPRoute 없음). 내 PC에서 볼 때는 Argo CD와 같은 방식으로 SSH 터널을 연다.
