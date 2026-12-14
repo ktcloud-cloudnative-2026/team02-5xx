@@ -111,11 +111,15 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
 
 - 위치: `deploy/apps/<서비스>/base/serviceaccount.yaml`(이름 = Deployment 이름), `base/deployment.yaml`의 `serviceAccountName`
 - `automountServiceAccountToken: false`(SA·Pod 양쪽), RoleBinding 없음. RabbitMQ는 `default` 그대로
-- **되돌리기 순서**: `serviceAccountName`만 지우는 apply로는 실행 중 Deployment에 API 서버가 채운 `serviceAccount`(deprecated) 필드가 남아 SA를 계속 가리킨다(12/10 Local 확인).
-  1. 두 필드를 함께 제거: `kubectl -n peakorder patch deployment <서비스> --type json -p '[{"op":"remove","path":"/spec/template/spec/serviceAccountName"},{"op":"remove","path":"/spec/template/spec/serviceAccount"}]'`
-  2. 새 Pod가 `default`로 뜬 것 확인: `kubectl -n peakorder get pod -l app=<서비스> -o jsonpath='{.items[*].spec.serviceAccountName}'`
-  3. 그 뒤 SA 삭제. **SA를 먼저 지우면 새 Pod가 생성되지 않는다**(실행 중 Pod는 영향 없음)
-  - dev·prod는 위 순서를 Git PR로 반영할 때 Argo CD Sync가 `serviceAccount` 필드를 지우는지 확인 필요
+- **되돌리기 순서**: `serviceAccountName`만 지우는 apply로는 실행 중 Deployment에 API 서버가 채운 `serviceAccount`(deprecated) 필드가 남아 SA를 계속 가리킨다(12/10 Local 확인). Git에서 두 줄을 지우는 revert도 같다(12/14 Local 확인: client-side apply로 두 줄 삭제 → 롤아웃은 되지만 새 Pod가 계속 SA 사용).
+  - **dev·prod(Git PR → Argo CD)**: 서비스 Application은 client-side apply(`RespectIgnoreDifferences`만)라 아래 두 PR로 되돌린다.
+    1. `serviceAccountName: default`로 **명시**하는 PR → Sync → 새 Pod가 `default`인지 확인(이때 `serviceAccount`도 `default`로 바뀐다, 12/14 Local 확인)
+    2. SA 리소스(`serviceaccount.yaml`)와 `serviceAccountName` 줄을 지우는 PR → Sync
+  - **Local(kubectl 직접 적용)**:
+    1. 두 필드를 함께 제거: `kubectl -n peakorder patch deployment <서비스> --type json -p '[{"op":"remove","path":"/spec/template/spec/serviceAccountName"},{"op":"remove","path":"/spec/template/spec/serviceAccount"}]'`
+    2. 새 Pod가 `default`로 뜬 것 확인: `kubectl -n peakorder get pod -l app=<서비스> -o jsonpath='{.items[*].spec.serviceAccountName}'`
+    3. 그 뒤 SA 삭제
+  - 공통: **SA를 먼저 지우면 새 Pod가 생성되지 않는다**(실행 중 Pod는 영향 없음). `default`로 바뀐 것을 확인한 뒤 지운다.
 
 ## dev·prod 배포 구성 (#594)
 
