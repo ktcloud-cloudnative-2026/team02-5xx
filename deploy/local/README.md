@@ -1332,124 +1332,82 @@ RabbitMQ 관련 stdout WARNING 12건도 확인했다. 로그와 카운터의 측
 
 전송기 로그에서 모의 HTTP 200 → relay 204, 모의 HTTP 400 → relay 503을 확인했다. 실제 Discord Secret 사용과 외부 Discord 전송은 없었다. Prometheus의 허용 경로를 확인했고 비인가 접근과 외부 egress 차단은 실측하지 않았다.
 
-**종료 상태** — 임시 Pod·Service·ConfigMap·NetworkPolicy 4개를 제거해 남은 시험 리소스는 0개다. Falco 2/2 Ready, 재시작 0회, 사용자 규칙 18개, metrics 활성화, HTTP 출력 비활성화, 기존 Sidekick 0 Replica, PodMonitor와 ServiceMonitor를 유지했다. 앱 7/7, RabbitMQ 1/1 및 Alloy·Loki·Grafana·Prometheus 워크로드 Ready를 확인했다. Loki 이벤트 수집 연속성과 전체 Prometheus 대상의 적용 전후 일대일 비교는 미확인이다. 선행 PR 병합 후 최신 main에서 통합 재검증이 필요하다.
+**종료 상태** — 임시 Pod·Service·ConfigMap·NetworkPolicy 4개를 제거해 남은 시험 리소스는 0개다. Falco 2/2 Ready, 재시작 0회, 사용자 규칙 18개, metrics 활성화, HTTP 출력 비활성화, 기존 Sidekick 0 Replica, PodMonitor와 ServiceMonitor를 유지했다. 앱 7/7, RabbitMQ 1/1 및 Alloy·Loki·Grafana·Prometheus 워크로드 Ready를 확인했다. Loki 이벤트 수집 연속성과 전체 Prometheus 대상의 적용 전후 일대일 비교는 미확인이다. 당시 사용한 #661 후보와 아래 재검증 후보는 서로 다르다.
 
-#### Local 적용·확인·복구 (재현용)
+#### 당시 Local Sidekick 시험 구성과 판정 근거
 
-#657 병합 전에는 이 브랜치의 기본 Falco 렌더에 사용자 규칙이 없다. 현재 Local에 직접 적용하지 않는다. 저장소 루트 PowerShell에서 아래처럼 #657 복구본에 지표 설정만 통합한다. #661 워크로드와 Secret은 적용하지 않는다. 선행 PR 병합 후에는 병합된 values에서 HTTP 출력을 끈 상태로 고정 렌더를 다시 생성하고 정책·규칙·포트와 중복 수집 여부를 재검증한다.
+기존 Sidekick 0 Replica와 Falco HTTP 출력 비활성화를 유지한 채 #661 `191013014e8d033ee8c383b2a8b673621a6be4d4`의 relay 원본과 고정 이미지·보안 컨텍스트·자원 제한을 사용했다. 임시 시험 파일은 저장소에 포함되지 않으며 아래는 당시 조건과 결과 해석을 위한 기록이다. 독립 실행용 자동화는 제공하지 않는다.
 
-```powershell
-$dir = Join-Path $env:TEMP ('po662-' + [guid]::NewGuid())
-New-Item -ItemType Directory $dir | Out-Null
-$b = 'deploy/platform/base/falco'
-$l = 'deploy/platform/local/falco'
-git fetch origin pull/657/head
-git -c core.autocrlf=false archive -o "$dir/657.tar" 7d1dbc97df6072211c7b430e2543e10fe11617c6 $b $l
-tar -xf "$dir/657.tar" -C $dir
-kubectl kustomize "$dir/$l" -o "$dir/rollback.yaml"
-git -c core.autocrlf=false archive -o "$dir/base.tar" 6a415d1 "$b/values.yaml"
-New-Item -ItemType Directory "$dir/base" | Out-Null
-tar -xf "$dir/base.tar" -C "$dir/base"
-git merge-file "$dir/$b/values.yaml" "$dir/base/$b/values.yaml" "$b/values.yaml"
-if ($LASTEXITCODE) { throw 'values 통합 중단' }
-Copy-Item "$l/*.yaml" "$dir/$l" -Force
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir/$b/render.ps1"
-if ($LASTEXITCODE) { throw '렌더 실패' }
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir/$b/render.ps1" -Check
-if ($LASTEXITCODE) { throw '렌더 불일치' }
-kubectl kustomize "$dir/$l" -o "$dir/sensor.yaml"
-kubectl kustomize "$l-metrics" -o "$dir/monitors.yaml"
-```
+- falco Namespace에 `po662-scrape-5c5d` 이름의 Pod·Service·ConfigMap·NetworkPolicy를 구성했다. 임시 Pod와 Service의 Pod 선택자는 `app=po662-scrape-5c5d,team=team02`였고 Service에만 기존 ServiceMonitor의 `app.kubernetes.io/name=falcosidekick`, `app.kubernetes.io/instance=falco`, `app.kubernetes.io/component=core` 라벨을 추가했다. ClusterIP의 http 포트와 컨테이너 2801을 연결했다.
+- 정책은 monitoring의 Prometheus Pod에서 오는 TCP 2801만 허용하고 `egress: []`로 구성했다. 서비스 계정 토큰 자동 마운트를 끄고 재시작 Never, 실행 상한 1200초를 사용했다. 외부 차단 자체는 실측하지 않았다.
+- Node 컨테이너에 ConfigMap을 읽기 전용으로 마운트했다. Sidekick은 Warning 이상을 같은 Pod의 `127.0.0.1:9910/event`에 POST했고 relay는 `127.0.0.1:9911/mock`에 전달했다. 모의 서버는 첫 embed의 Rule이 PO662-success이면 200, 그 외에는 400을 반환했다.
+- 초기 UP 확인 후 Pod 내부에서 `127.0.0.1:2801/`로 source가 syscall인 합성 JSON 세 건(PO662-notice, PO662-success, PO662-failure)을 한 건씩 보냈다. 각 단계에서 임시 service·pod로 한정한 새 scrape의 원본 누적값을 위 표와 대조했다. 최초 시계열 생성과 실제 0을 구분하기 위해 increase를 사용하지 않았다. 종료 후 임시 리소스만 제거했다.
 
-아래부터 클러스터 명령이다. Windows에서 diff를 찾지 못하면 Git for Windows의 `usr\bin\diff.exe` 경로를 현재 셸 PATH 앞에 둔다. 기존 복구본 diff 0, Sidekick replicas 0, 기존 `falco-sidekick-ingress` 정책, 신규 Monitor와 정책의 이름 충돌 부재를 확인한다. 새 diff는 1이 변경 있음, 2 이상은 오류다. 센서의 18개 규칙·HTTP 출력 비활성화가 유지되고 지표 설정·checksum과 신규 정책·Monitor만 달라지는지 검토한다. 다르면 중단한다.
+#### #657 병합 후 정적 검증과 #661 후보 격리 검증
+
+위 Local 실측 이후 main `0af235a`를 통합했다. 이번 검증은 오프라인 렌더와 격리 HTTP 시험으로 수행했다. Local 클러스터나 실제 Discord에 다시 연결하지 않았다.
+
+- #657의 사용자 규칙 18개, Stable 5.2.0 우선 로드, JSON stdout, `rule_matching: all`, 기존 권한과 HTTP 출력 비활성화를 유지했다. main 대비 센서 변경은 지표 설정과 8765 접근 정책 및 설정 체크섬이다. Windows에서는 규칙 파일의 CRLF 변환만으로도 Helm의 `checksum/rules`가 달라진다. 재생성 전 `git ls-files --eol deploy/platform/base/falco/rules/peakorder-rules.yaml`에서 원본과 작업 파일이 모두 LF인지 확인한다.
+- kube-prometheus-stack 93.2.2와 Local values를 렌더했다. #666의 Tempo ServiceMonitor(`tempo-prom-metrics`, 3200)와 Alloy PodMonitor(`http-metrics`, 12345)는 monitoring만 선택한다. 렌더한 Monitor 20개 중 falco를 검색하는 것은 #662의 두 개뿐이다. 실제 Monitor CRD를 사용한 Kubernetes 1.37 strict 검사에서 기본 구성 9개, 임시 통합 구성 19개, 추적 Monitor 2개가 통과했다.
+- #661 후보 `0018e766e82e694cc2edc96ba119a6acba7c9223`을 저장소 밖에서 결합했다. 센서 및 Sidekick 고정 렌더가 일치하고 활성화·복구 센서의 차이는 HTTP 출력 인자뿐이었다. 두 구성 모두 지표와 18개 규칙을 유지했다. 기존 core Service의 라벨, `http` 포트와 Pod의 2801 연결 및 두 ingress 정책의 합산 범위를 확인했다.
+- 외부망을 차단한 Node 24.24.0에서 수정된 relay 테스트 9/9가 통과했다. 고정 Sidekick과 후보 relay를 연결한 별도 loopback 시험에서 Notice와 두 Warning을 순서대로 수락했다. 모의 200 → relay 204, 모의 400 → relay 503이었고 최종 accepted 3, ok 1, error 1을 직접 읽었다. 이 값은 후보의 로컬 HTTP 지표이며 후보를 사용한 클러스터 scrape는 미검증이다.
+
+#### Local 적용·확인·복구
+
+**현재 Local은 적용 완료 상태다.** 센서 metrics 활성화, HTTP 출력 비활성화, Sidekick 0 Replica와 두 Monitor를 유지한다. 다음은 저장소 루트 PowerShell에서 향후 승인된 변경을 검토할 때의 절차다. #661 워크로드와 알림 활성화 overlay는 적용하지 않는다.
+
+1. 적용 전 사용하던 정상 센서 렌더와 기존 정책·Monitor의 유무를 기록한다. 이전 센서가 설치돼 있다면 해당 버전에서 `$previousSensor`에 보관할 파일 경로를 지정한 뒤 `kubectl kustomize deploy/platform/local/falco -o $previousSensor`로 저장소 밖에 보관하고 적용 전 diff 0을 확인한다. 현재 렌더를 과거 복구본으로 사용하지 않는다.
+2. `deploy/platform/local/falco`에는 센서와 `metrics-ingress.yaml`이 함께 있다. 신규 설치 시 8765 정책을 먼저 적용하고 그다음 센서를 적용한다. 이 정책은 별도 수집 진입점을 설치하지 않아도 센서와 함께 유지된다.
+3. `deploy/platform/local/falco-metrics`에는 두 Monitor와 `sidekick-ingress.yaml`이 있다. Sidekick이 존재하면 #661의 `falco-sidekick-ingress`가 센서 수신을 허용하는지 먼저 확인한다. 두 정책을 합치면 같은 falco Namespace의 Falco Pod와 monitoring의 Prometheus Pod가 TCP 2801에 접근할 수 있다. 수집 정책만 먼저 설치하면 기존 센서의 입력이 차단될 수 있다. 기존 센서 수신 정책을 대체하지 않는다.
 
 ```powershell
 $ctx = 'kind-peakorder-local'
-$env:Path = "$env:ProgramFiles\Git\usr\bin;$env:Path"
+$sensor = 'deploy/platform/local/falco'
+$monitors = 'deploy/platform/local/falco-metrics'
 kubectl --context $ctx -n falco get ds,deploy,pods,networkpolicy
 kubectl --context $ctx -n monitoring get podmonitor,servicemonitor
-kubectl --context $ctx diff -f "$dir/rollback.yaml"
-if ($LASTEXITCODE -ne 0) { throw '복구 기준 불일치' }
-kubectl --context $ctx diff -f "$dir/sensor.yaml"
-kubectl --context $ctx diff -f "$dir/monitors.yaml"
+foreach ($entry in $sensor,$monitors) {
+    kubectl --context $ctx diff -k $entry
+    if ($LASTEXITCODE -notin 0,1) { throw "diff 실패 $entry" }
+}
 ```
 
-승인 후 정책부터 적용한다. 센서 설정 checksum 변경으로 DaemonSet이 순차 교체된다. 각 단계 실패 시 진행을 멈춘다.
+diff 0은 변경 없음, 1은 차이 검토가 필요하다. Windows에서 외부 diff를 찾지 못하면 [Git for Windows 설정](../README.md)을 확인한다. 오류, 규칙 누락, 예상 밖 권한·HTTP 출력 변경이 있으면 중단한다. 아래 명령은 필요한 단계만 실행하며 실패 시 진행하지 않는다.
 
 ```powershell
-kubectl --context $ctx apply -f "$l/metrics-ingress.yaml"
-kubectl --context $ctx apply -f "$dir/sensor.yaml"
+kubectl --context $ctx apply -f "$sensor/metrics-ingress.yaml"
+if ($LASTEXITCODE) { throw '센서 접근 정책 적용 실패' }
+kubectl --context $ctx apply -k $sensor
+if ($LASTEXITCODE) { throw '센서 적용 실패' }
 kubectl --context $ctx -n falco rollout status ds/falco --timeout=5m
-kubectl --context $ctx apply -f "$dir/monitors.yaml"
+if ($LASTEXITCODE) { throw '센서 상태 확인 필요' }
+kubectl --context $ctx apply -k $monitors
+if ($LASTEXITCODE) { throw '수집 설정 적용 실패' }
 kubectl --context $ctx -n monitoring port-forward --address 127.0.0.1 svc/monitoring-kube-prometheus-prometheus 9090:9090
 ```
 
-다른 셸에서 2회 이상 수집 후 http://127.0.0.1:9090/targets 및 위 쿼리를 확인한다. 동일 worker별 규칙 누적값을 5분 이상 간격으로 비교하고 자연 발생 이벤트의 시각·센서·규칙을 기존 Loki와 대조한다. 발생이 없으면 미검증으로 남긴다. 기존 타깃 UP, 앱 7개·RabbitMQ·Grafana·Loki 상태와 로그 유입도 전후 비교한다. 부하나 drop을 유발하지 않는다.
+두 번 이상 수집 후 http://127.0.0.1:9090/targets 및 위 PromQL로 worker별 UP 1개씩, 총 2/2와 Sidekick 활성 대상 부재를 확인한다. 자연 발생 시 같은 센서의 누적값을 5분 이상 간격으로 비교하고 Loki에서 시각·센서·규칙을 대조한다. 기존 타깃, 앱 7개, RabbitMQ와 관측성 워크로드도 전후 비교한다. 부하와 drop을 유발하지 않는다.
+
+**복구** — 현재 Local에 적용한 리소스는 삭제하지 않는다. 향후 변경을 되돌릴 때는 새로 추가한 Monitor만 먼저 제거하고 기존 리소스는 보관한 직전 구성으로 복구한다. 예를 들어 두 Monitor와 Sidekick 수집 정책이 모두 신규였을 때만 `kubectl --context $ctx delete -k $monitors`를 사용한다. 센서를 되돌려야 한다면 아래에서 실제 보관한 경로를 지정한다.
 
 ```powershell
-kubectl --context kind-peakorder-local -n peakorder get deploy,sts,pods
-kubectl --context kind-peakorder-local -n monitoring get pods
-kubectl --context kind-peakorder-local -n falco get ds,deploy,pods
-```
-
-**임시 Sidekick 시험 재현** — 아래는 승인된 별도 시험에서만 사용한다. 동일 이름의 기존 리소스가 있으면 중단한다. 기존 Sidekick 0 Replica와 Falco HTTP 출력 비활성화를 유지한다. 시험 파일은 Git 배포 경로 밖에서 준비한다.
-
-1. #661의 `191013014e8d033ee8c383b2a8b673621a6be4d4`에서 `deploy/platform/base/falco-sidekick/relay.mjs`와 고정 이미지 두 개를 가져온다. Sidekick 2.32.0과 Node 24.24.0의 digest·보안 컨텍스트·자원 제한을 그대로 쓴다. 기존 Deployment를 적용하지 않는다.
-2. falco Namespace에 이름 `po662-scrape-5c5d`로 네 리소스를 만든다. Pod 라벨과 임시 Service·정책의 Pod 선택자는 `app=po662-scrape-5c5d,team=team02`다. ClusterIP Service에만 기존 ServiceMonitor의 세 선택 라벨(`app.kubernetes.io/name=falcosidekick`, `instance=falco`, `component=core`, 모두 같은 접두사)을 추가하고 `http:2801`을 같은 이름의 Pod 포트에 연결한다. 기존 Service의 EndpointSlice에 임시 Pod IP가 없어야 한다.
-3. NetworkPolicy는 `policyTypes: [Ingress, Egress]`, `egress: []`로 두고 monitoring의 `app=prometheus` Pod에만 TCP 2801 ingress를 허용한다. Egress 허용 정책이 추가로 선택되지 않는지와 CNI 집행 지원을 확인한다. Pod는 서비스 계정 토큰 자동 마운트를 끄고 재시작 Never, 실행 상한 1200초로 설정한다.
-4. ConfigMap에 relay 원본과 시험 코드를 넣고 Node 컨테이너에 읽기 전용으로 마운트한다. Secret 없이 `receiver('Local', sender('http://127.0.0.1:9911/mock')).listen(9910, '127.0.0.1')`로 연결한다. 9911 모의 서버는 첫 embed의 Rule 필드가 `PO662-success`일 때만 200, 나머지는 400으로 응답한다. Sidekick의 `WEBHOOK_ADDRESS=http://127.0.0.1:9910/event`, `WEBHOOK_METHOD=POST`, `WEBHOOK_MINIMUMPRIORITY=warning`을 설정한다.
-5. Pod 내부에서만 `http://127.0.0.1:2801/`로 JSON을 POST한다. `rule`은 순서대로 PO662-notice, PO662-success, PO662-failure, `priority`는 Notice, Warning, Warning이다. `source=syscall`, 현재 ISO 시각의 `time`, 가상 hostname·output·output_fields를 사용한다. 위 PromQL에서 임시 `service`와 `pod`를 지정하고 Sidekick의 `increase` 대신 원본 누적값을 읽는다. 초기 UP과 각 단계의 새 표본을 표와 대조한 뒤에만 다음 1건을 보낸다. 조회 지연 시 재전송하지 않는다.
-
-시험 당시 임시 파일이 보존된 경우의 명령이다. `lab.mjs`는 위 모의 서버와 순서 제어를, `step.mjs`는 localhost 단계 호출을 담당한다. Prometheus 포트 전달을 유지하고 생성 오류나 단계 실패 시 중단한다.
-
-```powershell
-$lab = Join-Path $env:TEMP 'po662-audit/scrape'
-$n = 'po662-scrape-5c5d'
-foreach ($file in 'policy','code','service','pod') {
-    kubectl --context $ctx create -f "$lab/$file.yaml"
-    if ($LASTEXITCODE) { throw "생성 실패 $file" }
-}
-kubectl --context $ctx -n falco wait --for=condition=Ready "pod/$n" --timeout=180s
-if ($LASTEXITCODE) { throw '임시 Pod 준비 실패' }
-kubectl --context $ctx -n falco get endpointslice -o wide
-foreach ($stage in 0..3) {
-    if ($stage) {
-        $step = @('notice','success','failure')[$stage-1]
-        kubectl --context $ctx -n falco exec $n -c mock -- node /lab/step.mjs $step
-        if ($LASTEXITCODE) { throw "입력 실패 $stage" }
-    }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$lab/query.ps1" -Stage $stage
-    if ($LASTEXITCODE) { throw "표본 확인 실패 $stage" }
-}
-kubectl --context $ctx -n falco logs $n -c mock
-```
-
-성공·실패 모두 이번에 생성한 파일에 해당하는 리소스만 아래 순서로 제거한다. 기존 Monitor와 정책은 유지한다.
-
-```powershell
-foreach ($file in 'pod','service','code','policy') {
-    kubectl --context $ctx delete -f "$lab/$file.yaml" --ignore-not-found --wait=true
-    if ($LASTEXITCODE) { throw "제거 실패 $file" }
-}
-kubectl --context $ctx -n falco get pod,svc,cm,networkpolicy -l "app=$n"
-kubectl --context $ctx -n falco get ds,deploy,pods
-```
-
-**센서 지표 전체 롤백이 필요한 경우에만** 다음 절차를 수행한다. 임시 시험 정리에는 사용하지 않는다.
-
-복구 시 포트 전달을 종료하고 원래 셸에서 이번에 추가한 리소스만 제거한다. 센서가 복구된 뒤 8765 정책을 제거한다.
-
-```powershell
-kubectl --context $ctx delete -f "$dir/monitors.yaml" --ignore-not-found
-kubectl --context $ctx apply -f "$dir/rollback.yaml"
+$previousSensor = Read-Host '적용 전 검증한 센서 렌더 경로'
+if (!(Test-Path -LiteralPath $previousSensor -PathType Leaf)) { throw '복구본 확인 필요' }
+kubectl --context $ctx apply -f $previousSensor
+if ($LASTEXITCODE) { throw '복구 실패' }
 kubectl --context $ctx -n falco rollout status ds/falco --timeout=5m
 if ($LASTEXITCODE) { throw '센서 복구 확인 필요' }
-kubectl --context $ctx delete -f "$l/metrics-ingress.yaml" --ignore-not-found
-kubectl --context $ctx diff -f "$dir/rollback.yaml"
-kubectl --context $ctx -n falco get ds,deploy,pods
+kubectl --context $ctx diff -f $previousSensor
+if ($LASTEXITCODE) { throw '복구본 불일치 또는 diff 오류' }
 ```
 
-복구본 diff 0, worker 2/2, Sidekick 0 및 기존 수집 상태를 다시 확인한다.
+이전 버전에 8765 정책이 없었고 지표 노출이 종료된 경우에만 `kubectl --context $ctx delete -f "$sensor/metrics-ingress.yaml"`로 신규 정책을 제거한다. 센서 2/2, 사용자 규칙 18개, HTTP 출력 비활성화, Sidekick 0 Replica와 기존 수집 상태를 다시 확인한다.
+
+#### 후속 검토
+
+- #661 최종 병합 후 확정된 렌더 분기, Service 라벨·포트, 정책 합산, 두 센서의 규칙·지표·HTTP 인자, relay 응답 및 중복 scrape 여부를 최신 main에서 다시 확인한다.
+- 지표 활성화는 공통 values에 있고 접근 정책은 Local에 있다. Dev·Prod 전환 시 지표 노출과 해당 환경의 NetworkPolicy 및 CNI 집행을 함께 검토한다.
+- Istio 편입 전후 동일 시간대·조건에서 센서별 NOTICE 규칙 증가량을 비교한다. syscall 및 출력 큐 drop 알림의 필요성·지속 시간·임계값은 수집 공백과 카운터 리셋을 고려해 후속 결정한다. 이번 변경에 PrometheusRule이나 새 알림은 없다.
 
 ### 제거 및 이전 Helm 구성 복구
 
