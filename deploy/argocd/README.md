@@ -9,16 +9,37 @@
 | 경로 | 내용 |
 | --- | --- |
 | `services/base/applicationset.yaml` | 공통 템플릿. 서비스 7개 목록과 서비스별 HPA 여부. base만 적용하면 환경 목록이 비어 Application을 만들지 않는다 |
-| `services/overlays/dev` | `peakorder-services-dev`. env `dev`, project `peakorder-dev`, 자동 Sync(prune·selfHeal 끔) |
+| `services/overlays/dev` | `peakorder-services-dev`. env `dev`, project `peakorder-dev`, 자동 Sync(prune·selfHeal 끔). 서비스별 자동 Sync 일시 중지 허용([아래](#서비스-하나의-자동-sync-잠시-끄기-dev)) |
 | `services/overlays/prod` | `peakorder-services-prod`. env `prod`, project `peakorder-prod`, 수동 Sync |
 
 - 만들어지는 Application은 `<서비스>-<환경>`이다. 이름·설정은 기존 파일과 같다(아래 Local 검증).
 - HPA가 있는 백엔드 6개만 Deployment `/spec/replicas` 비교 제외와 `RespectIgnoreDifferences=true`를 둔다. web-frontend는 HPA가 없어 두지 않는다.
-- dev와 prod의 차이는 overlay에 적은 env·project·autoSync뿐이다. 공통 설정은 base 한 곳에서만 바꾼다.
+- dev와 prod의 차이는 overlay에 적은 env·project·autoSync와, dev의 자동 Sync 일시 중지 예외(`ignoreApplicationDifferences`)뿐이다. 공통 설정은 base 한 곳에서만 바꾼다.
 - ApplicationSet은 Argo CD가 관리하지 않는다. 바꾸면 병합 SHA로 다시 적용해야 반영된다.
-- 생성된 Application을 Argo CD UI·CLI·`kubectl`로 직접 고치지 않는다. applicationset-controller가 템플릿 값으로 되돌린다.
+- 생성된 Application을 Argo CD UI·CLI·`kubectl`로 직접 고치지 않는다. applicationset-controller가 템플릿 값으로 되돌린다. 예외는 dev의 자동 Sync 켜고 끄기 하나다.
 - 목록에서 서비스를 빼면 그 Application이 지워진다. Application에 finalizer가 없어 Deployment 등은 남지만 Argo CD 관리에서 빠진다. 서비스 추가·제거는 영향을 검토한 PR로 한다.
-- dev 자동 태그 PR(#281)의 "자동 Sync / 수동 Sync 필요" 표시는 이 목록과 dev overlay의 `autoSync`로 판단한다(`.github/ci/dev-image-tags.mjs`).
+- dev 자동 태그 PR(#281)의 "자동 Sync / 수동 Sync 필요" 표시는 이 목록과 dev overlay의 `autoSync`로 판단한다(`.github/ci/dev-image-tags.mjs`). 아래 방법으로 잠시 끈 서비스도 "자동 Sync"로 표시된다.
+- 여러 서비스의 Deployment를 바꾸는 작업(예: 메시 편입)을 한 서비스씩 반영하려면 서비스별 PR로 나누는 것이 기본이다. 한 PR로 묶어야 하면 아래 방법으로 아직 반영하지 않을 서비스의 자동 Sync를 잠시 끈다.
+
+### 서비스 하나의 자동 Sync 잠시 끄기 (dev)
+
+부하·장애 시험처럼 dev에서 서비스 하나만 Git 반영을 잠시 멈춰야 할 때 쓴다(#627 리뷰). dev ApplicationSet은 Application의 `spec.syncPolicy.automated`만 되돌리지 않는다. prod는 이 예외가 없고 원래 수동 Sync다.
+
+- 끄기: Argo CD UI에서 해당 `<서비스>-dev` → App Details → Sync Policy → Disable Auto-Sync. 또는:
+
+  ```bash
+  kubectl -n argocd patch application order-service-dev --type merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
+  ```
+
+- 다시 켜기: UI에서 Enable Auto-Sync(Prune·Self Heal은 끈 채로). 또는 위 명령에서 `false`를 `true`로 바꾼다.
+- **Git이 되돌리지 않는다.** 끈 사람이 시험이 끝나면 직접 켜고 팀에 알린다. 꺼져 있는 동안 병합된 그 서비스의 변경은 반영되지 않는다.
+- 꺼진 서비스 확인(ApplicationSet이 만든 dev Application 중 `true`가 아닌 것만 나온다. 빈 결과면 모두 켜짐):
+
+  ```bash
+  kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].name,AUTO:.spec.syncPolicy.automated.enabled | awk '$2 == "peakorder-services-dev" && $3 != "true"'
+  ```
+
+- syncOptions·ignoreDifferences·경로 같은 다른 설정은 계속 템플릿 값으로 유지된다.
 
 ### 등록·변경 (dev)
 
@@ -29,15 +50,23 @@ hostname
 kubectl config current-context
 GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
 GITOPS_SERVICES="https://github.com/ktcloud-cloudnative-2026/team02-5xx//deploy/argocd/services/overlays/dev?ref=${GITOPS_REVISION}"
-# 적용 전 상태 기록
-kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[0].name,SYNC:.status.sync.status,REV:.status.sync.revision
-kubectl -n peakorder get pods -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount
+# 사전 확인 1: applicationset-controller가 Running인지
+kubectl -n argocd get deploy argocd-applicationset-controller
+# 사전 확인 2(최초 등록만): 기존 Application에 손으로 바꾼 설정이 없는지. #627 병합 직전 main의 파일과 비교해 차이가 없어야 한다.
+# 차이가 있으면 등록 때 템플릿 값으로 덮어쓰므로, 먼저 그 서비스 담당과 확인한다.
+OLD_REVISION='2de9e092eb7a5cbecec6309351c2fabca03069ac'
+for app in auth-service cooking-service inventory-service menu-service order-service payment-service web-frontend; do
+  kubectl diff -f "https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${OLD_REVISION}/deploy/argocd/dev/${app}.yaml"
+done
+# 적용 전 상태 기록(UID·OWNER·spec 전체, syncPolicy 포함)
+kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid} {.metadata.ownerReferences[0].name} {.spec}{"\n"}{end}' > apps-before.txt
+kubectl -n peakorder get pods -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount > pods-before.txt
 kubectl apply --dry-run=server -k "${GITOPS_SERVICES}"
 kubectl apply -k "${GITOPS_SERVICES}"
 kubectl -n argocd get applicationset peakorder-services-dev -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
 ```
 
-적용 후 같은 두 명령으로 다시 기록해 비교한다. 서비스 Application 7개의 UID가 그대로이고 OWNER가 `peakorder-services-dev`이며, Pod 이름·UID·재시작 횟수가 같아야 한다.
+적용 후 같은 두 명령으로 `apps-after.txt`·`pods-after.txt`에 기록하고 `diff`로 비교한다. 서비스 Application 7개는 UID와 spec(syncPolicy 포함)이 그대로이고 OWNER만 `peakorder-services-dev`로 바뀌어야 한다. 최초 등록 뒤에는 spec에 `ignoreApplicationDifferences`가 생기지 않는다(ApplicationSet 쪽 설정이다). Pod 이름·UID·재시작 횟수는 같아야 한다.
 
 prod는 `overlays/prod`로 같은 절차를 따른다. prod 등록은 prod 반영 일정에 맞춰 prod 접근 권한이 있는 담당이 한다. 등록만으로는 Sync가 일어나지 않으며(수동 Sync), 서비스 반영은 기존처럼 Application을 하나씩 수동 Sync한다.
 
@@ -60,6 +89,16 @@ dev·prod overlay 각각 같은 순서로 시험했다. Local에는 dev·prod �
 2. ApplicationSet을 적용했다. controller 로그는 "updated Application"(새로 만들지 않음)이었다.
 3. 결과: 7개 모두 UID 같음, spec 정확히 같음(web-frontend의 syncPolicy 없음 포함), OWNER는 ApplicationSet, finalizer 없음, Sync 이력·operation 변화 없음. Pod·ReplicaSet·Deployment·재시작 횟수 변화 없음. prod는 자동 Sync 없이 그대로였다.
 4. `--cascade=orphan` 삭제 후 Application 7개가 남는 것, 다시 적용하면 다시 넘겨받는 것, 일반 삭제 시 Application은 지워지고 서비스 리소스 25개와 Pod는 남는 것을 확인했다.
+
+자동 Sync 일시 중지(2026-12-14, 같은 방식으로 dev overlay만 경로를 local로 바꿔 시험):
+
+| 시험 | 결과 |
+| --- | --- |
+| `order-service-dev`를 `automated.enabled: false`로 바꿈 | ApplicationSet이 다시 처리한 뒤에도 false 유지 |
+| `payment-service-dev`의 `automated`를 통째로 지움 | 지운 상태 유지 |
+| 그 상태에서 템플릿의 `targetRevision`을 바꿨다가 되돌림 | 두 Application 모두 새 값이 반영됨(일시 중지 상태는 유지) |
+| 다시 켜기(`true`, `automated` 다시 넣기) | 켠 상태 유지 |
+| 대조: 예외 설정을 빼고 false로 바꿈 | 바로 `true`로 되돌려짐 |
 
 ## 최초 확인한 환경 (2026-11-18)
 
