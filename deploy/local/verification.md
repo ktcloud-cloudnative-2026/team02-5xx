@@ -1038,6 +1038,12 @@ Local 메뉴 목록 API에 동시 요청 1건, 최대 5 RPS로 부하를 가했�
 
 이 측정으로 Falco 미설치 대비 순수 오버헤드, 최대 처리량, 전체 이벤트 무손실 또는 장기 안정성을 판단할 수 없다.
 
+### Dev 배포 전 확인 사항 (미검증)
+
+- #678의 메모리 평균(정상 122.61Mi, 부하 130.05Mi)은 Local 센서 **두 개의 사용량 합계**를 시간 평균한 값이다. Kubernetes 배치 용량은 Worker당 센서 requests 100m·512Mi를 기준으로 별도 계산한다.
+- [PR #685 리뷰](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/685)에서 kiwoom2002는 Dev Worker 두 대의 메모리 requests 합계가 한 대의 Allocatable을 넘었고, w1 장애 시험에서 신규 Pod 3개가 메모리 부족으로 Pending이었다고 보고했다. 리뷰어가 제공한 관측이며 이번 작업에서 재검증하지 않았다.
+- BTF 지원은 Local WSL2에서 확인했다. Dev Worker별 정상·장애 시 수용 여력과 커널 호환성은 [Dev 센서 배포 선행 조건](README.md#dev-센서-배포-선행-조건)에 따라 확인하고, 실제 센서 기동과 커널 이벤트 수집 결과는 Dev 배포 단계에서 기록한다.
+
 ### 최종 복구
 
 - Falco 2/2 Ready, HTTP 출력 비활성화, 지표 활성화, Sidekick 0/0을 확인했다. 기존 Secret은 유지하고 시험용 임시 Pod는 삭제했다.
