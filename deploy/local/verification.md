@@ -975,3 +975,71 @@ Stable 5.2.0의 `open_read`는 일반 파일 유형만 허용하므로 디렉터
 ### 후속 Local 통합 및 Dev 검증
 
 팀 리뷰에서 제기된 정상 동작의 탐지 영향을 Local 통합 환경과 Dev에서 각각 확인한다. RabbitMQ의 주기적인 exec probe, 백엔드 6개 서비스의 종료 시 Shell 기반 preStop 실행, Istio sidecar의 기동·운영·종료 시점을 구분해 규칙명, 심각도, 대상 컨테이너, 반복 빈도 및 알림 영향을 대조한다. 기존 RabbitMQ runtime WARNING 관측만으로 이 동작들이 원인이라고 단정할 수 없다. 이 항목들은 미검증이며 이번 통합에서 탐지 예외나 심각도를 변경하지 않았다.
+
+## 10. Falco Local 통합 검증 (#678)
+
+2026-12-15, 병합 기준 `d8a4e86`. Local 실측은 사용자가 실행한 결과와 제공한 측정 자료를 기준으로 기록했다.
+
+### 구성과 수집 경로
+
+- Helm 4.3.1에서 센서와 Sidekick의 고정 렌더가 재현됐다. Kustomize 출력 20건 모두 strict 스키마 검증을 통과했다(20/20). Kubernetes 1.37.0 스키마와 고정 버전 kube-prometheus-stack 93.2.2 차트에 포함된 PodMonitor·ServiceMonitor CRD를 사용했다. 실제 클러스터에 설치된 CRD와의 일치 여부는 검증하지 않았다. 센서 활성화본과 복구본을 각각 집계했다.
+- 두 센서 매니페스트의 차이는 HTTP 출력 활성화와 URL 인자뿐이었다. Stable 규칙, 사용자 규칙 18개, JSON stdout, 지표, 권한·자원 설정과 NetworkPolicy를 유지했다.
+- 대표 Shell 이벤트를 Falco → Alloy → Loki → Grafana에서 대조하고 Prometheus 규칙 일치 카운터를 확인했다.
+- 실제 Local CNI에서 센서의 Sidekick 접근과 Prometheus의 센서·Sidekick 지표 접근은 허용됐고 비인가 시험 Pod의 접근은 차단됐다. 대상 Pod가 실행되는 노드에서 오는 트래픽은 예외다. L4 정책은 같은 TCP 2801의 지표 조회와 이벤트 POST를 구분하지 못한다.
+
+### Discord 전달과 Sidekick 중단
+
+| 항목 | 관측 결과와 한계 |
+|---|---|
+| 메시지 내용 | 확인한 WARNING 6건 모두 환경·심각도·규칙·탐지 시각(UTC)·센서 노드·대상 Namespace·Pod·컨테이너의 허용된 8개 필드로 구성됐다. 이 표본에서 민감정보 노출은 없었다. |
+| 시험 Pod 대조 | Loki에서 NOTICE 22건과 WARNING 3건을 확인했다. 제공된 Discord 메시지에서 WARNING 3건이 일치했고 NOTICE는 관측되지 않았다. 전체 채널 내역의 완전성은 확인하지 못했다. |
+| 전달 지연 | 대표 WARNING 1건의 탐지부터 Discord 메시지 생성까지 약 4.505초로 해당 표본은 30초 목표를 충족했다. 부하 상태의 Discord 전달 지연과 클라이언트 열람 지연은 측정하지 않았다. |
+| Sidekick 중단 | libcurl 연결 실패를 확인했다. 같은 Shell 이벤트가 센서 stdout과 Loki에 기록됐고 Prometheus 규칙 일치 카운터는 1이었다. 모의 수신처의 성공·실패 카운터는 [#662 격리 검증](README.md#격리-검증과-한계)을 참조한다. |
+
+### 반복 UID WARNING 분석
+
+RabbitMQ 5건과 비특권 시험 Pod 2건에서 `PeakOrder Root UID State After Change`가 발생했다. 모두 `runc:[1:CHILD]`의 성공한 `setuid(0)`이었다. 두 Worker의 runc와 containerd-shim-runc-v2 실행 파일 경로는 허용 목록과 일치했지만 이벤트의 `proc.aexepath`에는 `/usr/local/sbin/runc`만 나타났다. shim 조상을 확인할 수 없어 기존 런타임 식별 조건이 성립하지 않았다.
+
+Falco 0.45.2와 libs 0.26.1 소스에서 성공한 `setuid`의 요청값으로 스레드 UID를 갱신한 뒤 규칙을 평가함을 확인했다. 합성 SCAP 재생에서 호출 전 UID가 각각 0과 1000인 두 사례의 UID 이벤트 출력 필드가 동일했다. 이 필드만으로 실제 권한 상승 여부를 판별할 수 없다.
+
+정상 초기화 가능성은 높지만 실제 7건의 호출 전 UID, 조상 정보가 누락된 내부 원인과 RabbitMQ exec probe의 인과관계는 미확인이다. [Dev 적용 조건과 반복 알림 후속 조치](README.md#local-통합-검증-이후-운영-기준-678)를 참조한다.
+
+### 센서 정상·부하 실측
+
+`po678-baseline.json`과 `po678-load.json`에서 각 15분간 30초 간격으로 센서별 31개 시점을 확인했다. CPU·메모리는 각 시점의 두 센서 합계를 구한 뒤 31개 합계의 평균과 최대를 계산했다. 카운터 증가는 구간 마지막 값과 첫 값의 차이다.
+
+| 항목 | 정상 | 부하 |
+|---|---:|---:|
+| CPU 평균 | 54.37m | 56.38m |
+| CPU 최대 | 55.29m | 58.52m |
+| 메모리 평균 | 122.61Mi | 130.05Mi |
+| 메모리 최대 | 125.76Mi | 131.77Mi |
+| 커널 drop 증가 | 0 | 0 |
+| 출력 큐 drop 증가 | 0 | 0 |
+| 수집 정상 표본 (`up=1`) | 62/62 | 62/62 |
+| 센서 재시작 | 0 | 0 |
+| Root UID WARNING 증가 | 90 | 90 |
+| UID Change Request 증가 | 628 | 628 |
+| Capability Change Request 증가 | 90 | 90 |
+| User Or Mount Namespace Setns Request 증가 | 90 | 90 |
+
+정상·부하 모두 Root UID WARNING은 30초 간격 30개 구간마다 3건씩 증가했다(분당 6건). 동일 빈도가 1시간 유지된다고 가정하면 시간당 360건이다. 이는 규칙 일치 횟수의 환산값이며 실제 Discord 전송 건수나 1시간 실측값을 뜻하지 않는다.
+
+센서별 커널 이벤트 증가량은 `falcosecurity_scap_n_evts_total`의 구간 차이로 계산했다. 초당 평균 처리량은 각 증가량을 측정 시간 900초로 나눈 값이다.
+
+| 센서 노드 | 정상 증가량(건) | 정상 평균(건/초) | 부하 증가량(건) | 부하 평균(건/초) |
+|---|---:|---:|---:|---:|
+| `peakorder-local-worker` | 13,428,785 | 14,920.87 | 13,490,780 | 14,989.76 |
+| `peakorder-local-worker2` | 13,419,226 | 14,910.25 | 13,489,363 | 14,988.18 |
+
+Local 메뉴 목록 API에 동시 요청 1건, 최대 5 RPS로 부하를 가했다. 4,381건이 성공했고 요청 지연은 부하 파일의 집계값 기준 평균 17.75ms, P95 21.71ms, 최대 1,797.87ms였다.
+
+**실제 Discord 시험 구간의 단기 관측**에서 Sidekick의 최대 CPU는 2.94m, 최대 메모리는 60.51Mi였다. Relay는 각각 24.41m, 101.07Mi로 메모리 제한 128Mi의 약 79%를 사용했다. 센서의 15분 구간과 별도 측정이며 readiness probe와 전송이 겹치는 순간의 최대 사용량은 확정할 수 없다.
+
+이 측정으로 Falco 미설치 대비 순수 오버헤드, 최대 처리량, 전체 이벤트 무손실 또는 장기 안정성을 판단할 수 없다.
+
+### 최종 복구
+
+- Falco 2/2 Ready, HTTP 출력 비활성화, 지표 활성화, Sidekick 0/0을 확인했다. 기존 Secret은 유지하고 시험용 임시 Pod는 삭제했다.
+- 애플리케이션 7/7, RabbitMQ 1/1, 모니터링 Pod 11/11 정상, Prometheus 29/29 UP, Loki Ready를 확인했다.
+- 센서 복구본(`rollback`), 지표 구성(`metrics`), Sidekick 대기 구성(0 replica) 모두 `kubectl diff` 종료 코드 0이었다.

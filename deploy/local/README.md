@@ -1562,6 +1562,12 @@ kubectl --context $ctx -n falco get ds,deploy,pods
 
 **후속 조치** — Dev에서 정상 runtime WARNING 발생률과 채널 전송 제한 영향을 재평가하고 Prod 적용 전에 처리 방침을 확정한다. 이번 시험을 근거로 이벤트 심각도나 탐지 예외, 중복 처리 기준을 변경하지 않는다.
 
+### Local 통합 검증 이후 운영 기준 (#678)
+
+Local에서 반복 WARNING이 과도하게 발생해 실제 Discord 전송 시험을 조기 중단했다. Dev에서는 센서·로그·지표 구성 적용을 검토할 수 있다. **Discord 상시 활성화는 반복 알림 개선 및 재검증 전까지 보류한다.** 현재 이벤트만으로 정상 초기화와 위험한 UID 변경을 구분하기 어려워 탐지 규칙과 심각도는 유지한다. 원본 이벤트를 보존하면서 반복 알림을 집약하는 방안과 Istio 편입 이후의 통합 검증은 후속 범위다.
+
+Local 시험 종료 시 센서의 HTTP 출력은 끄고 지표 수집은 유지하며 Sidekick을 0 replica로 복구했다. 전달 지연, 리소스 실측과 복구 근거는 [#678 통합 검증 기록](verification.md#10-falco-local-통합-검증-678)을 참조한다.
+
 ## 서비스 메시 — Istio (선택)
 
 서비스 메시(#510)의 컨트롤 플레인(istiod)과 노드 플러그인(istio-cni)을 설치한다(#586). Dev와 같은 공통 values(`deploy/platform/istio/`)에 Local values(`deploy/platform/local/istio/istiod-values.yaml`)를 겹친다. 이 단계는 설치만 하며, 서비스 편입과 정책은 별도 절차로 추가한다. 설정 이유와 Dev 설치는 [deploy/platform/istio/README.md](../platform/istio/README.md)를 참고한다.
