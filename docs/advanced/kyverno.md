@@ -150,6 +150,22 @@ admission 배치 방식별로 worker 1대를 7분 30초 멈췄다(Pod 축출 포
 - 노드가 멈춘 직후 약 20초는 배치와 관계없이 첫 요청이 늦거나(Fail은 거부) 검사 없이 통과했다(Ignore). 멈춘 Pod가 아직 Service 대상에 남아 있는 동안이다.
 - required anti-affinity에서 원래 설정으로 되돌릴 때도 롤아웃이 멈췄다(기존 Pod의 required 규칙). 되돌릴 때도 1개씩 롤아웃이 필요하다.
 
+### dev 노드 장애 시험 (2026-12-15, 이중화 시험 #642와 함께)
+
+dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618 반영 전이라 admission 1개였고, w1에 있었다. 정책은 Audit·Warn, 실패 정책 Ignore였다.
+
+| 시각 | 내용 |
+| --- | --- |
+| 12:19:22 직전 | w1 kubelet 정지 |
+| 12:21:24 | w1 NotReady |
+| 12:25:14 | Pod 축출. 새 admission Pod가 w2에 생성, 백엔드 새 Pod도 생성 |
+| 12:26:15 | 새 admission Ready(생성 후 약 61초) |
+| 축출 후 약 30초 | 백엔드 새 Pod Ready |
+
+- NotReady부터 새 admission Ready까지 약 5분 동안 응답할 admission이 없었다(추정: 이 시험에서 Kyverno 응답을 직접 재지는 않았다). 백엔드 새 Pod는 이 구간에 만들어져 검사 없이 통과했을 것이다.
+- 같은 상황에서 admission 1개와 Fail이었다면 백엔드 새 Pod 생성이 거부돼 복구가 늦어진다. 그래서 Fail은 admission 2개를 서로 다른 노드에 둔 뒤에 켠다(dev 반영 순서 1 → 2).
+- kubelet만 멈추면 w1의 컨테이너는 계속 실행돼 NotReady 전까지 요청에 응답한다. VM 전원이 꺼져 멈춘 Pod로 간 요청이 시간 초과까지 기다리는 경우는 이 시험으로 확인되지 않았다.
+
 ### dev 반영 순서 (병합 후)
 
 dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 확인을 받는다. 두 Application 모두 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
@@ -186,7 +202,7 @@ kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
 
 ### 남은 확인
 
-- 실제 VM이 꺼졌을 때 첫 요청 대기·거부 시간: dev 노드 장애 시험에서 잰다.
+- 실제 VM이 꺼졌을 때 첫 요청 대기·거부 시간: 12-15 dev 시험은 kubelet 정지라 확인되지 않았다. VM 전원 끄기 시험 때 잰다.
 - dev 서명 검증 응답 시간과 HPA 확장 시간 영향.
 - prod: 서명 이미지 승격 → prod PolicyReport 위반 0건 → prod overlay patch 삭제.
 
