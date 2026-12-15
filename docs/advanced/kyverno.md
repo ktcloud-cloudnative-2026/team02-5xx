@@ -90,7 +90,17 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 - 실패 정책을 Ignore로 강제하고 있어, 1개일 때 검사가 빠진 요청은 거부되지 않고 그냥 통과했다. Enforce 뒤라면 이 동안 서명 없는 이미지도 배포될 수 있었다.
 - 확인하지 못한 것: kind의 `docker stop`은 멈춘 Pod 주소로의 연결이 바로 실패한다. 실제 VM이 꺼지면 연결이 시간 초과(webhook 기본 10초)까지 기다릴 수 있다. dev 노드 장애 시험에서 같은 방식으로 다시 잰다.
 - Local 실사용(2026-12-14, Windows x86_64, kind worker 2대, 정책 Audit·Warn): 컨트롤러 5개 합계 CPU 약 21~28m, 메모리 약 510Mi(admission 2개 약 113~133Mi씩, background 약 81Mi, cleanup 약 80Mi, reports 약 102Mi). 요청량은 CPU 500m, 메모리 768Mi다.
-- dev 요청 증가: CPU +100m, 메모리 약 +450Mi. 12-10 dev worker 2대의 메모리 요청 합계는 6,226Mi이고, 반영 후 약 6,670Mi다. worker 1대의 할당 가능 메모리(약 7,770Mi) 안에 들어간다.
+- dev 요청 증가: CPU +100m, 메모리 약 +450Mi.
+- dev 노드 메모리(2026-12-15 조회, requests 기준)
+  - worker 2대의 요청 합계는 9,682Mi(w1 3,826Mi, w2 5,856Mi)다. 이중화(#642) 반영으로 늘었다.
+  - 이 합계는 worker 1대의 할당 가능 메모리(약 7,774Mi)를 이미 넘는다. Kyverno 반영 후에는 약 10,130Mi다.
+  - 그래서 worker 1대가 멈추면 일부 Pod는 남은 노드에 자리가 없어 Pending이 된다. 12-15 w1 시험에서는 3개였다.
+  - 12-10 기준 계산(합계 6,226Mi, 1대 안에 들어간다)은 이중화 전 값이라 더 이상 맞지 않는다.
+- worker 1대 장애 때 Kyverno에 미치는 영향
+  - 남은 노드의 admission은 이미 실행 중이어서 새 자리가 필요 없고, 계속 검사한다.
+  - 멈춘 노드의 admission을 대신할 Pod는 anti-affinity 때문에 Pending으로 남는다. 의도한 동작이고, 메모리를 차지하지 않는다.
+  - background·cleanup·reports가 멈춘 노드에 있었고 남은 노드에 자리가 없으면, 보고서와 정리 작업만 늦어진다. 배포 검사(admission)에는 영향이 없다.
+  - 노드 1대로 전체 Pod를 받을 용량을 맞추는 일은 이중화 용량 문제로, 이 문서에서는 다루지 않는다.
 
 ## Enforce(Deny) 전환
 
@@ -170,7 +180,7 @@ dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618
 
 dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 확인을 받는다. 두 Application 모두 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
 
-1. `kyverno-dev` Sync. admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Fail인지 확인한다.
+1. `kyverno-dev` Sync 전에 `kubectl describe node`의 Allocated resources로 두 worker의 메모리 요청을 본다. 지금 admission이 없는 worker에 192Mi 이상 여유가 있어야 두 번째 admission이 뜬다(12-15: w1 3,826Mi / 7,774Mi). Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Fail인지 확인한다. admission이 Pending이면 정책 Sync(2단계)로 넘어가지 않는다.
 
    ```sh
    kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide
