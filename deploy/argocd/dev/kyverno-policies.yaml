@@ -1,4 +1,4 @@
-# dev Kyverno 정책 Application(#590). 정책 3개는 Audit·Warn(보고만)이다(docs/advanced/kyverno.md).
+# dev Kyverno 정책 Application(#590). 정책 3개는 Deny(위반 시 배포 거부)다(docs/advanced/kyverno.md).
 # - 수동 Sync. kyverno-dev를 먼저 Sync해 정책 CRD가 있어야 한다.
 # - 매니페스트: deploy/platform/dev/kyverno-policies → base/kyverno-policies
 apiVersion: argoproj.io/v1alpha1

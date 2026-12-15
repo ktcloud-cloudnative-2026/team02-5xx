@@ -6,7 +6,7 @@
 
 | 항목 | 위치 | 내용 |
 | --- | --- | --- |
-| 공통 values | `deploy/platform/kyverno/values.yaml` | 차트 3.10.0(v1.20.0), 컨트롤러 4개 각 1개, webhook 실패 정책 Ignore 강제 |
+| 공통 values | `deploy/platform/kyverno/values.yaml` | 차트 3.10.0(v1.20.0), admission 2개(노드마다 1개)·나머지 컨트롤러 각 1개, webhook 실패 정책 Fail |
 | 정책 base | `deploy/platform/base/kyverno-policies/` | 아래 3개. 대상은 `peakorder` Pod, Deployment·StatefulSet 규칙 자동 생성 |
 | Local | `deploy/platform/local/kyverno-policies/`, `deploy/local/README.md` | Helm 직접 설치 + Kustomize 정책 적용. 직접 빌드 이미지 `peakorder/*` 허용 추가 |
 
@@ -18,7 +18,7 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 | `disallow-latest-tag` | ValidatingPolicy | `latest` 또는 태그 없는 이미지 금지(digest 지정은 허용) |
 | `verify-image-signatures` | ImageValidatingPolicy | 팀 GHCR 이미지만 대상으로 `pr-ci.yml@refs/heads/main` cosign keyless 서명 확인(#543). 팀 GHCR 이미지가 없는 Pod(RabbitMQ, Istio 구성요소, Local 직접 빌드 이미지)는 평가하지 않음 |
 
-모두 `validationActions: [Audit, Warn]`이다. 배포는 막지 않고, 위반은 적용 시 경고와 PolicyReport로 남는다.
+모두 `validationActions: [Deny]`다. 위반하면 Pod·Deployment·StatefulSet 생성과 변경이 거부된다. prod만 서명 이미지 승격 전까지 overlay에서 `[Audit, Warn]`(경고와 PolicyReport만)이다. 아래 [Enforce(Deny) 전환](#enforcedeny-전환)을 본다.
 
 ## Local 검증 결과 (2026-12-09)
 
@@ -92,15 +92,103 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 - Local 실사용(2026-12-14, Windows x86_64, kind worker 2대, 정책 Audit·Warn): 컨트롤러 5개 합계 CPU 약 21~28m, 메모리 약 510Mi(admission 2개 약 113~133Mi씩, background 약 81Mi, cleanup 약 80Mi, reports 약 102Mi). 요청량은 CPU 500m, 메모리 768Mi다.
 - dev 요청 증가: CPU +100m, 메모리 약 +450Mi. 12-10 dev worker 2대의 메모리 요청 합계는 6,226Mi이고, 반영 후 약 6,670Mi다. worker 1대의 할당 가능 메모리(약 7,770Mi) 안에 들어간다.
 
-## Enforce(Deny) 전환 조건
+## Enforce(Deny) 전환
 
-| 정책 | 조건 |
+### 전환 조건과 상태 (2026-12-15)
+
+| 정책 | 조건 | 상태 |
+| --- | --- | --- |
+| 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 | dev 0건(Deployment 7·Pod 15·StatefulSet 1 모두 pass). prod는 Kyverno 반영 전 |
+| 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후, 팀 GHCR 이미지를 쓰는 Deployment 7개 각각의 `verify-image-signatures` 결과가 pass인지 확인. pass 건수 합계로 판단하지 않는다 | dev 7개 각각 pass. prod 이미지 7개는 #543 이전이라 Local 시험에서 모두 거부 |
+| 공통 | admission controller 2개와 PDB(#613) | values 반영(#618). dev는 Sync 전(admission 1개) |
+
+그래서 Local·dev는 Deny로 바꾸고, prod는 `deploy/platform/prod/kyverno-policies` overlay에서 `[Audit, Warn]`으로 되돌려 둔다(임시 예외). 서명 이미지로 승격하고 prod PolicyReport 위반 0건을 확인한 PR에서 이 patch를 지운다.
+
+### 결정
+
+| 항목 | 결정 | 이유 |
+| --- | --- | --- |
+| webhook 실패 정책 | Fail(`forceFailurePolicyIgnore` 끔) | Ignore면 Kyverno가 응답하지 못하는 동안 서명 없는 이미지도 검사 없이 통과한다 |
+| admission 배치 | 서로 다른 노드 강제(required anti-affinity), 롤아웃 1개씩(maxSurge 0, maxUnavailable 1) | 노드 분산을 선호만 하면(ScheduleAnyway) 노드 장애 뒤 2개가 한 노드에 모이고, 그 노드가 다시 멈추면 약 6분 동안 검사가 멈춘다 |
+
+- Fail은 공통 values라 prod에도 적용된다. prod 정책이 Audit·Warn이어도 Kyverno가 응답하지 못하면 peakorder Pod 생성이 거부된다.
+- worker가 2대라, 노드 1대를 비우거나(drain) 장애가 난 동안 admission은 1개다. PDB `minAvailable: 1`과 맞는다. 대체 Pod는 노드가 돌아올 때까지 Pending이다.
+- 정책 대상은 `peakorder` namespace뿐이다. kube-system·kyverno·monitoring 등은 Kyverno 상태와 관계없이 막히지 않는다.
+
+### Local 시험 (2026-12-15)
+
+환경: 개인 Local kind(worker 2대, v1.37.0), Kyverno 1.20.0(#618 values), Istio 1.31.5. main 정책 3개를 이름·대상 namespace만 바꿔 Deny로 적용했다(기존 정책과 `peakorder`는 그대로). 끝난 뒤 모두 지우고 Kyverno 설정을 되돌렸다.
+
+| 확인 | 결과 |
 | --- | --- |
-| 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 |
-| 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후, 팀 GHCR 이미지를 쓰는 Deployment 7개 각각의 `verify-image-signatures` 결과가 pass인지 확인. pass 건수 합계로 판단하지 않는다 |
-| 공통 | admission controller 2개와 PDB(#613). webhook 실패 정책 Ignore 강제 해제 여부는 Enforce 전환 PR에서 결정 |
+| 팀 GHCR 서명 이미지(main 기준 dev 태그 7개) | 7개 모두 허용 |
+| 팀 GHCR 서명 없는 이미지, prod 현재 태그 7개 | 모두 거부(`verify-image-signatures`) |
+| `nginx:1.27`, 비슷한 이름(`.../team02-5xx-evil/...`), initContainer `busybox:1.36` | 거부(`restrict-image-registries`) |
+| 팀 GHCR `:latest`, 태그 없는 `busybox` | 거부(`disallow-latest-tag`) |
+| `rabbitmq:4.3.7-management`, Istio sidecar 주입 Pod | 허용 |
+| 서명 없는 이미지의 Deployment | Deployment 생성 단계에서 거부 |
+| 서명 검증 응답 시간 | 4~8초(GHCR·Rekor 조회). webhook 제한 시간 15초 |
+| 이 PR 설정 전체(Fail, admission 배치, Local overlay Deny)를 `peakorder`에 적용 | admission 2개가 worker마다 1개, webhook 모두 Fail. web-frontend·RabbitMQ·auth 재시작 Pod 생성 허용 |
 
-전환은 `validationActions`를 `[Deny]`로 바꾸는 PR로 한다(필수 리뷰 대상). Local에서 먼저 확인한다.
+worker 1대를 `docker pause`로 멈추고(실제 VM 정지와 비슷) 서명 없는 이미지를 반복해 넣었다.
+
+| 상황 | Ignore | Fail |
+| --- | --- | --- |
+| admission 2개가 다른 노드, 70초 정지 | 1회 검사 없이 통과, 이후 거부 | 2회 webhook 실패로 거부(16초·10초 대기), 이후 거부. 통과 0회 |
+| admission 2개가 한 노드, 그 노드 7분 30초 정지 | 약 6분(Pod 축출 후 다른 노드에 다시 뜰 때까지) 검사 없이 통과 | (같은 시간 peakorder Pod 생성 전부 거부) |
+| admission을 0개로 줄임 | 통과 | 통과. Kyverno가 종료하면서 webhook 설정을 지운다 |
+
+admission 배치 방식별로 worker 1대를 7분 30초 멈췄다(Pod 축출 포함).
+
+| 배치 | 롤아웃 | 노드 장애 중 | 노드 복구 뒤 |
+| --- | --- | --- | --- |
+| ScheduleAnyway(#613) | 정상 | 대체 Pod가 남은 노드에 뜸 | 2개가 한 노드 |
+| DoNotSchedule | 멈춤(taint 있는 control-plane이 빈 노드로 계산됨) | — | — |
+| DoNotSchedule + `nodeTaintsPolicy: Honor` | 정상 | 대체 Pod가 남은 노드에 뜸 | 2개가 한 노드 |
+| required anti-affinity + 1개씩 롤아웃 | 정상, 재시작해도 분산 유지 | 대체 Pod Pending, 남은 1개로 검사 계속 | 노드마다 1개 |
+
+- 노드가 멈춘 직후 약 20초는 배치와 관계없이 첫 요청이 늦거나(Fail은 거부) 검사 없이 통과했다(Ignore). 멈춘 Pod가 아직 Service 대상에 남아 있는 동안이다.
+- required anti-affinity에서 원래 설정으로 되돌릴 때도 롤아웃이 멈췄다(기존 Pod의 required 규칙). 되돌릴 때도 1개씩 롤아웃이 필요하다.
+
+### dev 반영 순서 (병합 후)
+
+dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 확인을 받는다. 두 Application 모두 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
+
+1. `kyverno-dev` Sync. admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Fail인지 확인한다.
+
+   ```sh
+   kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide
+   kubectl get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}={.failurePolicy}{"\n"}{end}'
+   ```
+
+2. `kyverno-policies-dev` Sync. 정책 3개 READY, `validationActions`가 `[Deny]`인지 확인한다.
+3. 거부 확인(실제로 만들지 않는다). `peakorder`는 PSA restricted라 보안 설정을 넣어야 Kyverno까지 간다. `restrict-image-registries`로 거부되면 된다.
+
+   ```sh
+   kubectl -n peakorder run kyverno-check --image=nginx:1.27 --dry-run=server \
+     --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"kyverno-check","image":"nginx:1.27","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
+   ```
+
+4. 다음 dev 태그 갱신 배포가 정상인지, HPA 확장 때 새 Pod 생성 시간이 늘었는지 확인한다.
+
+되돌릴 때는 이 PR을 revert하는 PR을 병합하고 같은 순서로 Sync한다.
+
+### 비상 해제
+
+Kyverno 때문에 배포가 막혀 급히 풀어야 하면 admission을 0개로 줄인다. Kyverno가 종료하면서 webhook 설정을 지워 검사 없이 통과한다(Local 확인). Argo CD는 수동 Sync라 되돌리지 않는다.
+
+```sh
+kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
+```
+
+- 해제한 사람이 팀에 알리고, 원인을 해결한 뒤 `kyverno-<환경>` Sync로 되돌린다. 해제 동안은 승인되지 않은 이미지도 배포된다.
+- 이 조작(`kyverno` namespace의 Deployment 변경)을 할 수 있는 사람이 곧 우회할 수 있는 사람이다. 사람별 클러스터 계정과 함께 정한다.
+
+### 남은 확인
+
+- 실제 VM이 꺼졌을 때 첫 요청 대기·거부 시간: dev 노드 장애 시험에서 잰다.
+- dev 서명 검증 응답 시간과 HPA 확장 시간 영향.
+- prod: 서명 이미지 승격 → prod PolicyReport 위반 0건 → prod overlay patch 삭제.
 
 ## 허용 목록 변경·예외
 

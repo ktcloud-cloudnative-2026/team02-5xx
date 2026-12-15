@@ -1,5 +1,15 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# prod Kyverno 정책(#590). Local·dev·prod가 같은 base를 쓴다. prod은 팀 GHCR 이미지만 쓰므로 base 그대로다.
+# prod Kyverno 정책(#590). Local·dev·prod가 같은 base를 쓴다.
+# 임시 예외: prod 서비스 이미지 7개가 아직 #543 이전(서명 없음)이라, Deny면 다음 Pod 생성부터 모두 거부된다.
+# 서명 이미지로 승격(#553)하고 prod PolicyReport 위반 0건을 확인한 PR에서 아래 patch를 지워 dev와 같게 만든다(docs/advanced/kyverno.md).
 resources:
   - ../../base/kyverno-policies
+patches:
+  - target:
+      group: policies.kyverno.io
+      name: restrict-image-registries|disallow-latest-tag|verify-image-signatures
+    patch: |-
+      - op: replace
+        path: /spec/validationActions
+        value: [Audit, Warn]
