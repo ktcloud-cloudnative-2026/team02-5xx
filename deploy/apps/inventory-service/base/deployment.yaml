@@ -6,7 +6,6 @@ metadata:
     app: inventory-service
     team: team02
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app: inventory-service
