@@ -1125,7 +1125,7 @@ kubectl --context kind-peakorder-local delete crd cleanuppolicies.kyverno.io clu
 - CRI 엔진의 `/run/containerd/containerd.sock`만 사용한다. Docker·Podman·다른 CRI 소켓 및 k8s-metacollector는 끈다. Pod/namespace/container 식별은 Runtime 라벨을 사용하므로 Kubernetes API RBAC를 만들지 않고 서비스 계정 토큰 자동 마운트도 끈다. ServiceAccount는 Pod 실행 ID로만 남긴다.
 - `falcoctl:0.14.3` init container가 `falco-rules:5.2.0` 및 container plugin `0.7.6`을 설치한다. artifact follow는 끄고 Stable 파일을 먼저, #652의 별도 사용자 규칙 파일을 뒤에 읽는다. JSON stdout은 켜고 syslog는 끈다. 사용자 규칙은 render.ps1이 단일 원본에서 주입한다. 초기 설치에는 이미지 저장소·OCI artifact·공식 index 접근이 필요하다.
 - 합의한 `falco.rule_matching: all`을 유지한다. 첫 일치 규칙에서 중단하지 않고 같은 이벤트에 일치하는 다른 규칙도 평가한다([공식 설정](https://github.com/falcosecurity/falco/blob/0.45.2/falco.yaml#L669-L690)). [PR #584](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/584)의 2026-12-11 실제 검증에서 실행 설정 all, Worker 2/2 Ready·재시작 0, 15:44:24/16:10:13 KST TTY Notice 탐지·대상 식별을 확인했다. 다중 규칙 동시 출력의 상세 시험은 #652, 동일 부하 성능·drop 비교는 후속 범위다. 같은 이벤트의 다중 규칙 매칭과 kind 공유 커널 중복은 구분한다.
-- Falcosidekick, 자동 대응, Prometheus metrics·ServiceMonitor·Grafana dashboard는 끈다. 8765 포트는 Pod health probe용이며 Service를 만들지 않는다. Local 로그 수집은 [기존 Alloy·Loki 경로](../platform/logging/README.md)를 사용한다. #652에서 수집 설정과 Grafana·Dev·Prod 구성은 변경하지 않는다.
+- 기본 센서 렌더에서는 Falcosidekick, 자동 대응, 차트의 ServiceMonitor·Grafana dashboard를 끈다. 8765 포트는 Pod health probe와 #662 Prometheus 지표가 공유한다. 별도 Service 없이 Local PodMonitor로 수집한다. Local 로그 수집은 [기존 Alloy·Loki 경로](../platform/logging/README.md)를 사용한다. #652에서 수집 설정과 Grafana·Dev·Prod 구성은 변경하지 않는다.
 - 자원은 차트 기본값(Pod당 request 100m/512Mi, limit 1000m/1024Mi)을 유지한다. Worker 2대의 본체 request 합계는 200m/1Gi이며 실측한 최소 요구량이 아니다. 설치 전후 CPU·RAM·재시작·이벤트 drop을 확인한다.
 
 ### 사용자 정의 탐지 규칙 (#652)
@@ -1239,6 +1239,175 @@ git diff -- deploy/platform/base/falco
 `-ExecutionPolicy Bypass`는 이 자식 프로세스에만 적용하며 영구 정책을 변경하지 않는다. 스크립트는 차트를 임시 디렉터리에 받아 고정 SHA256을 검사하고 같은 조건으로 렌더링한다. 출력은 UTF-8(BOM 없음)·LF 및 줄 끝 공백 제거로 정규화한다. 새 차트 버전은 스크립트의 버전·SHA256·메타데이터와 values를 함께 검토해야 한다.
 
 차트 values만으로 ConfigMap 공통 라벨·미사용 기본 hostPath 삭제·CRI 소켓 readOnly·토큰 자동 마운트 차단을 모두 처리할 수 없어 공통 Kustomize 패치는 유지한다. 향후 Argo CD는 Git에 고정된 리소스를 일반 Kustomize로 빌드할 수 있으며 전역 `--enable-helm`, 외부 Helm source, CMP가 필요 없다. 실제 Argo CD 렌더링·Sync는 미검증이고 Argo CD 전역 설정·AppProject는 이번 수정에서 변경하지 않는다.
+
+### Falco 및 Sidekick 지표 (#662)
+
+기존 monitoring 설치 후 `deploy/platform/local/falco-metrics`를 별도 적용한다. 이 진입점은 워크로드나 Secret을 만들지 않는다.
+
+- Falco 0.45.2 / 차트 9.2.2의 공식 ServiceMonitor는 전용 Service가 필요하다. 대신 PodMonitor가 기존 `web:8765/metrics`를 Pod별로 읽고 노드명을 `sensor_node`에 보존한다. 공식 Service와 Monitor는 끈다. Falco 설정 `metrics.interval: 30s`와 두 Monitor의 30초 수집, 10초 타임아웃은 초기값이다. HTTP 조회 시점에 카운터를 읽으므로 내부 주기와 수집 시각이 동기화되지는 않는다. `output_rule: false`로 지표 이벤트를 내보내지 않는다.
+- Falcosidekick 2.32.0 / 의존 차트 0.14.1은 기본으로 지표를 노출한다. 공식 Monitor와 같은 방식으로 기존 core Service의 `http:2801/metrics`만 선택한다. #661의 차트 Monitor는 끈 채 유지한다. Falco의 HTTP **출력**은 별도 설정이며 꺼져 있어도 센서 수집이 가능하다.
+- kube-prometheus-stack 93.2.2 렌더에서 두 Monitor 및 Namespace selector는 모두 `{}`다. Operator는 Monitor를, Prometheus는 Pods·Services·Endpoints·EndpointSlices를 클러스터 범위에서 get/list/watch할 수 있다. Monitor는 monitoring에 두고 대상은 falco로 제한한다. 별도 RBAC 변경은 없다.
+- Ingress는 monitoring의 `app=prometheus` Pod에서만 해당 포트에 추가 허용한다. 기존 Sidekick의 센서 수신 정책과 합산된다. 정책을 집행하는 CNI가 필요하며 노드 트래픽은 별도다. L4 정책은 같은 포트의 다른 경로(2801 이벤트 POST 포함)를 구분하지 못한다. 외부 공개는 없다. 수집 전송에는 전체 응답이 포함되므로 원시 endpoint 접근도 제한한다.
+- 규칙 이름·숫자 priority·source·규칙 태그가 붙는 센서 카운터는 유지한다. Sidekick의 대상 Pod·hostname·규칙별 `falcosecurity_falcosidekick_falco_events_total`은 고카디널리티와 중복 집계를 피하려고 저장하지 않는다. 메시지, URL, 토큰을 라벨에 넣지 않는다.
+
+#### PromQL과 판정
+
+아래 식은 한 줄씩 실행한다. 첫 두 식에서 서로 다른 worker 두 개에 각각 한 시계열, 값 1을 기대한다. `up=0`은 수집 실패이고 빈 결과는 미발견·비활성화·시계열 만료 등을 점검한다. Ready와 수집 성공은 별개다.
+
+```promql
+up{namespace="falco",container="falco",endpoint="web"}
+count by (sensor_node) (up{namespace="falco",container="falco",endpoint="web"})
+up{namespace="falco",service="falco-falcosidekick",endpoint="http"}
+kube_daemonset_status_number_ready{namespace="falco",daemonset="falco"}
+kube_deployment_spec_replicas{namespace="falco",deployment="falco-falcosidekick"}
+kube_pod_container_status_ready{namespace="falco"}
+kube_pod_container_status_restarts_total{namespace="falco"}
+```
+
+다음 지표는 모두 counter다. 원본 누적값과 함께 비교한다. `increase`는 시계열별 리셋 보정과 외삽 후 합산하므로 소수가 나올 수 있다. Pod 교체 시 새 시계열의 최초 표본 이전 증가는 복원하지 못한다.
+
+```promql
+falcosecurity_falco_rules_matches_total{namespace="falco"}
+sum by (sensor_node,pod,rule_name,priority) (increase(falcosecurity_falco_rules_matches_total{namespace="falco"}[5m]))
+resets(falcosecurity_falco_rules_matches_total{namespace="falco"}[15m])
+increase(falcosecurity_scap_n_evts_total{namespace="falco"}[5m])
+increase(falcosecurity_scap_n_drops_total{namespace="falco"}[5m])
+increase(falcosecurity_falco_outputs_queue_num_drops_total{namespace="falco"}[5m])
+increase(falcosecurity_falcosidekick_inputs_total{namespace="falco",source="requests",status="accepted"}[5m])
+increase(falcosecurity_falcosidekick_outputs_total{namespace="falco",destination="webhook",status=~"ok|error"}[5m])
+```
+
+- `rules_matches_total`은 최초 일치 후 노출된다. kind 공유 커널에서 센서 간 중복과 `rule_matching: all`의 다중 일치가 가능하다. 탐지 규칙 일치 수를 고유 사건 수로 해석하지 않는다. syscall 수, 큐 drop, 전송 실패는 각각 다른 단계다. 큐 용량 0(무제한) 설정에서 drop 0도 전체 무손실을 보장하지 않는다.
+- Sidekick 0 Replica면 활성 대상과 현재 표본이 없어야 한다. 과거 범위에는 이전 표본이 남을 수 있다. 첫 이벤트 전 없는 시계열, 2개 미만 표본, 수집 공백을 0으로 대체하지 않는다. 연속 정상 수집과 리셋 여부를 확인한 구간에서 변화가 없을 때만 증가량 0으로 읽는다.
+
+기존 cAdvisor에서 CPU 코어와 working set MiB를 읽는다. 적용 전후 같은 조건에서 안정화 후 각각 15분 동안 30초 간격으로 조회하고 시각·노드·Pod·자연 이벤트 수·재시작·평균·최댓값을 기록한다. CPU는 직전 5분 구간까지 안정된 뒤 측정한다. 정지한 컨테이너는 측정 대상에서 제외한다.
+
+```promql
+sum by (node,pod,container) (rate(container_cpu_usage_seconds_total{job="kubelet",metrics_path="/metrics/cadvisor",namespace="falco",container=~"falco|falcosidekick|discord-relay"}[5m]))
+max by (node,pod,container) (container_memory_working_set_bytes{job="kubelet",metrics_path="/metrics/cadvisor",namespace="falco",container=~"falco|falcosidekick|discord-relay"}) / 1024 / 1024
+```
+
+#### 격리 검증과 한계
+
+- Falco 고정 이미지의 nodriver에서 HTTP 200과 출력 큐 drop counter 0을 확인했다. 별도 scap replay는 Warning 2건을 기록했다. replay는 웹 서버를 시작하지 않는다. 규칙 일치와 modern eBPF의 syscall·drop 총계는 고정 소스(`falco_metrics.cpp`, libs 0.26.1 `libpman/src/stats.c`)와 차트에서 확인하고, 실제 worker 값은 아래 Local 실측으로 확인했다.
+- 외부망 없는 고정 Sidekick과 #661 `1910130`의 sender·receiver, localhost 모의 수신처로 확인했다. 세 입력 모두 HTTP 200이었다. Notice에서 accepted 1, 출력 없음. Warning에서 모의 200 → relay 204 → accepted 2, ok 1. 다음 Warning에서 모의 400 → relay 503 → accepted 3, ok 1, error 1. 각 Warning에 모의 요청은 한 번이었다.
+- accepted는 수락한 요청 수다. ok는 relay 응답 성공이며 이 버전은 하위 HTTP 200/204 후 성공을 반환한다. error에는 연결 실패·응답 유실도 포함될 수 있다. 최종 게시·사용자 열람, 내부 재시도 횟수는 판별할 수 없다. 정밀 구분이 필요하면 기존 전송기 상태 로그와 대조하고 후속으로 제한된 결과 라벨의 최종 전송 counter를 검토한다. 전송기는 변경하지 않았다.
+
+#### 2026-12-14 Local 실측 (#662)
+
+#657의 사용자 규칙을 유지한 임시 통합본으로 검증했다. PodMonitor에서 worker 2/2가 UP이었고 `sensor_node`와 `pod`로 각각 구분됐다. 아래 값은 관측 시점의 누적값이다.
+
+| 센서 | 커널 이벤트 | syscall drop | 출력 큐 drop |
+|---|---:|---:|---:|
+| worker | 2,239,982 | 0 | 0 |
+| worker2 | 2,036,674 | 0 | 0 |
+
+두 drop 지표가 0이어도 다른 단계에서의 유실 여부는 알 수 없다. 자연 발생한 규칙 일치 카운터의 변화는 다음과 같다.
+
+| 규칙 | 이전 | 이후 | 증가 |
+|---|---:|---:|---:|
+| PeakOrder UID Change Request | 105 | 169 | 64 |
+| PeakOrder Root UID State After Change | 15 | 24 | 9 |
+| PeakOrder Capability Change Request | 15 | 24 | 9 |
+| PeakOrder User Or Mount Namespace Setns Request | 15 | 24 | 9 |
+| 합계 | 150 | 241 | 91 |
+
+RabbitMQ 관련 stdout WARNING 12건도 확인했다. 로그와 카운터의 측정 구간이 달라 건수 일치는 검증하지 않았다.
+
+| 센서 두 개 합계 | 적용 전 11:38:11 KST | 적용 후 11:43:01 KST | 차이 |
+|---|---:|---:|---:|
+| CPU | 53m | 58m | +5m |
+| 메모리 | 161Mi | 135Mi | −26Mi |
+
+전후 각 한 시점의 관측값이다. 위 15분 측정 절차에 따른 평균이나 지표 활성화의 인과적 비용으로 해석할 수 없다. 정상·부하 비교 및 오버헤드 분석은 Local 통합 검증에 남겨 둔다.
+
+**Sidekick Local 격리 실측** — 기존 ServiceMonitor로 임시 Service를 발견하고 Prometheus에서 모두 PASS를 확인했다. 기존 Service의 Endpoint와 임시 Pod는 분리됐다. 아래 값은 원본 counter이며 미생성은 해당 시계열이 아직 없다는 뜻이다.
+
+| 단계 | UP | accepted | ok | error |
+|---|---:|---:|---:|---:|
+| 0 초기 | 1 | 미생성 | 미생성 | 미생성 |
+| 1 Notice | 1 | 1 | 미생성 | 미생성 |
+| 2 Warning 성공 | 1 | 2 | 1 | 미생성 |
+| 3 Warning 실패 | 1 | 3 | 1 | 1 |
+
+전송기 로그에서 모의 HTTP 200 → relay 204, 모의 HTTP 400 → relay 503을 확인했다. 실제 Discord Secret 사용과 외부 Discord 전송은 없었다. Prometheus의 허용 경로를 확인했고 비인가 접근과 외부 egress 차단은 실측하지 않았다.
+
+**종료 상태** — 임시 Pod·Service·ConfigMap·NetworkPolicy 4개를 제거해 남은 시험 리소스는 0개다. Falco 2/2 Ready, 재시작 0회, 사용자 규칙 18개, metrics 활성화, HTTP 출력 비활성화, 기존 Sidekick 0 Replica, PodMonitor와 ServiceMonitor를 유지했다. 앱 7/7, RabbitMQ 1/1 및 Alloy·Loki·Grafana·Prometheus 워크로드 Ready를 확인했다. Loki 이벤트 수집 연속성과 전체 Prometheus 대상의 적용 전후 일대일 비교는 미확인이다. 당시 사용한 #661 후보와 아래 재검증 후보는 서로 다르다.
+
+#### 당시 Local Sidekick 시험 구성과 판정 근거
+
+기존 Sidekick 0 Replica와 Falco HTTP 출력 비활성화를 유지한 채 #661 `191013014e8d033ee8c383b2a8b673621a6be4d4`의 relay 원본과 고정 이미지·보안 컨텍스트·자원 제한을 사용했다. 임시 시험 파일은 저장소에 포함되지 않으며 아래는 당시 조건과 결과 해석을 위한 기록이다. 독립 실행용 자동화는 제공하지 않는다.
+
+- falco Namespace에 `po662-scrape-5c5d` 이름의 Pod·Service·ConfigMap·NetworkPolicy를 구성했다. 임시 Pod와 Service의 Pod 선택자는 `app=po662-scrape-5c5d,team=team02`였고 Service에만 기존 ServiceMonitor의 `app.kubernetes.io/name=falcosidekick`, `app.kubernetes.io/instance=falco`, `app.kubernetes.io/component=core` 라벨을 추가했다. ClusterIP의 http 포트와 컨테이너 2801을 연결했다.
+- 정책은 monitoring의 Prometheus Pod에서 오는 TCP 2801만 허용하고 `egress: []`로 구성했다. 서비스 계정 토큰 자동 마운트를 끄고 재시작 Never, 실행 상한 1200초를 사용했다. 외부 차단 자체는 실측하지 않았다.
+- Node 컨테이너에 ConfigMap을 읽기 전용으로 마운트했다. Sidekick은 Warning 이상을 같은 Pod의 `127.0.0.1:9910/event`에 POST했고 relay는 `127.0.0.1:9911/mock`에 전달했다. 모의 서버는 첫 embed의 Rule이 PO662-success이면 200, 그 외에는 400을 반환했다.
+- 초기 UP 확인 후 Pod 내부에서 `127.0.0.1:2801/`로 source가 syscall인 합성 JSON 세 건(PO662-notice, PO662-success, PO662-failure)을 한 건씩 보냈다. 각 단계에서 임시 service·pod로 한정한 새 scrape의 원본 누적값을 위 표와 대조했다. 최초 시계열 생성과 실제 0을 구분하기 위해 increase를 사용하지 않았다. 종료 후 임시 리소스만 제거했다.
+
+#### #657 병합 후 정적 검증과 #661 후보 격리 검증
+
+위 Local 실측 이후 main `0af235a`를 통합했다. 이번 검증은 오프라인 렌더와 격리 HTTP 시험으로 수행했다. Local 클러스터나 실제 Discord에 다시 연결하지 않았다.
+
+- #657의 사용자 규칙 18개, Stable 5.2.0 우선 로드, JSON stdout, `rule_matching: all`, 기존 권한과 HTTP 출력 비활성화를 유지했다. main 대비 센서 변경은 지표 설정과 8765 접근 정책 및 설정 체크섬이다. Windows에서는 규칙 파일의 CRLF 변환만으로도 Helm의 `checksum/rules`가 달라진다. 재생성 전 `git ls-files --eol deploy/platform/base/falco/rules/peakorder-rules.yaml`에서 원본과 작업 파일이 모두 LF인지 확인한다.
+- kube-prometheus-stack 93.2.2와 Local values를 렌더했다. #666의 Tempo ServiceMonitor(`tempo-prom-metrics`, 3200)와 Alloy PodMonitor(`http-metrics`, 12345)는 monitoring만 선택한다. 렌더한 Monitor 20개 중 falco를 검색하는 것은 #662의 두 개뿐이다. 실제 Monitor CRD를 사용한 Kubernetes 1.37 strict 검사에서 기본 구성 9개, 임시 통합 구성 19개, 추적 Monitor 2개가 통과했다.
+- #661 후보 `0018e766e82e694cc2edc96ba119a6acba7c9223`을 저장소 밖에서 결합했다. 센서 및 Sidekick 고정 렌더가 일치하고 활성화·복구 센서의 차이는 HTTP 출력 인자뿐이었다. 두 구성 모두 지표와 18개 규칙을 유지했다. 기존 core Service의 라벨, `http` 포트와 Pod의 2801 연결 및 두 ingress 정책의 합산 범위를 확인했다.
+- 외부망을 차단한 Node 24.24.0에서 수정된 relay 테스트 9/9가 통과했다. 고정 Sidekick과 후보 relay를 연결한 별도 loopback 시험에서 Notice와 두 Warning을 순서대로 수락했다. 모의 200 → relay 204, 모의 400 → relay 503이었고 최종 accepted 3, ok 1, error 1을 직접 읽었다. 이 값은 후보의 로컬 HTTP 지표이며 후보를 사용한 클러스터 scrape는 미검증이다.
+
+#### Local 적용·확인·복구
+
+**현재 Local은 적용 완료 상태다.** 센서 metrics 활성화, HTTP 출력 비활성화, Sidekick 0 Replica와 두 Monitor를 유지한다. 다음은 저장소 루트 PowerShell에서 향후 승인된 변경을 검토할 때의 절차다. #661 워크로드와 알림 활성화 overlay는 적용하지 않는다.
+
+1. 적용 전 사용하던 정상 센서 렌더와 기존 정책·Monitor의 유무를 기록한다. 이전 센서가 설치돼 있다면 해당 버전에서 `$previousSensor`에 보관할 파일 경로를 지정한 뒤 `kubectl kustomize deploy/platform/local/falco -o $previousSensor`로 저장소 밖에 보관하고 적용 전 diff 0을 확인한다. 현재 렌더를 과거 복구본으로 사용하지 않는다.
+2. `deploy/platform/local/falco`에는 센서와 `metrics-ingress.yaml`이 함께 있다. 신규 설치 시 8765 정책을 먼저 적용하고 그다음 센서를 적용한다. 이 정책은 별도 수집 진입점을 설치하지 않아도 센서와 함께 유지된다.
+3. `deploy/platform/local/falco-metrics`에는 두 Monitor와 `sidekick-ingress.yaml`이 있다. Sidekick이 존재하면 #661의 `falco-sidekick-ingress`가 센서 수신을 허용하는지 먼저 확인한다. 두 정책을 합치면 같은 falco Namespace의 Falco Pod와 monitoring의 Prometheus Pod가 TCP 2801에 접근할 수 있다. 수집 정책만 먼저 설치하면 기존 센서의 입력이 차단될 수 있다. 기존 센서 수신 정책을 대체하지 않는다.
+
+```powershell
+$ctx = 'kind-peakorder-local'
+$sensor = 'deploy/platform/local/falco'
+$monitors = 'deploy/platform/local/falco-metrics'
+kubectl --context $ctx -n falco get ds,deploy,pods,networkpolicy
+kubectl --context $ctx -n monitoring get podmonitor,servicemonitor
+foreach ($entry in $sensor,$monitors) {
+    kubectl --context $ctx diff -k $entry
+    if ($LASTEXITCODE -notin 0,1) { throw "diff 실패 $entry" }
+}
+```
+
+diff 0은 변경 없음, 1은 차이 검토가 필요하다. Windows에서 외부 diff를 찾지 못하면 [Git for Windows 설정](../README.md)을 확인한다. 오류, 규칙 누락, 예상 밖 권한·HTTP 출력 변경이 있으면 중단한다. 아래 명령은 필요한 단계만 실행하며 실패 시 진행하지 않는다.
+
+```powershell
+kubectl --context $ctx apply -f "$sensor/metrics-ingress.yaml"
+if ($LASTEXITCODE) { throw '센서 접근 정책 적용 실패' }
+kubectl --context $ctx apply -k $sensor
+if ($LASTEXITCODE) { throw '센서 적용 실패' }
+kubectl --context $ctx -n falco rollout status ds/falco --timeout=5m
+if ($LASTEXITCODE) { throw '센서 상태 확인 필요' }
+kubectl --context $ctx apply -k $monitors
+if ($LASTEXITCODE) { throw '수집 설정 적용 실패' }
+kubectl --context $ctx -n monitoring port-forward --address 127.0.0.1 svc/monitoring-kube-prometheus-prometheus 9090:9090
+```
+
+두 번 이상 수집 후 http://127.0.0.1:9090/targets 및 위 PromQL로 worker별 UP 1개씩, 총 2/2와 Sidekick 활성 대상 부재를 확인한다. 자연 발생 시 같은 센서의 누적값을 5분 이상 간격으로 비교하고 Loki에서 시각·센서·규칙을 대조한다. 기존 타깃, 앱 7개, RabbitMQ와 관측성 워크로드도 전후 비교한다. 부하와 drop을 유발하지 않는다.
+
+**복구** — 현재 Local에 적용한 리소스는 삭제하지 않는다. 향후 변경을 되돌릴 때는 새로 추가한 Monitor만 먼저 제거하고 기존 리소스는 보관한 직전 구성으로 복구한다. 예를 들어 두 Monitor와 Sidekick 수집 정책이 모두 신규였을 때만 `kubectl --context $ctx delete -k $monitors`를 사용한다. 센서를 되돌려야 한다면 아래에서 실제 보관한 경로를 지정한다.
+
+```powershell
+$previousSensor = Read-Host '적용 전 검증한 센서 렌더 경로'
+if (!(Test-Path -LiteralPath $previousSensor -PathType Leaf)) { throw '복구본 확인 필요' }
+kubectl --context $ctx apply -f $previousSensor
+if ($LASTEXITCODE) { throw '복구 실패' }
+kubectl --context $ctx -n falco rollout status ds/falco --timeout=5m
+if ($LASTEXITCODE) { throw '센서 복구 확인 필요' }
+kubectl --context $ctx diff -f $previousSensor
+if ($LASTEXITCODE) { throw '복구본 불일치 또는 diff 오류' }
+```
+
+이전 버전에 8765 정책이 없었고 지표 노출이 종료된 경우에만 `kubectl --context $ctx delete -f "$sensor/metrics-ingress.yaml"`로 신규 정책을 제거한다. 센서 2/2, 사용자 규칙 18개, HTTP 출력 비활성화, Sidekick 0 Replica와 기존 수집 상태를 다시 확인한다.
+
+#### 후속 검토
+
+- #661 최종 병합 후 확정된 렌더 분기, Service 라벨·포트, 정책 합산, 두 센서의 규칙·지표·HTTP 인자, relay 응답 및 중복 scrape 여부를 최신 main에서 다시 확인한다.
+- 지표 활성화는 공통 values에 있고 접근 정책은 Local에 있다. Dev·Prod 전환 시 지표 노출과 해당 환경의 NetworkPolicy 및 CNI 집행을 함께 검토한다.
+- Istio 편입 전후 동일 시간대·조건에서 센서별 NOTICE 규칙 증가량을 비교한다. syscall 및 출력 큐 drop 알림의 필요성·지속 시간·임계값은 수집 공백과 카운터 리셋을 고려해 후속 결정한다. 이번 변경에 PrometheusRule이나 새 알림은 없다.
 
 ### 제거 및 이전 Helm 구성 복구
 
