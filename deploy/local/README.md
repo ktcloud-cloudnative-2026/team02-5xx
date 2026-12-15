@@ -1589,7 +1589,7 @@ kubectl --context kind-peakorder-local -n istio-system logs -l k8s-app=istio-cni
 
 릴리스 3개가 `deployed`, istio-cni Pod 3개(노드마다)와 istiod 1개가 Running이고, `Wrote CNI config to /host/etc/cni/net.d/10-calico.conflist`가 3줄 나와야 한다. 서비스 편입 전이므로 `peakorder` Pod는 재시작되지 않는다.
 
-제거할 때는 설치의 반대 순서로 지운다. 서비스에 sidecar가 붙어 있으면 편입을 먼저 해제한다.
+제거할 때는 설치의 반대 순서로 지운다. 서비스에 sidecar가 붙어 있으면 편입을 먼저 해제하는 것이 원칙이다. 먼저 지운 경우는 아래 "Istio를 먼저 지운 경우"를 따른다.
 
 ```sh
 helm uninstall istiod --kube-context kind-peakorder-local -n istio-system
@@ -1602,6 +1602,19 @@ base 차트의 CRD 15개(`*.istio.io`)는 `helm.sh/resource-policy: keep`이라 
 ```sh
 kubectl --context kind-peakorder-local get crd -o name | grep 'istio.io$' | xargs kubectl --context kind-peakorder-local delete
 kubectl --context kind-peakorder-local delete namespace istio-system
+```
+
+Istio를 먼저 지운 경우(편입 해제 전, 2026-12-14 Local 시험):
+
+- 이미 떠 있는 Pod는 sidecar가 받아 둔 설정으로 계속 동작한다. 인증서를 갱신할 수 없으므로(기본 24시간) 바로 재시작한다.
+- 제거 후 재시작하면 주입 webhook이 없어 `sidecar.istio.io/inject: "true"` 라벨이 있어도 sidecar 없이 뜬다(평문 통신, 메시 정책 효과 없음).
+- 다시 설치한 뒤 재시작하면 sidecar가 다시 붙는다. CRD와 메시 정책(VirtualService·AuthorizationPolicy·PeerAuthentication)은 남아 있어 다시 적용하지 않아도 된다.
+
+편입한 서비스만 재시작한다(아래는 order 예시, 편입한 서비스가 늘면 이름을 더한다).
+
+```sh
+kubectl --context kind-peakorder-local -n peakorder rollout restart deploy/order-service
+kubectl --context kind-peakorder-local -n peakorder rollout status deploy/order-service --timeout=300s
 ```
 
 ## 주의사항
