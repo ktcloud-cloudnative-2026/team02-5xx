@@ -173,3 +173,24 @@ cooking은 이 구간에 `/actuator` 외 HTTP 요청이 없어 값이 없다. �
 
 - 더 높은 부하, 반복 측정, prod
 - 조리 대기열은 측정 사이에 비우는 것을 기다렸으나 시작 시점 건수는 기록하지 않았다.
+
+## 7. 장애 시험 (이중화 후, 2026-12-15, #544)
+
+| 장애 종류 | 대상 | 방법 | 장애 시각 | 실패 요청 수 | 실패가 이어진 시간 | 새 Pod Ready까지 | 장애 구간 p95 / p99 | 복구 후 노드별 Pod 수 |
+|---|---|---|---|---|---|---|---|---|
+| Pod 삭제 | order-service Pod 1개 (2개 중, w1) | `kubectl delete pod` | 11:04:01 | 0 (339건 중) | 0초 | 약 32초 | 325 / 429ms | 변화 없음 (새 Pod w1, 서비스별 w1·w2 1개씩 유지) |
+| 노드 장애 (w1) | t2-dev-w1 | `systemctl stop kubelet` (약 10분, k6 12분) | 12:19:22 직전 (NotReady 12:21:24, eviction 12:25:14쯤) | 0 (2,434건 중) | 0초 | 백엔드 약 30초 (eviction 뒤, auth·inventory·order). cooking·menu·payment는 w1 복구까지 Pending | 314 / 461ms | 복구 직후 auth·inventory·order·web-frontend·Envoy가 w2에 2개씩 → 12:31 수동 재분산 후 w1·w2 1개씩 |
+| Envoy Proxy | Envoy Proxy Pod 1개 (2개 중, w1) | `kubectl delete pod` | 11:36:07 | 0 (135건 중) | 0초 | 약 12초 | 317 / 386ms (p99 참고값) | 새 Envoy w1, Envoy w1·w2 유지. MetalLB 외부 IP 노드 w1 그대로 |
+| CoreDNS | CoreDNS Pod 1개 (2개 중, w2) | `kubectl delete pod` | 14:08:37 | 0 (50건 중) | 0초 | 약 4초 | 313 / 334ms (참고값) | CoreDNS cp·w2 → cp·w1 |
+
+- 적용: #642(d07126f, 서비스 Pod 2개·노드 분산), #650(ea7e629, Envoy Proxy 2개·노드 분산·PDB, 10:20 `kubectl apply`).
+- 부하와 장애 구간 정의는 6절과 같다. 노드 장애만 주문 차단이 없어 eviction부터 k6 종료(12:25:14~12:29:10)까지로 잡았다. 6절 노드 장애 구간(eviction~주문 허용)과 정의가 다르다.
+- k6 전체: Pod 삭제 0/6,186, Envoy 0/6,184, 노드 장애 0/7,421(주문·결제 73/73), CoreDNS 0/6,184(주문·결제 60/60).
+- 시험 전 배치: 백엔드 6개·web-frontend 모두 w1·w2에 1개씩(HPA min 2), Envoy Proxy 2개 w1·w2, RabbitMQ w1, CoreDNS cp·w2.
+- 적용 직후 롤링 교체 때 inventory·menu·order·payment와 Envoy 2개가 w1에 몰렸다. `matchLabelKeys`가 롤링 중 남아 있던 옛 Pod까지 같이 세서 생긴 것으로 보고, 한쪽 Pod를 지워 시험 전에 다시 나눴다.
+- 노드 장애: MetalLB 외부 IP 노드는 12:21:52에 w1 → w2로 옮겨졌다. w2 자원이 모자라 cooking·menu·payment의 새 Pod는 Pending이었고, 각 서비스는 w2의 1개로 응답했다. RabbitMQ는 local-path라 Terminating으로 멈췄다가 kubelet 재시작 뒤 w1에서 다시 떴다. 노드가 돌아와도 몰린 Pod는 자동으로 다시 나뉘지 않았다.
+- 노드 장애는 kubelet만 멈춰서 w1의 컨테이너(RabbitMQ 포함)는 살아 있었을 수 있다. 주문 차단이 없었던 것을 RabbitMQ 문제 해결로 보지 않는다.
+- 노드 장애 1차 시도(12:13 직전)는 k6 없이 장애가 먼저 들어가 12:15에 되돌렸다. Pod 이동 전이라 결과에 영향은 없다.
+- cp available: 노드 장애 시작 전 529Mi, 시험 중 확인한 값 중 최저 466Mi(연속 기록 없음).
+- CoreDNS: 구간 4초·표본 50건(모두 메뉴 조회)이라 참고값이다. 14:10:53에 메뉴 상세 1건이 4.8초 걸렸고 원인은 확인하지 못했다.
+- 삭제되거나 줄어든 백엔드 Pod가 종료될 때 `Error` 상태로 끝났다(order 삭제, menu 축소). 후속으로 확인한다.
