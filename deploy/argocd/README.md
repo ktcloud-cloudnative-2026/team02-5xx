@@ -33,10 +33,10 @@
 
 - 다시 켜기: UI에서 Enable Auto-Sync(Prune·Self Heal은 끈 채로). 또는 위 명령에서 `false`를 `true`로 바꾼다.
 - **Git이 되돌리지 않는다.** 끈 사람이 시험이 끝나면 직접 켜고 팀에 알린다. 꺼져 있는 동안 병합된 그 서비스의 변경은 반영되지 않는다.
-- 꺼진 서비스 확인(`true`가 아닌 줄):
+- 꺼진 서비스 확인(ApplicationSet이 만든 dev Application 중 `true`가 아닌 것만 나온다. 빈 결과면 모두 켜짐):
 
   ```bash
-  kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,AUTO:.spec.syncPolicy.automated.enabled | grep -E -- '-dev +'
+  kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].name,AUTO:.spec.syncPolicy.automated.enabled | awk '$2 == "peakorder-services-dev" && $3 != "true"'
   ```
 
 - syncOptions·ignoreDifferences·경로 같은 다른 설정은 계속 템플릿 값으로 유지된다.
