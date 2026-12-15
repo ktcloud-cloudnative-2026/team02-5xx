@@ -21,11 +21,19 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy \
 
 ```sh
 kubectl -n envoy-gateway-system get gateway peakorder-gateway
-kubectl -n envoy-gateway-system get pods
+kubectl -n envoy-gateway-system get pods -o wide
+kubectl -n envoy-gateway-system top pods --containers
 ```
 
 - Gateway가 `PROGRAMMED True`이고 Envoy Pod 2개가 Ready다. 적용 전후의 Pod 이름을 비교해 재시작 여부를 기록한다.
+- Envoy Pod가 교체됐다면 2개가 서로 다른 노드에 있는지 본다. 한 노드에 몰렸으면 하나를 지워 다시 나눈다.
+- Envoy 2개의 메모리를 적용 전후로 남긴다.
 - 주문 1건 뒤 Grafana(Tempo)에서 `peakorder-gateway` span부터 Cooking까지 하나의 Trace로 조회한다.
+- #680(Envoy 메시 편입)보다 먼저 적용했다면, #680 반영 뒤에 Trace 조회를 한 번 더 확인한다.
+
+## 인계 주의
+
+`telemetry`는 Git의 `gateway.yaml`에 없는 patch다. Envoy Gateway를 다시 설치하거나 `EnvoyProxy`를 새로 만들거나 Argo CD 관리로 옮기면 빠질 수 있으므로, 그때 이 patch를 다시 적용하거나 매니페스트에 합친다.
 
 ## 되돌리기
 
