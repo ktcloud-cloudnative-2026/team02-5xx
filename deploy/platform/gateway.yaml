@@ -14,6 +14,11 @@ metadata:
     team: team02
 spec:
   gatewayClassName: envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: peakorder-proxy
   listeners:
     - name: http
       protocol: HTTP
@@ -24,3 +29,27 @@ spec:
           selector:
             matchLabels:
               kubernetes.io/metadata.name: peakorder
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: peakorder-proxy
+  namespace: envoy-gateway-system
+  labels:
+    team: team02
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+        pod:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  gateway.envoyproxy.io/owning-gateway-name: peakorder-gateway
+      envoyPDB:
+        minAvailable: 1

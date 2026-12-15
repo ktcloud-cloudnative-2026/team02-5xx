@@ -6,7 +6,6 @@ metadata:
     app: cooking-service
     team: team02
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app: cooking-service

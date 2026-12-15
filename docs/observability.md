@@ -338,6 +338,7 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 오류 주입(inventory 중지) | Local | order의 inventory 호출 span이 ERROR |
 | Alloy·Tempo 중지 상태의 주문·결제 25건 | Local | 실패 0, p95 주문 137ms·결제 142ms(복구 후 136ms·131ms) |
 | 수집 경로 알림 4개(#666, 12/14): Tempo 중지·복구, Alloy 중지, 시험 span | Local | `TempoDown`·`TraceExportStuck`·`TraceSpansDropped` 발화와 해제, `AlloyDown` 발화·해제 |
+| 수집 경로 감시 적용(#666, 12/14) | dev | Alloy 2개·Tempo 1개 UP, 적용 직후 추적 알림 0건. Prometheus 메모리 593Mi → 580Mi(각 1회 조회, 증가 확인 못 함). 시험 알림 `TraceAlertTest`(warning)가 Discord에 도착 |
 
 Local 확인은 추적 전송을 임시로 켠 상태에서 했고, 확인한 뒤 다시 껐다(Local 기본은 꺼짐).
 
