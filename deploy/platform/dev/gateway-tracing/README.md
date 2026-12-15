@@ -43,3 +43,13 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy \
 ```
 
 `gateway.yaml`을 다시 `kubectl apply`해도 patch로 더한 `telemetry`는 남는다. 끄려면 위 명령을 쓴다.
+
+## dev 적용 결과 (2026-12-15)
+
+- 적용 15:20:27(`kubectl patch`). Gateway `PROGRAMMED True`, Envoy Pod 2개는 이름·노드가 그대로이고 재시작 0이다. 설정이 xDS로만 전달됐다.
+- 적용 중 `curl`로 Gateway를 0.5초 간격으로 감시했고 응답 코드는 200뿐이었다.
+- 결제 요청 1건이 하나의 Trace로 이어졌다. Gateway → order → (menu 검증, payment, inventory 확정) → order Outbox 발행 → RabbitMQ 전송 → cooking 수신. order Pod에 Istio sidecar가 붙은 상태(2/2)였다.
+- 이 Trace에서 order 처리 약 265ms 중 menu·payment·inventory 호출 합은 약 60ms이고, 나머지는 order 내부 시간이다. 어디서 쓰였는지는 이 Trace로 알 수 없다.
+- Gateway span 속성: `http.method`·`http.url`·`http.status_code`, 클라이언트 주소(`peer.address`), `user_agent`, 요청 ID, 응답 크기 등. Authorization 헤더·본문·이메일·토큰은 없었다. `http.url`에 요청 경로가 들어가므로 쿼리 문자열에 민감값을 넣는 API가 없는지, prod에서는 클라이언트 주소·User-Agent를 남길지 별도 확인한다.
+- 메모리(적용 직전 → 5분 뒤): Envoy 19·20Mi → 19·23Mi, Alloy 80·87Mi → 90·90Mi, Tempo 153Mi → 272Mi. Tempo는 감시 `curl`과 조회가 만든 Trace가 섞여 있어 추적 비용으로 보지 않는다.
+- 확인하지 않은 것: Alloy·Tempo가 내려갔을 때의 Gateway 동작, 적용 뒤 Tempo 메모리 재측정, #680(메시 편입) 뒤 Trace 연속성.
