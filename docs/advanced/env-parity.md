@@ -1,7 +1,7 @@
 # dev·prod 환경 기준안 (검토, #676)
 
 팀장 요청(2026-12-11): **구성·정책은 dev와 prod를 같게 두고, dev는 자원만 줄이는 방향 검토.**
-기준: main `edfcc00`의 Git 렌더 비교와 문서·PR 기록. dev SSH가 응답하지 않아(2026-12-14) dev 실측은 하지 못했다.
+기준: main `edfcc00`의 Git 렌더 비교, 문서·PR 기록, dev 실측(2026-12-15, 읽기 전용 조회). 이 문서의 원칙·방법·순서는 모두 **제안**이며 팀장 확인 전이다.
 
 ## 1. 원칙 (제안)
 
@@ -15,7 +15,7 @@
 
 | # | 항목 | dev | prod | 분류 | 제안 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | HPA (백엔드 6개) | 있음, 1~3개 | 없음(metrics-server는 Git 준비, #511) | 구성 차이 | prod에도 HPA. 최대 개수만 환경별로 허용 |
+| 1 | HPA (백엔드 6개) | 있음, 1~3개 | 없음(metrics-server는 Git 준비, #511) | 구성 차이 | prod에도 HPA. 최대 개수만 환경별로 허용. 메시 편입(#643·#648)이 dev HPA를 앱 컨테이너 기준(`ContainerResource`)으로 바꾸므로, prod에 HPA와 메시를 넣을 때 이 기준도 함께 맞춘다 |
 | 2 | 이중화 (#642, 열림) | 2개 | 1개(HPA가 없어 기본값) | 구성 차이(예정) | prod도 2개. prod 반영 일정에 |
 | 3 | 분산 추적 전송 설정 | 켬 | 없음 | 구성 차이 | prod 추적 반영 때 함께 |
 | 4 | Istio·메시 정책 | 있음 | 없음 | prod 대기 | prod 반영 일정 |
@@ -29,42 +29,54 @@
 
 플랫폼 매니페스트(kyverno-policies·metrics-server·network-policies·rabbitmq·rbac)는 dev·prod 렌더 차이 0줄이다.
 
-## 3. 왜 dev 자원을 줄여야 하나 (노드 용량)
+## 3. 노드 용량과 dev 실측 (잠정)
 
-| | worker 2대 각각 | worker 1대가 꺼지면 남는 메모리 |
+| | worker 2대 각각 | 비고 |
 | --- | --- | --- |
-| dev | 4 vCPU, 할당 가능 메모리 약 7,770Mi | 약 7,770Mi |
-| prod | 4 vCPU, 할당 가능 메모리 약 15.45GiB | 약 15,800Mi |
+| dev | 4 vCPU, 할당 가능 메모리 약 7,774Mi | 2026-12-15 조회 |
+| prod | 4 vCPU, 할당 가능 메모리 약 15.45GiB | 2026-11-26 사전 점검 기록. prod는 이번에 조회하지 않음 |
 
-dev 메모리 요청 합계(리뷰 어림값, DaemonSet 포함):
+dev 실측(2026-12-15, 이중화·메시 반영 전, Kyverno는 #618 반영 전):
 
-| 시점 | 합계 |
-| --- | --- |
-| 12-10 | 6,226Mi |
-| #618 Kyverno 이중화 후 | 약 6,670Mi |
-| + 이중화 #642 (백엔드 6개·web 2개씩) | 약 9,000Mi |
-| + 메시 sidecar·istiod·cni | 약 10,600Mi |
+| 항목 | t2-dev-w1 | t2-dev-w2 | 합계 |
+| --- | --- | --- | --- |
+| 메모리 실사용(`kubectl top nodes`) | 2,784Mi | 5,796Mi | 8,580Mi |
+| 메모리 requests | 2,322Mi | 4,864Mi | 7,186Mi |
+| 메모리 limits | 4,160Mi | 8,042Mi(103%) | |
 
-같은 구성을 다 올리면 prod는 worker 1대로 버틸 수 있지만(15,800Mi 안), dev는 넘는다(7,770Mi). 계획서의 "Worker Node 한 대가 중단된 상황에서 잔여 노드의 워크로드 수용"을 dev에서 시험하려면 dev 요청을 줄여야 한다.
+- namespace별 실사용(모든 노드, Mi): kube-system 2,562, peakorder 2,508, monitoring 1,875, argocd 1,024, calico-system 827, istio-system 290, tigera-operator 251, kyverno 218, metallb-system 172, envoy-gateway-system 148.
+- argocd·calico 등은 requests가 없어 requests 합계(7,186Mi)가 실사용보다 작다.
+- 백엔드 앱 컨테이너 실사용은 280~360Mi로 requests(384Mi)에 이미 가깝다.
 
-## 4. dev 자원 축소 방법 (제안)
+앞으로 늘어날 메모리 requests(리뷰 어림값): #618 Kyverno 이중화 +448Mi, 이중화(#642) 약 +2,336Mi, 메시 sidecar·istiod·cni 약 +1,600Mi, Envoy Gateway 메시 편입 +128Mi.
 
-- base는 prod 크기로 둔다. dev overlay에 Kustomize component 하나(예: `deploy/components/dev-resources`)를 붙여 **메모리 requests만** 낮춘다.
-- **CPU requests는 바꾸지 않는다.** HPA가 CPU requests 대비 사용률(70%)로 동작해서, 바꾸면 dev와 prod의 확장 시점이 달라진다.
-- **limits는 바꾸지 않는다.** Pod가 실제로 쓸 수 있는 양은 같고, 노드에 미리 잡아 두는 양만 줄어든다. 부하 시험 수치에 주는 영향이 작다.
-- 값은 dev 실측(평상시·부하 시험 최대 사용량)에 여유를 더해 정한다. 실측 전에는 정하지 않는다.
-- 대상 후보: 백엔드 6개(지금 384Mi), 메시 sidecar, Kyverno, 관측성 스택(보존 기간·저장소 포함).
-- 위험: requests보다 많이 쓰는 Pod는 노드 메모리가 부족할 때 먼저 쫓겨난다. 그래서 실측값보다 낮추지 않는다.
+**판단(잠정)**
 
-## 5. 팀장 확인이 필요한 것
+- dev는 **지금도** worker 두 대의 실사용 합계(8,580Mi)가 worker 1대의 할당 가능 메모리(7,774Mi)보다 크다. 이중화·메시를 올리면 차이가 더 커진다. 따라서 dev에서 "worker 1대가 꺼져도 전부 수용"은 requests 조정만으로는 만들 수 없다.
+- prod가 worker 1대로 버틸 수 있는지는 메모리 requests 기준의 어림값으로만 가능해 보인다. DaemonSet 중복, control plane 배치, CPU·Pod 수, affinity·taint, 스토리지 제약을 반영하지 않았다. **prod 노드별 스케줄링과 부하 검증을 완료 조건으로 둔다.**
+
+## 4. dev 자원 방안 (비교, 잠정)
+
+requests를 낮추는 것은 노드에 미리 잡아 두는 양만 줄이고 실제 사용량은 줄이지 않는다. 부하 중 메모리가 모자라면 requests보다 많이 쓰는 Pod부터 쫓겨난다(eviction). 그래서 아래 방안을 dev 부하 중 실측 후 비교한다.
+
+| 방안 | 내용 | 장점 | 한계 |
+| --- | --- | --- | --- |
+| A. requests 조정 | dev에만 component로 메모리 requests를 실측에 맞춤 | Git 변경만으로 가능 | 앱 requests가 이미 실사용에 가까워 줄일 여지가 작다. 장애 수용을 보장하지 않는다 |
+| B. dev 부가 구성 축소 | 관측성 스택 보존 기간·저장소·replica, sidecar requests(유휴 실측 약 25Mi, 지금 64Mi) 등을 dev에서 줄임 | 실사용 자체가 줄어든다 | 관측·메시 시험 결과가 prod와 달라질 수 있다 |
+| C. dev VM 증설 | dev worker 메모리를 prod와 같게(약 16GB) | 구성·자원 모두 prod와 같아져 시험 결과를 그대로 쓸 수 있다 | 인프라 비용·작업 일정 |
+
+- CPU requests와 limits는 유지하는 것을 잠정안으로 둔다. HPA는 메시 편입 후 앱 컨테이너 CPU requests 대비 사용률(70%)로 동작하므로, 앱 컨테이너 CPU requests를 바꾸면 dev와 prod의 확장 시점이 달라진다. sidecar CPU requests(dev 50m)는 HPA와 무관해 실측으로 조정할 수 있다.
+- 어느 방안이든 dev에서 장애 수용은 실제 worker 1대 정지 시험으로 확인한다.
+
+## 5. 팀장 확인이 필요한 것 (제안 상태)
 
 1. 1번 원칙(같아야 하는 것 / 달라도 되는 것)이 맞는지
 2. 이중화(#642): prod도 2개로 맞추는 것(prod 반영 일정에)
-3. dev 축소 범위: 메모리 requests만(CPU·limits 유지)
-4. 이중화(#642)·메시(#648) dev 반영과 dev 자원 축소의 순서. 축소 없이 둘 다 올리면 worker 1대 장애 시험에서 일부 Pod가 Pending이 된다
+3. dev 자원 방안: A(requests 조정)·B(부가 구성 축소)·C(VM 증설) 중 무엇을 비교·선택할지. 실측으로는 A만으로 부족하다
+4. 이중화(#642)·메시(#648) dev 반영과 자원 방안의 순서. 그대로 올리면 worker 1대 장애 시험에서 일부 Pod가 Pending·eviction될 수 있다
 
 ## 6. 합의 후 작업 순서
 
 1. dev의 rabbitmq·network-policies·metrics-server를 Argo CD Application으로 맞춤(2번 표 7·8번). Local → PR → dev
-2. dev 실측(SSH 복구 후) → dev-resources component. Local → PR → dev. 이중화·메시 dev 반영과 시간을 맞춘다
+2. 이중화 반영 후 dev 부하 중 실측(노드별 실사용·Pending 여부) → 4절 방안 비교 결과를 팀장에게 보고 → 선택한 방안을 Local → PR → dev
 3. 2번 표 1~6번은 prod 반영 대기 목록으로 팀장에게 넘긴다
