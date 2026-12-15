@@ -22,9 +22,13 @@ spec:
               path: /actuator/health/readiness
               port: http
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             $patch: replace
             httpGet:
               path: /actuator/health/liveness
               port: http
             periodSeconds: 20
+          env:
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"

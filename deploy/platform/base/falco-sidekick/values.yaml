@@ -1,0 +1,39 @@
+# falco 9.2.2 dependency falcosidekick 0.14.1 (appVersion differs from image.tag).
+falcosidekick:
+  enabled: true
+  replicaCount: 1
+  image:
+    tag: "2.32.0@sha256:1976da72151850aae4436f33a5ed94bdef469f42a9b61c182b4feeb5441fb081"
+  service:
+    type: ClusterIP
+    port: 2801
+    annotations:
+      prometheus.io/scrape: null
+  webui:
+    enabled: false
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1234
+    runAsGroup: 1234
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 256Mi}
+  config:
+    debug: false
+    tlsserver:
+      notlspaths: ""
+    # Only the Pod-local relay receives the structured event.
+    extraEnv:
+      - name: WEBHOOK_ADDRESS
+        value: http://127.0.0.1:9910/event
+      - name: WEBHOOK_MINIMUMPRIORITY
+        value: warning
+      - name: WEBHOOK_METHOD
+        value: POST

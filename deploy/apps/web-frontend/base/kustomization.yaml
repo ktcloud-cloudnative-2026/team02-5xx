@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: peakorder
 resources:
   - deployment.yaml
+  - serviceaccount.yaml
   - service.yaml
   - httproute.yaml
   - pdb.yaml

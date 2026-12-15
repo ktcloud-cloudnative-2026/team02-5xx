@@ -4,8 +4,10 @@ resources:
   - ../../base
 components:
   - ../../../../components/jwt-local
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # order 전용(HTTPRoute URLRewrite)
 patches:
   - path: hikari-patch.yaml
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/order
-    newTag: sha-7ba14a6f2b4dcb929cfdccfbd360556f6741d8c3
+    newTag: sha-fe641f4f5278197ed66cb7bcdfd31fcf10fdc162

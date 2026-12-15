@@ -6,6 +6,7 @@ resources:
 components:
   - ../../../../components/jwt-dev
   - ../../../../components/tracing
+  - ../../../../components/ha
 patches:
   - path: hikari-patch.yaml
 images:

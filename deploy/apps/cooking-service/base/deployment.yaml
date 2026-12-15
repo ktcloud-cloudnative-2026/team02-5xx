@@ -6,7 +6,6 @@ metadata:
     app: cooking-service
     team: team02
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app: cooking-service
@@ -25,6 +24,8 @@ spec:
       terminationGracePeriodSeconds: 50
       # Issue #516: 서비스는 Kubernetes API를 쓰지 않으므로 API 토큰을 마운트하지 않는다.
       automountServiceAccountToken: false
+      # #510(#588): 서비스 전용 SA. 되돌릴 때는 이 줄과 API 서버가 채운 serviceAccount 필드를 함께 지운 뒤 SA를 삭제한다.
+      serviceAccountName: cooking-service
       # Issue #516: non-root(이미지 USER app의 숫자 UID·GID)와 seccomp 기본 프로필을 강제한다.
       securityContext:
         runAsNonRoot: true
@@ -100,6 +101,8 @@ spec:
               value: "4"
             - name: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
               value: "1"
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
           lifecycle:
             preStop:
               # Pod가 Service 엔드포인트에서 빠져 Gateway·Service가 새 요청 보내기를 멈출 때까지
@@ -113,7 +116,7 @@ spec:
             limits:
               cpu: "1"
               memory: 768Mi
-          # DB·RabbitMQ 상태는 검사에 넣지 않는다(일시 단절로 재시작이 반복되지 않게).
+          # DB는 readiness에만 넣는다(#536). liveness·startup에는 넣지 않아 DB가 잠깐 끊겨도 재시작이 반복되지 않는다. RabbitMQ는 넣지 않는다(메시지 소비가 주 업무).
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
@@ -125,6 +128,7 @@ spec:
               path: /actuator/health/readiness
               port: http
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness

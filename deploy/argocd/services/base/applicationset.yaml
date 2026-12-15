@@ -1,0 +1,85 @@
+# 서비스 Argo CD Application 공통 템플릿(ApplicationSet).
+# - Argo CD(applicationset-controller)가 서비스 7개 × 환경 1개로 `<서비스>-<환경>` Application을 만든다.
+# - 환경별 값(env·project·autoSync)은 overlays/<환경>에서 두 번째 목록에 넣는다. base만 적용하면 목록이 비어 Application을 만들지 않는다.
+# - HPA가 있는 서비스(hpa: true)만 replicas 비교 제외와 RespectIgnoreDifferences를 넣는다(#204·#186·#508과 같은 설정).
+# - 이 파일은 Argo CD가 관리하지 않는다. 바꾸면 병합 SHA 기준으로 `kubectl apply -k`해야 반영된다(deploy/argocd/README.md).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: peakorder-services
+  namespace: argocd
+  labels:
+    app: peakorder-services
+    team: team02
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    # ApplicationSet을 지워도 서비스 Deployment·Service 등은 남긴다.
+    preserveResourcesOnDeletion: true
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - service: auth-service
+                  hpa: true
+                - service: cooking-service
+                  hpa: true
+                - service: inventory-service
+                  hpa: true
+                - service: menu-service
+                  hpa: true
+                - service: order-service
+                  hpa: true
+                - service: payment-service
+                  hpa: true
+                - service: web-frontend
+                  hpa: false
+          # 환경 값. overlays/<환경>에서 한 개를 넣는다.
+          - list:
+              elements: []
+  template:
+    metadata:
+      name: "{{ .service }}-{{ .env }}"
+      namespace: argocd
+      labels:
+        app: "{{ .service }}"
+        team: team02
+    spec:
+      project: "{{ .project }}"
+      source:
+        repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+        targetRevision: main
+        path: "deploy/apps/{{ .service }}/overlays/{{ .env }}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: peakorder
+  # autoSync: true인 환경(dev)만 자동 Sync를 켠다. prune·selfHeal은 끈다.
+  # hpa: true인 서비스는 HPA가 정한 Pod 수를 Sync가 되돌리지 않게 한다.
+  # ignoreDifferences만으로는 Sync가 replicas를 덮어쓰므로 RespectIgnoreDifferences와 함께 쓴다.
+  templatePatch: |
+    {{- if or .hpa .autoSync }}
+    spec:
+      {{- if .hpa }}
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          name: {{ .service }}
+          namespace: peakorder
+          jsonPointers:
+            - /spec/replicas
+      {{- end }}
+      syncPolicy:
+        {{- if .autoSync }}
+        automated:
+          enabled: true
+          prune: false
+          selfHeal: false
+          allowEmpty: false
+        {{- end }}
+        {{- if .hpa }}
+        syncOptions:
+          - RespectIgnoreDifferences=true
+        {{- end }}
+    {{- end }}

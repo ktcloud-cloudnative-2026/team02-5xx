@@ -1,0 +1,14 @@
+# dev 전용: Envoy Proxy가 span을 Alloy로 보낸다(#691).
+# - gateway.yaml은 Local·dev·prod가 같이 쓰고 Local·prod에는 alloy-otlp가 없을 수 있어 여기에만 둔다.
+# - 적용·확인·되돌리기는 이 폴더의 README.md를 따른다.
+spec:
+  telemetry:
+    tracing:
+      samplingRate: 100   # 백엔드는 parent-based라 이 결정을 따른다
+      provider:
+        type: OpenTelemetry
+        serviceName: peakorder-gateway
+        backendRefs:
+          - name: alloy-otlp
+            namespace: monitoring
+            port: 4317    # OTLP gRPC

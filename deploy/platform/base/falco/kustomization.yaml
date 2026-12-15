@@ -1,0 +1,41 @@
+# 공식 Helm 렌더 결과를 Git에 고정하고 공통 패치만 적용한다(#575, PR #584).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - chart.yaml
+labels:
+  - pairs:
+      app: falco
+      team: team02
+    includeSelectors: false
+    includeTemplates: true
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: DaemonSet
+      name: falco
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: falco
+      spec:
+        template:
+          spec:
+            # Runtime 라벨에서 메타데이터를 얻으므로 Kubernetes API token 불필요.
+            automountServiceAccountToken: false
+            volumes:
+              # loader가 없는 modern_ebpf에서도 차트가 남기는 미사용 hostPath.
+              - name: boot-fs
+                $patch: delete
+              - name: lib-modules
+                $patch: delete
+              - name: usr-fs
+                $patch: delete
+            containers:
+              - name: falco
+                volumeMounts:
+                  - name: container-engine-socket-0
+                    mountPath: /host/run/containerd
+                    readOnly: true

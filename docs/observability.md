@@ -241,7 +241,12 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 5   | `max(cooking_outbox_pending) > 0`, `max(order_outbox_pending) > 0` (서비스별 규칙)                                                                              | 5분                         | warning  | 이벤트 발행이 막힘(정상이면 1초 안에 비워짐)                           | **구현 (#289)** — 규칙 `CookingOutboxPending`·`OrderOutboxPending`(`deploy/platform/monitoring/values.yaml`). Order ServiceMonitor #310 적용·수집 확인, Cooking 발화/해제 #412 | [runbook `Outbox`](runbook.md#outbox)                     |
 | 6   | `max(order_cancel_follow_up_manual_required) > 0`                                                                                                               | 1분                         | warning  | 사람이 확인해야 하는 취소 주문이 있음                                  | **구현 (#309)** — 규칙 `OrderCancelFollowUpManualRequired`(`deploy/platform/monitoring/values.yaml`, `outbox-pending` 그룹)                                                    | `services/order-service/README.md` 수동 확인 운영 방법    |
 | 7   | `kube_deployment_status_replicas_available{namespace="peakorder"} == 0 and on (namespace, deployment) kube_deployment_spec_replicas{namespace="peakorder"} > 0` | 1분                         | critical | 서비스 Pod가 하나도 없음(수집 대상 자체가 사라짐 — 2번이 못 잡는 경우) | **구현 (#339)** — 규칙 `PeakorderDeploymentNoAvailablePods`(`service-health` 그룹). kube-state-metrics 방식, 일부러 0개로 줄인 Deployment는 제외                               | [runbook 공통 확인 순서](runbook.md#공통-확인-순서)       |
+| 8 | `absent(up{job="tempo"} == 1)` | 5분 | warning | Trace를 저장·조회할 수 없음 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 9 | `absent(up{job="monitoring/alloy"} == 1)` 또는 Alloy DaemonSet 미준비 Pod > 0 | 5분 | warning | 로그·Trace 수집 중단 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 10 | `otelcol_exporter_queue_size{data_type="traces"} > 0`이고 최근 1분간 전송 0 | 2분 | warning | Alloy가 Trace를 Tempo로 보내지 못함 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 11 | 최근 10분 안에 전송 실패·대기열 거절·수신 거절 span 발생 | — | warning | Trace 일부가 버려짐 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
 
+- 알림 전달: 위 규칙(라벨 `team: team02`)은 Alertmanager가 Discord 채널로 보낸다(#630, `deploy/platform/monitoring/README.md` "알림 채널"). Prod는 미적용이다.
 - p95 응답 시간은 기준값(SLO)이 정해지기 전까지 **대시보드에서만** 본다.
 - **감시 한계 (미정 — 후속 플랫폼 작업)**: DB를 세는 Gauge(5·6번)는 DB 조회가 실패하면 값이 NaN이 되어 `> 0` 조건이 성립하지 않는다(Micrometer가 값 함수 예외를 삼킴, #146 리뷰에서 재현). 업무 요청이 없으면 5xx(3번)도 생기지 않고, 앱과 수집이 살아 있으면 2·7번도 울리지 않는다. **지금 규칙으로는 이 경우의 자동 감지를 보장하지 않는다.**
   - 후속 후보: ① 지표 값이 NaN인지 검사하는 규칙(PromQL `x != x`) ② DB 연결 실패 지표(`hikaricp_connections_timeout_total` 증가) 알림 ③ "요청 없음 + DB 장애" 시나리오 검증
@@ -332,11 +337,14 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 | 지연 주입(재고 테이블 2.5초 잠금) | Local | 전체 2,570ms 중 inventory 호출 2,369ms로 확인 |
 | 오류 주입(inventory 중지) | Local | order의 inventory 호출 span이 ERROR |
 | Alloy·Tempo 중지 상태의 주문·결제 25건 | Local | 실패 0, p95 주문 137ms·결제 142ms(복구 후 136ms·131ms) |
+| 수집 경로 알림 4개(#666, 12/14): Tempo 중지·복구, Alloy 중지, 시험 span | Local | `TempoDown`·`TraceExportStuck`·`TraceSpansDropped` 발화와 해제, `AlloyDown` 발화·해제 |
+| 수집 경로 감시 적용(#666, 12/14) | dev | Alloy 2개·Tempo 1개 UP, 적용 직후 추적 알림 0건. Prometheus 메모리 593Mi → 580Mi(각 1회 조회, 증가 확인 못 함). 시험 알림 `TraceAlertTest`(warning)가 Discord에 도착 |
 
 Local 확인은 추적 전송을 임시로 켠 상태에서 했고, 확인한 뒤 다시 껐다(Local 기본은 꺼짐).
 
 ### 7-4. 알아둘 점
 
+- 수집 경로의 상태는 알림 4-2의 8~11번이 본다(#666). 대응은 [runbook `Tracing`](runbook.md#tracing)을 따른다.
 - Alloy·Tempo가 내려가면 그동안의 Trace는 유실되고 앱 로그에 `Failed to export spans` ERROR가 남는다.
 - RabbitMQ가 멈추면 발행 재시도마다 `outbox.publish` 오류 span이 쌓인다(주문 1건, 약 100초에 60개 이상).
 - Cooking의 "조리를 시작·완료했습니다" 로그의 `traceId`는 Tempo에 없다(스케줄러 로그).
@@ -344,4 +352,4 @@ Local 확인은 추적 전송을 임시로 켠 상태에서 했고, 확인한 �
 ### 7-5. 확인하지 않은 것
 
 - Gateway tracing, prod 적용
-- 부하 중 지연·CPU·메모리·디스크, 장시간 수집기 중단
+- 높은 부하의 지연·CPU·메모리, 디스크, 장시간 수집기 중단. 평상시 부하의 켬/끔 비교는 [성능 기준선](advanced/performance-baseline.md)에 있다(각 1회, 차이 확인 못 함).
