@@ -47,7 +47,7 @@ Windows Docker Desktop WSL2 / AMD64에서 기본 환경 8GB와 전체 관측성 
 가상화 CPU·RAM은 실제 구동과 측정을 근거로 한 권장 기준이며, 절대 최소 사양이나 최대 처리량을 의미하지 않는다.
 Host RAM, 디스크, 개발·빌드 병행 시의 CPU 권장값은 개발 및 데이터 증가 여유를 고려한 계획 기준이다.
 Istio, Tempo, Kyverno, Falco 및 워크로드 이중화의 추가 요구량은 해당 담당자가 설치 전후 실측하여 갱신한다.
-Kyverno는 컨트롤러 4개 합계 실사용 CPU 약 16~70m(설치 직후가 높음), 메모리 약 190~210Mi(요청량 CPU 400m, 메모리 320Mi)다(#570, Windows x86_64·macOS ARM64 실측).
+Kyverno는 admission controller 2개를 포함한 컨트롤러 5개 합계 실사용 CPU 약 21~28m, 메모리 약 510Mi(요청량 CPU 500m, 메모리 768Mi)다(#618 이중화 기준, 2026-12-14 Windows x86_64 실측). 이중화 전(admission 1개, #570)은 실사용 CPU 약 16~70m(설치 직후가 높음)·메모리 약 190~210Mi, 요청량 CPU 400m·메모리 320Mi였다. 요청량이 448Mi 늘었으므로 다른 확장 기능과 함께 설치할 때는 노드별 남은 메모리와 Pending 여부를 확인한다.
 Istio는 설치 직후(서비스 편입 전) istiod 1개 실사용 CPU 약 14m·메모리 약 42Mi, istio-cni 노드당 약 1m·13Mi(요청량 합계 CPU 250m, 메모리 448Mi)다(#586, Windows x86_64 실측). 서비스 편입 후 sidecar 증가분은 편입 단계에서 갱신한다.
 ARM64 및 macOS Lima 실제 구축은 미검증이다.
 

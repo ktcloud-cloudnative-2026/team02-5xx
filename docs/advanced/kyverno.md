@@ -89,6 +89,7 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 
 - 실패 정책을 Ignore로 강제하고 있어, 1개일 때 검사가 빠진 요청은 거부되지 않고 그냥 통과했다. Enforce 뒤라면 이 동안 서명 없는 이미지도 배포될 수 있었다.
 - 확인하지 못한 것: kind의 `docker stop`은 멈춘 Pod 주소로의 연결이 바로 실패한다. 실제 VM이 꺼지면 연결이 시간 초과(webhook 기본 10초)까지 기다릴 수 있다. dev 노드 장애 시험에서 같은 방식으로 다시 잰다.
+- Local 실사용(2026-12-14, Windows x86_64, kind worker 2대, 정책 Audit·Warn): 컨트롤러 5개 합계 CPU 약 21~28m, 메모리 약 510Mi(admission 2개 약 113~133Mi씩, background 약 81Mi, cleanup 약 80Mi, reports 약 102Mi). 요청량은 CPU 500m, 메모리 768Mi다.
 - dev 요청 증가: CPU +100m, 메모리 약 +450Mi. 12-10 dev worker 2대의 메모리 요청 합계는 6,226Mi이고, 반영 후 약 6,670Mi다. worker 1대의 할당 가능 메모리(약 7,770Mi) 안에 들어간다.
 
 ## Enforce(Deny) 전환 조건
