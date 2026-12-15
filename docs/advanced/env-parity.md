@@ -51,7 +51,7 @@ dev 실측(2026-12-15, 이중화·메시 반영 전, Kyverno는 #618 반영 전)
 - argocd·calico 등은 requests가 없어 requests 합계(7,186Mi)가 실사용보다 작다.
 - 백엔드 앱 컨테이너 실사용은 280~360Mi로 requests(384Mi)에 이미 가깝다. kiwoom2002 12-14 오후 조회(부하 없음, 1회)도 백엔드 299~384Mi, worker 실사용 합 약 9.3GiB였다.
 
-앞으로 늘어날 메모리 requests(리뷰 어림값): #618 Kyverno 이중화 +448Mi, 이중화(#642) 약 +2,336Mi, 메시 sidecar·istiod·cni 약 +1,600Mi, Envoy Gateway 메시 편입 +128Mi.
+앞으로 늘어날 메모리 requests(리뷰 어림값): #618 Kyverno 이중화 +448Mi, 이중화(#642) 약 +2,336Mi, 메시 sidecar 약 +896Mi(istiod·istio-cni는 위 실측에 이미 들어 있음), Envoy Proxy 1개 추가(#650) 약 +544Mi(Local Pod requests 기준, dev 값 미확인), Envoy Gateway 메시 편입 +128Mi.
 
 **판단(잠정)**
 
