@@ -1562,6 +1562,20 @@ kubectl --context $ctx -n falco get ds,deploy,pods
 
 **후속 조치** — Dev에서 정상 runtime WARNING 발생률과 채널 전송 제한 영향을 재평가하고 Prod 적용 전에 처리 방침을 확정한다. 이번 시험을 근거로 이벤트 심각도나 탐지 예외, 중복 처리 기준을 변경하지 않는다.
 
+### Local 통합 검증 이후 운영 기준 (#678)
+
+Local에서 반복 WARNING이 과도하게 발생해 실제 Discord 전송 시험을 조기 중단했다. Dev에서는 센서·로그·지표 구성 적용을 검토할 수 있다. **Discord 상시 활성화는 반복 알림 개선 및 재검증 전까지 보류한다.** 현재 이벤트만으로 정상 초기화와 위험한 UID 변경을 구분하기 어려워 탐지 규칙과 심각도는 유지한다. 원본 이벤트를 보존하면서 반복 알림을 집약하는 방안과 Istio 편입 이후의 통합 검증은 후속 범위다.
+
+Local 시험 종료 시 센서의 HTTP 출력은 끄고 지표 수집은 유지하며 Sidekick을 0 replica로 복구했다. 전달 지연, 리소스 실측과 복구 근거는 [#678 통합 검증 기록](verification.md#10-falco-local-통합-검증-678)을 참조한다.
+
+#### Dev 센서 배포 선행 조건
+
+1. **Worker별 배치 여력** — [Falco 센서 requests](../platform/base/falco/values.yaml)는 Worker당 CPU 100m·메모리 512Mi로, Worker 2대에 총 200m·1Gi가 추가된다. Local 사용량과 별도로 각 Dev Worker의 CPU·메모리 Allocatable에서 기존 Pod의 requests 합계를 빼고, Kyverno·Istio 사이드카·Envoy 등 배포 예정 구성과 센서의 requests가 해당 노드에 들어가는지 확인한다. 이미 반영된 requests는 중복 계산하지 않는다.
+2. **Worker 1대 장애 시 수용 여력** — 각 Worker가 한 대씩 중단되는 경우를 따로 계산한다. 남은 Worker의 기존 배치와 추가 인프라를 포함해, 배치 제약을 만족하면서 장애 노드에서 재스케줄링할 워크로드의 CPU·메모리 requests까지 수용할 수 있어야 한다. Falco DaemonSet은 남은 Worker에 한 개만 계산한다. 정상 또는 장애 시 용량이 부족하면 자원 조정이나 VM 증설 방침을 확정하고 확보한 용량을 다시 확인한 뒤 배포한다.
+3. **커널 호환성** — Local WSL2의 BTF 확인 결과를 Dev에 그대로 적용하지 않는다. 각 Dev Worker에서 커널 BTF 파일(`/sys/kernel/btf/vmlinux`)을 읽을 수 있는지 확인하고, `bpftool feature probe kernel`로 [Falco modern eBPF에 필요한 커널 기능](https://falco.org/docs/concepts/event-sources/kernel/)(BPF ring buffer 및 tracing 프로그램 지원)을 점검한다.
+
+**Dev 배포 완료 조건** — 모든 대상 Worker에서 센서가 modern eBPF로 기동해 Ready가 되고, 각 센서의 커널 이벤트 카운터(`falcosecurity_scap_n_evts_total`)가 실제로 증가하는지 확인한다.
+
 ## 서비스 메시 — Istio (선택)
 
 서비스 메시(#510)의 컨트롤 플레인(istiod)과 노드 플러그인(istio-cni)을 설치한다(#586). Dev와 같은 공통 values(`deploy/platform/istio/`)에 Local values(`deploy/platform/local/istio/istiod-values.yaml`)를 겹친다. 이 단계는 설치만 하며, 서비스 편입과 정책은 별도 절차로 추가한다. 설정 이유와 Dev 설치는 [deploy/platform/istio/README.md](../platform/istio/README.md)를 참고한다.
