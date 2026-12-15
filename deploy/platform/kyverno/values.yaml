@@ -1,7 +1,7 @@
 # Kyverno Helm values(#570). Local·Dev·Prod 공통(Local은 Helm 직접 설치, deploy/local/README.md). 차트 kyverno 3.10.0(Kyverno v1.20.0).
 # - 정책은 policies.kyverno.io/v1(ValidatingPolicy·ImageValidatingPolicy)로 쓴다. 1.20부터 ClusterPolicy 등 기존 API는 실행되지 않는다.
-# - Enforce 전환: 정책은 Deny다(prod는 서명 이미지 승격 전까지 Audit·Warn). Kyverno가 응답하지 못하면 peakorder Pod 생성을
-#   거부한다(webhook 실패 정책 Fail). Ignore면 노드 장애 직후 검사 없이 통과하는 요청이 생긴다(docs/advanced/kyverno.md).
+# - Enforce 전환 1단계(#687): 정책은 Deny다(prod는 서명 이미지 승격 전까지 Audit·Warn). webhook 실패 정책은 아직 Ignore라
+#   Kyverno가 응답하지 못하면 검사 없이 통과한다. admission 노드 분리를 dev에서 확인한 뒤 2단계 PR에서 Fail로 바꾼다(docs/advanced/kyverno.md).
 customLabels:
   team: team02
 
@@ -11,7 +11,7 @@ crds:
 
 features:
   forceFailurePolicyIgnore:
-    enabled: false
+    enabled: true
 
 # admission은 2개를 서로 다른 노드에 띄우고 PDB로 하나는 항상 남긴다(#613, Enforce 전환).
 # - required anti-affinity: 노드 장애 동안 대체 Pod는 Pending으로 기다리고, 노드가 돌아오면 그 노드에 뜬다.

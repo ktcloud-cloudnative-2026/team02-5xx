@@ -6,7 +6,7 @@
 
 | 항목 | 위치 | 내용 |
 | --- | --- | --- |
-| 공통 values | `deploy/platform/kyverno/values.yaml` | 차트 3.10.0(v1.20.0), admission 2개(노드마다 1개)·나머지 컨트롤러 각 1개, webhook 실패 정책 Fail |
+| 공통 values | `deploy/platform/kyverno/values.yaml` | 차트 3.10.0(v1.20.0), admission 2개(노드마다 1개)·나머지 컨트롤러 각 1개, webhook 실패 정책 Ignore(Fail은 2단계 PR) |
 | 정책 base | `deploy/platform/base/kyverno-policies/` | 아래 3개. 대상은 `peakorder` Pod, Deployment·StatefulSet 규칙 자동 생성 |
 | Local | `deploy/platform/local/kyverno-policies/`, `deploy/local/README.md` | Helm 직접 설치 + Kustomize 정책 적용. 직접 빌드 이미지 `peakorder/*` 허용 추가 |
 
@@ -118,10 +118,21 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 
 | 항목 | 결정 | 이유 |
 | --- | --- | --- |
-| webhook 실패 정책 | Fail(`forceFailurePolicyIgnore` 끔) | Ignore면 Kyverno가 응답하지 못하는 동안 서명 없는 이미지도 검사 없이 통과한다 |
+| webhook 실패 정책 | Fail(`forceFailurePolicyIgnore` 끔). 이 PR이 아니라 2단계 PR에서 켠다 | Ignore면 Kyverno가 응답하지 못하는 동안 서명 없는 이미지도 검사 없이 통과한다 |
 | admission 배치 | 서로 다른 노드 강제(required anti-affinity), 롤아웃 1개씩(maxSurge 0, maxUnavailable 1) | 노드 분산을 선호만 하면(ScheduleAnyway) 노드 장애 뒤 2개가 한 노드에 모이고, 그 노드가 다시 멈추면 약 6분 동안 검사가 멈춘다 |
 
-- Fail은 공통 values라 prod에도 적용된다. prod 정책이 Audit·Warn이어도 Kyverno가 응답하지 못하면 peakorder Pod 생성이 거부된다.
+- Fail은 공통 values라 prod에도 적용된다. prod 정책이 Audit·Warn이어도 Kyverno가 응답하지 못하면 peakorder Pod 생성이 거부된다. prod에 반영하기 전에 따로 확인한다.
+
+### 두 단계로 나누는 이유
+
+| 단계 | 바꾸는 것 | 실패 정책 |
+| --- | --- | --- |
+| 1단계(이 PR) | 정책 Deny, admission 노드 분리(required anti-affinity), 1개씩 교체 | Ignore 그대로 |
+| 2단계(다음 PR) | 실패 정책 Fail | Fail |
+
+- 한 번의 `kyverno-dev` Sync로 둘을 같이 바꾸면, admission이 서로 다른 노드에 있는지 확인하기 전에 Fail이 켜진다. 노드 장애 시험(아래)에서 보듯 admission이 한 노드에 모인 채 Fail이면 복구 배포가 막힌다.
+- 나누면 문제가 생겼을 때 배치 때문인지 Fail 때문인지 구분할 수 있고, 되돌릴 때도 Fail을 먼저 끈 뒤 배치를 되돌리면 된다.
+- 2단계 PR에서 다룰 것: 응답 불가·노드 장애 때의 비상 해제(webhook 설정 직접 삭제 등)를 Local에서 시험해 적고, 중단·복구 조건을 정한다.
 - worker가 2대라, 노드 1대를 비우거나(drain) 장애가 난 동안 admission은 1개다. PDB `minAvailable: 1`과 맞는다. 대체 Pod는 노드가 돌아올 때까지 Pending이다.
 - 정책 대상은 `peakorder` namespace뿐이다. kube-system·kyverno·monitoring 등은 Kyverno 상태와 관계없이 막히지 않는다.
 
@@ -138,7 +149,7 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 | `rabbitmq:4.3.7-management`, Istio sidecar 주입 Pod | 허용 |
 | 서명 없는 이미지의 Deployment | Deployment 생성 단계에서 거부 |
 | 서명 검증 응답 시간 | 4~8초(GHCR·Rekor 조회). webhook 제한 시간 15초 |
-| 이 PR 설정 전체(Fail, admission 배치, Local overlay Deny)를 `peakorder`에 적용 | admission 2개가 worker마다 1개, webhook 모두 Fail. web-frontend·RabbitMQ·auth 재시작 Pod 생성 허용 |
+| 1·2단계 설정 전체(Fail, admission 배치, Local overlay Deny)를 `peakorder`에 적용 | admission 2개가 worker마다 1개, webhook 모두 Fail. web-frontend·RabbitMQ·auth 재시작 Pod 생성 허용 |
 
 worker 1대를 `docker pause`로 멈추고(실제 VM 정지와 비슷) 서명 없는 이미지를 반복해 넣었다.
 
@@ -173,7 +184,7 @@ dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618
 | 축출 후 약 30초 | 백엔드 새 Pod Ready |
 
 - NotReady부터 새 admission Ready까지 약 5분 동안 응답할 admission이 없었다(추정: 이 시험에서 Kyverno 응답을 직접 재지는 않았다). 백엔드 새 Pod는 이 구간에 만들어져 검사 없이 통과했을 것이다.
-- 같은 상황에서 admission 1개와 Fail이었다면 백엔드 새 Pod 생성이 거부돼 복구가 늦어진다. 그래서 Fail은 admission 2개를 서로 다른 노드에 둔 뒤에 켠다(dev 반영 순서 1 → 2).
+- 같은 상황에서 admission 1개와 Fail이었다면 백엔드 새 Pod 생성이 거부돼 복구가 늦어진다. 그래서 Fail은 admission 2개를 서로 다른 노드에 둔 뒤에 켠다(1단계 → 2단계).
 - kubelet만 멈추면 w1의 컨테이너는 계속 실행돼 NotReady 전까지 요청에 응답한다. VM 전원이 꺼져 멈춘 Pod로 간 요청이 시간 초과까지 기다리는 경우는 이 시험으로 확인되지 않았다.
 
 ### #618 dev Sync (2026-12-15)
@@ -190,14 +201,14 @@ dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618
 
 dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 확인을 받는다. 두 Application 모두 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
 
-1. `kyverno-dev` Sync. admission 개수와 요청량은 #618 Sync(위)에서 이미 바뀌었다. 이번 Sync는 배치 규칙(anti-affinity)과 실패 정책(Fail)만 바꾸고, admission은 한 번에 1개씩 교체된다. Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Fail인지 확인한다. admission이 Pending이면 정책 Sync(2단계)로 넘어가지 않는다.
+1. `kyverno-dev` Sync. admission 개수와 요청량은 #618 Sync(위)에서 이미 바뀌었다. 이번 Sync는 배치 규칙(anti-affinity)과 교체 방식만 바꾸고, admission은 한 번에 1개씩 교체된다. 실패 정책은 Ignore 그대로다. Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Ignore인지 확인한다. 새 admission이 5분 넘게 Pending이면 다음 단계로 넘어가지 않고 원인을 본다. 그동안에도 남은 admission 1개가 검사하고, Ignore라 배포는 막히지 않는다.
 
    ```sh
    kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide
    kubectl get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}={.failurePolicy}{"\n"}{end}'
    ```
 
-2. `kyverno-policies-dev` Sync. 정책 3개 READY, `validationActions`가 `[Deny]`인지 확인한다.
+2. `kyverno-policies-dev` Sync. 정책 3개 READY(`kubectl get vpol,ivpol`), `validationActions`가 `[Deny]`인지 확인한다.
 3. 거부 확인(실제로 만들지 않는다). `peakorder`는 PSA restricted라 보안 설정을 넣어야 Kyverno까지 간다. `restrict-image-registries`로 거부되면 된다.
 
    ```sh
@@ -206,24 +217,40 @@ dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 �
    ```
 
 4. 다음 dev 태그 갱신 배포가 정상인지, HPA 확장 때 새 Pod 생성 시간이 늘었는지 확인한다.
+5. 1~4가 정상이고 admission이 서로 다른 노드에 있으면, 2단계 PR(Fail)을 올린다.
 
-되돌릴 때는 이 PR을 revert하는 PR을 병합하고 같은 순서로 Sync한다.
+### 되돌리기
+
+required anti-affinity는 이미 떠 있는 admission에도 걸려 있다. 그래서 기존 롤링 전략(새 Pod를 먼저 띄움)으로 한 번에 되돌리면, 새 Pod가 어느 노드에도 뜨지 못해 롤아웃이 멈춘다(Local 확인). 이 PR을 그대로 revert하지 않고 아래 순서로 되돌린다.
+
+1. 2단계(Fail)를 적용했다면 먼저 끈다(2단계 PR revert → `kyverno-dev` Sync → webhook 실패 정책 Ignore 확인).
+2. 정책을 `[Audit, Warn]`으로, admission은 anti-affinity만 지우고 maxSurge 0·maxUnavailable 1은 남긴 PR을 병합한다. `kyverno-policies-dev`, `kyverno-dev` 순서로 Sync하고 admission 2개가 Running인지 확인한다.
+3. 롤링 전략을 원래대로 되돌리는 PR을 병합하고 `kyverno-dev` Sync 후 admission 2개 Running을 다시 확인한다.
 
 ### 비상 해제
 
-Kyverno 때문에 배포가 막혀 급히 풀어야 하면 admission을 0개로 줄인다. Kyverno가 종료하면서 webhook 설정을 지워 검사 없이 통과한다(Local 확인). Argo CD는 수동 Sync라 되돌리지 않는다.
+| 상황 | 1단계(Ignore) | 2단계(Fail) |
+| --- | --- | --- |
+| Kyverno는 응답하는데 정책이 잘못 거부 | admission을 0개로 줄인다(아래). 정상 종료하면서 webhook 설정을 지워 검사 없이 통과한다(Local 확인) | 같다 |
+| Kyverno가 응답하지 못함(Pod 멈춤·노드 장애) | 해제할 필요가 없다. 제한 시간 뒤 검사 없이 통과한다(배포가 늦어질 뿐 막히지 않는다) | 막힌다. 정상 종료가 안 되면 0개로 줄여도 webhook 설정이 남을 수 있다. 해제 방법은 2단계 PR에서 Local 시험 후 적는다 |
 
 ```sh
 kubectl -n kyverno scale deploy kyverno-admission-controller --replicas=0
 ```
 
-- 해제한 사람이 팀에 알리고, 원인을 해결한 뒤 `kyverno-<환경>` Sync로 되돌린다. 해제 동안은 승인되지 않은 이미지도 배포된다.
+- Argo CD는 수동 Sync라 줄인 개수를 되돌리지 않는다. 해제 동안은 승인되지 않은 이미지도 배포된다. 해제한 사람이 팀에 알린다.
+- 복구: 원인을 해결한 뒤 `kyverno-<환경>` Sync로 admission을 2개로 되돌리고, 아래가 모두 맞으면 정상으로 본다.
+  1. admission 2개가 서로 다른 worker에서 Running(`kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide`)
+  2. webhook 설정이 다시 생기고 실패 정책이 예상과 같다(dev 반영 순서 1의 `validatingwebhookconfigurations` 명령)
+  3. 정책 3개 READY(`kubectl get vpol,ivpol`)
+  4. 거부 확인 명령(dev 반영 순서 3)이 `restrict-image-registries`로 거부된다
 - 이 조작(`kyverno` namespace의 Deployment 변경)을 할 수 있는 사람이 곧 우회할 수 있는 사람이다. 사람별 클러스터 계정과 함께 정한다.
 
 ### 남은 확인
 
 - 실제 VM이 꺼졌을 때 첫 요청 대기·거부 시간: 12-15 dev 시험은 kubelet 정지라 확인되지 않았다. VM 전원 끄기 시험 때 잰다.
 - dev 서명 검증 응답 시간과 HPA 확장 시간 영향.
+- 2단계(Fail): 응답 불가·노드 장애 때 비상 해제 방법, 중단·복구 조건(Local 시험).
 - prod: 서명 이미지 승격 → prod PolicyReport 위반 0건 → prod overlay patch 삭제.
 
 ## 허용 목록 변경·예외
