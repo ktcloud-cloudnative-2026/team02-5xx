@@ -975,3 +975,144 @@ Stable 5.2.0의 `open_read`는 일반 파일 유형만 허용하므로 디렉터
 ### 후속 Local 통합 및 Dev 검증
 
 팀 리뷰에서 제기된 정상 동작의 탐지 영향을 Local 통합 환경과 Dev에서 각각 확인한다. RabbitMQ의 주기적인 exec probe, 백엔드 6개 서비스의 종료 시 Shell 기반 preStop 실행, Istio sidecar의 기동·운영·종료 시점을 구분해 규칙명, 심각도, 대상 컨테이너, 반복 빈도 및 알림 영향을 대조한다. 기존 RabbitMQ runtime WARNING 관측만으로 이 동작들이 원인이라고 단정할 수 없다. 이 항목들은 미검증이며 이번 통합에서 탐지 예외나 심각도를 변경하지 않았다.
+
+## 10. Falco Local 통합 검증 (#678)
+
+2026-12-15, 병합 기준 `d8a4e86`. Local 실측은 사용자가 실행한 결과와 제공한 측정 자료를 기준으로 기록했다.
+
+### 구성과 수집 경로
+
+- Helm 4.3.1에서 센서와 Sidekick의 고정 렌더가 재현됐다. Kustomize 출력 20건 모두 strict 스키마 검증을 통과했다(20/20). Kubernetes 1.37.0 스키마와 고정 버전 kube-prometheus-stack 93.2.2 차트에 포함된 PodMonitor·ServiceMonitor CRD를 사용했다. 실제 클러스터에 설치된 CRD와의 일치 여부는 검증하지 않았다. 센서 활성화본과 복구본을 각각 집계했다.
+- 두 센서 매니페스트의 차이는 HTTP 출력 활성화와 URL 인자뿐이었다. Stable 규칙, 사용자 규칙 18개, JSON stdout, 지표, 권한·자원 설정과 NetworkPolicy를 유지했다.
+- 대표 Shell 이벤트를 Falco → Alloy → Loki → Grafana에서 대조하고 Prometheus 규칙 일치 카운터를 확인했다.
+- 실제 Local CNI에서 센서의 Sidekick 접근과 Prometheus의 센서·Sidekick 지표 접근은 허용됐고 비인가 시험 Pod의 접근은 차단됐다. 대상 Pod가 실행되는 노드에서 오는 트래픽은 예외다. L4 정책은 같은 TCP 2801의 지표 조회와 이벤트 POST를 구분하지 못한다.
+
+### Discord 전달과 Sidekick 중단
+
+| 항목 | 관측 결과와 한계 |
+|---|---|
+| 메시지 내용 | 확인한 WARNING 6건 모두 환경·심각도·규칙·탐지 시각(UTC)·센서 노드·대상 Namespace·Pod·컨테이너의 허용된 8개 필드로 구성됐다. 이 표본에서 민감정보 노출은 없었다. |
+| 시험 Pod 대조 | Loki에서 NOTICE 22건과 WARNING 3건을 확인했다. 제공된 Discord 메시지에서 WARNING 3건이 일치했고 NOTICE는 관측되지 않았다. 전체 채널 내역의 완전성은 확인하지 못했다. |
+| 전달 지연 | 대표 WARNING 1건의 탐지부터 Discord 메시지 생성까지 약 4.505초로 해당 표본은 30초 목표를 충족했다. 부하 상태의 Discord 전달 지연과 클라이언트 열람 지연은 측정하지 않았다. |
+| Sidekick 중단 | libcurl 연결 실패를 확인했다. 같은 Shell 이벤트가 센서 stdout과 Loki에 기록됐고 Prometheus 규칙 일치 카운터는 1이었다. 모의 수신처의 성공·실패 카운터는 [#662 격리 검증](README.md#격리-검증과-한계)을 참조한다. |
+
+### 반복 UID WARNING 분석
+
+RabbitMQ 5건과 비특권 시험 Pod 2건에서 `PeakOrder Root UID State After Change`가 발생했다. 모두 `runc:[1:CHILD]`의 성공한 `setuid(0)`이었다. 두 Worker의 runc와 containerd-shim-runc-v2 실행 파일 경로는 허용 목록과 일치했지만 이벤트의 `proc.aexepath`에는 `/usr/local/sbin/runc`만 나타났다. shim 조상을 확인할 수 없어 기존 런타임 식별 조건이 성립하지 않았다.
+
+Falco 0.45.2와 libs 0.26.1 소스에서 성공한 `setuid`의 요청값으로 스레드 UID를 갱신한 뒤 규칙을 평가함을 확인했다. 합성 SCAP 재생에서 호출 전 UID가 각각 0과 1000인 두 사례의 UID 이벤트 출력 필드가 동일했다. 이 필드만으로 실제 권한 상승 여부를 판별할 수 없다.
+
+정상 초기화 가능성은 높지만 실제 7건의 호출 전 UID, 조상 정보가 누락된 내부 원인과 RabbitMQ exec probe의 인과관계는 미확인이다. [Dev 적용 조건과 반복 알림 후속 조치](README.md#local-통합-검증-이후-운영-기준-678)를 참조한다.
+
+### 센서 정상·부하 실측
+
+`po678-baseline.json`과 `po678-load.json`에서 각 15분간 30초 간격으로 센서별 31개 시점을 확인했다. CPU·메모리는 각 시점의 두 센서 합계를 구한 뒤 31개 합계의 평균과 최대를 계산했다. 카운터 증가는 구간 마지막 값과 첫 값의 차이다.
+
+| 항목 | 정상 | 부하 |
+|---|---:|---:|
+| CPU 평균 | 54.37m | 56.38m |
+| CPU 최대 | 55.29m | 58.52m |
+| 메모리 평균 | 122.61Mi | 130.05Mi |
+| 메모리 최대 | 125.76Mi | 131.77Mi |
+| 커널 drop 증가 | 0 | 0 |
+| 출력 큐 drop 증가 | 0 | 0 |
+| 수집 정상 표본 (`up=1`) | 62/62 | 62/62 |
+| 센서 재시작 | 0 | 0 |
+| Root UID WARNING 증가 | 90 | 90 |
+| UID Change Request 증가 | 628 | 628 |
+| Capability Change Request 증가 | 90 | 90 |
+| User Or Mount Namespace Setns Request 증가 | 90 | 90 |
+
+정상·부하 모두 Root UID WARNING은 30초 간격 30개 구간마다 3건씩 증가했다(분당 6건). 동일 빈도가 1시간 유지된다고 가정하면 시간당 360건이다. 이는 규칙 일치 횟수의 환산값이며 실제 Discord 전송 건수나 1시간 실측값을 뜻하지 않는다.
+
+센서별 커널 이벤트 증가량은 `falcosecurity_scap_n_evts_total`의 구간 차이로 계산했다. 초당 평균 처리량은 각 증가량을 측정 시간 900초로 나눈 값이다.
+
+| 센서 노드 | 정상 증가량(건) | 정상 평균(건/초) | 부하 증가량(건) | 부하 평균(건/초) |
+|---|---:|---:|---:|---:|
+| `peakorder-local-worker` | 13,428,785 | 14,920.87 | 13,490,780 | 14,989.76 |
+| `peakorder-local-worker2` | 13,419,226 | 14,910.25 | 13,489,363 | 14,988.18 |
+
+Local 메뉴 목록 API에 동시 요청 1건, 최대 5 RPS로 부하를 가했다. 4,381건이 성공했고 요청 지연은 부하 파일의 집계값 기준 평균 17.75ms, P95 21.71ms, 최대 1,797.87ms였다.
+
+**실제 Discord 시험 구간의 단기 관측**에서 Sidekick의 최대 CPU는 2.94m, 최대 메모리는 60.51Mi였다. Relay는 각각 24.41m, 101.07Mi로 메모리 제한 128Mi의 약 79%를 사용했다. 센서의 15분 구간과 별도 측정이며 readiness probe와 전송이 겹치는 순간의 최대 사용량은 확정할 수 없다.
+
+이 측정으로 Falco 미설치 대비 순수 오버헤드, 최대 처리량, 전체 이벤트 무손실 또는 장기 안정성을 판단할 수 없다.
+
+### Dev 배포 전 확인 사항 (미검증)
+
+- #678의 메모리 평균(정상 122.61Mi, 부하 130.05Mi)은 Local 센서 **두 개의 사용량 합계**를 시간 평균한 값이다. Kubernetes 배치 용량은 Worker당 센서 requests 100m·512Mi를 기준으로 별도 계산한다.
+- [PR #685 리뷰](https://github.com/ktcloud-cloudnative-2026/team02-5xx/pull/685)에서 kiwoom2002는 Dev Worker 두 대의 메모리 requests 합계가 한 대의 Allocatable을 넘었고, w1 장애 시험에서 신규 Pod 3개가 메모리 부족으로 Pending이었다고 보고했다. 리뷰어가 제공한 관측이며 이번 작업에서 재검증하지 않았다.
+- BTF 지원은 Local WSL2에서 확인했다. Dev Worker별 정상·장애 시 수용 여력과 커널 호환성은 [Dev 센서 배포 선행 조건](README.md#dev-센서-배포-선행-조건)에 따라 확인하고, 실제 센서 기동과 커널 이벤트 수집 결과는 Dev 배포 단계에서 기록한다.
+
+### 최종 복구
+
+- Falco 2/2 Ready, HTTP 출력 비활성화, 지표 활성화, Sidekick 0/0을 확인했다. 기존 Secret은 유지하고 시험용 임시 Pod는 삭제했다.
+- 애플리케이션 7/7, RabbitMQ 1/1, 모니터링 Pod 11/11 정상, Prometheus 29/29 UP, Loki Ready를 확인했다.
+- 센서 복구본(`rollback`), 지표 구성(`metrics`), Sidekick 대기 구성(0 replica) 모두 `kubectl diff` 종료 코드 0이었다.
+
+## 11. Falco 규칙 출력과 중요 경로 보완 (#686)
+
+2026-12-15, 기준 커밋 `ea7e629`과 미커밋 작업본을 격리 비교했다. [Local 전환·복구 절차](README.md#686-local-전환과-복구-기준)에 따른 사용자 실측은 아래에 별도로 기록했다.
+
+### 렌더와 유효 규칙
+
+- Helm 4.3.1 / 차트 9.2.2로 센서를 재생성하고 센서와 Sidekick의 `render.ps1 -Check`를 각각 통과했다. Stable 5.2.0 원문 SHA-256은 `30a1a60263ab97650c851011468da03b17fc0096a7cfa3b6686eba5de73b865b`였다. 재정의 대상은 활성 Stable 이름 25개와 일치했고 각 항목에는 rule·output·override(output만 replace)만 있었다. 별도 복사본에서 이름 변경과 priority 삽입을 각각 시도하자 검사 종료 코드가 모두 1이었다.
+- kubectl 1.37.2 / Kustomize 5.8.1로 이전 전체 복구본과 개선된 HTTP 비활성·활성 센서를 렌더했다. kubeconform strict(Kubernetes 1.37.0)에서 세 파일 각 6개, 총 18/18 통과, 건너뜀 0건. 이전 전체 복구본은 동일 커밋의 Git archive에서 재생성한 파일과 해시가 일치했다.
+- `prepare.ps1 -WorkingTree`에서 개선본 두 개의 차이는 HTTP 활성화와 URL 인자뿐이었다. 이전 센서와 개선된 비활성 센서의 YAML 구조는 규칙 데이터·로드 순서·설정 및 규칙 체크섬 외에 동일했다. 권한·자원·지표·NetworkPolicy를 유지했다.
+- Falco 0.45.2 / libs 0.26.1에서 범위를 변경하지 않은 양쪽 규칙의 `-V` 결과는 오류·경고 0건이었다. 실제 로드 경로를 사용한 `-L`에서 이름·순서·심각도·태그·활성 상태와 `rule_matching: all`을 대조했다. 양쪽 모두 43개(Stable 25, 사용자 18), CRITICAL 3 / ERROR 6 / WARNING 19 / NOTICE 14 / INFO 1이었다. 컴파일된 조건 차이는 일반 파일 읽기의 중복 분기 제거와 중요 경로 거부의 두 루트 추가뿐이었다.
+
+### 합성 SCAP 비교
+
+외부 네트워크와 모든 capability를 제거한 읽기 전용 Docker에서 실행했다. 합성 자료에는 실제 CRI 정보가 없어 첫 다섯 비교에서는 사용자 규칙의 `po_scope`만 합성 PID 101–114로 바꿨다. 추가 입력의 컨테이너 전용 Stable 두 사례는 양쪽 모두 Stable의 container 매크로를 PID 113·114로 대체했다. 마지막 비교는 동일한 추가 입력을 원래 범위와 렌더된 로드 순서로 다시 재생했다.
+
+| 입력 | 이전 일치 | 개선 일치 | 차이 |
+|---|---:|---:|---|
+| 독립 검수 14개 호출 | 15 | 17 | open으로 두 루트 접근 거부 WARNING 2건 추가 |
+| 기존 UID·거부·중요 경로 사례 | 23 | 23 | 없음 |
+| 초기 UID 0 비교 자료 | 5 | 5 | 없음 |
+| 초기 UID 1000 비교 자료 | 5 | 5 | 없음 |
+| 추가 경로·출력 표식 14개 호출 | 10 | 12 | openat·openat2로 각각 한 루트 거부 WARNING 추가 |
+| 추가 입력, 원래 규칙 범위 | 2 | 2 | Stable 읽기 2종 유지 |
+
+각 입력 안에서 고유한 이벤트 시각(ns)을 SCAP의 스레드 ID·이벤트 유형 번호와 연결하고, 규칙명·심각도·소스·출력 이벤트 종류(존재 시)를 포함해 중복 횟수까지 비교했다. 기존 60건 모두 유지되고 `PeakOrder Sensitive File Access Denied` 4건만 추가됐다. 같은 입력의 재사용 및 여러 규칙 동시 일치를 포함한 합계다. 중요 하위 파일 거부와 두 루트 읽기 성공은 유지됐고, 유사 경로·일반 경로·ENOENT에는 추가 경보가 없었다.
+
+- `append_output.suggested_output: true` 상태에서 43개 최종 출력 템플릿과 필드를 점검했다. 현재·부모 명령줄, 전체 프로세스 인자와 전체 syscall 인자를 출력하지 않았다. 기존 JSON에서 현재·부모 합성 인자 표식이 `output`과 `output_fields`에 각각 6건 존재했고 개선 후 각각 0건이었다. 기존에 관측한 `proc.cmdline`, `proc.pcmdline`, `proc.args`, `evt.args` 키도 개선본 64건에서 모두 빠졌다. 소켓 domain, PID와 대상 메타데이터 키를 확인했다. 실제 재생 일치는 16종(Stable 4종)이며 43종 전수 양성 시험이나 실제 비밀 유출 확인은 아니다.
+- UID 이벤트에 TID·PPID·시작 시각·부모와 조부모 경로 키를 확인했다. 시작 시각 등 일부 값은 없었다. EUID 유지 두 사례의 `raw_euid`와 `user.uid`는 여전히 4294967295였다. 호출 전 UID와 실제 상승 여부는 확정할 수 없으며 내부 추적 한계를 해결하지 않았다. 기존 런타임 예외와 거부 조건은 유지했다.
+- 격리 환경에는 호스트 proc과 CRI 소켓을 연결하지 않았다. 실제 메타데이터와 운영 경로는 아래 Local 실측에서 확인했다.
+
+### #686 Local 적용 및 운영 실측
+
+2026-12-15 사용자가 `kind-peakorder-local`에서 확인한 결과다. 적용 전 전체 복구본과 설치본의 `kubectl diff` 종료 코드는 0이었다. 서버 측 dry-run과 개선 센서 적용에 성공했고 Falco 2/2 롤아웃 후 신규 센서 재시작은 0건이었다. 두 센서 모두 Stable → 출력 재정의 → 사용자 정의 규칙 순서로 로드했다. 기존 PodSecurity 및 deprecated 경고 외에 신규 오류는 없었다.
+
+**대표 탐지와 로그** — 시험 Pod `po686-test-50d4eeea`에서 다음 이벤트를 확인했다.
+
+| 규칙 | 심각도 | 탐지 시각(UTC) | 대상·결과 |
+|---|---|---|---|
+| Terminal shell in container | NOTICE | 03:27:11.495249656 | TTY Shell |
+| PeakOrder Sensitive File Access Denied | WARNING | 03:27:12.295891401 | `/etc/pam.d` · openat · EACCES(-13) |
+| PeakOrder Sensitive File Access Denied | WARNING | 03:27:12.597728910 | `/etc/sudoers.d` · openat · EACCES(-13) |
+
+- 동일 조회 구간에서 stdout과 Loki의 규칙별 집계가 일치했다(각각 총 55건). 두 경로에서 합성 명령 인자 표식 노출은 0건이었다. 이 표본만으로 전체 로그의 무손실이나 모든 민감정보 제거를 보장하지 않는다.
+- 시험 환경 생성 중 `PeakOrder Sensitive File Mode Set` ERROR 2건도 정상 탐지했다. Prometheus에서 대표 규칙 카운터를 확인했고 시험 Pod는 삭제했다.
+- 실제 `PeakOrder UID Change Request`에서 TID·PPID·`proc.pid.ts`·부모 및 조부모 실행 경로와 `containerd-shim-runc-v2` 조상 경로를 관측했다. 이 사례로 기존 조상 누락이나 내부 UID 추적 한계가 해소됐다고 판단할 수 없다. 이번 Local 시험에서는 UID 변경 거부를 별도로 실행하지 않았으며 해당 회귀 근거는 위 합성 재생 결과다.
+
+**Grafana** — Namespace·Pod·심각도 필터, 집계 패널, 시간대별 추이, 이벤트 목록과 원본 상세 조회가 정상 동작했다. `/etc/sudoers.d` 거부 WARNING의 상세 시각과 구조화 필드는 stdout·Loki 기록과 일치했다. NOTICE 필터의 최근 3시간 결과 61건은 조회 구간이 달라 앞선 55건과 직접 비교하지 않았다.
+
+**정상 운영 비교** — `po686-before.json`(03:08:03–03:23:03 UTC)과 `po686-after.json`(03:34:47–03:49:47 UTC)에서 각각 15분, 30초 간격의 센서별 31개 표본을 확인했다. 카운터는 각 시계열의 마지막 값에서 첫 값을 뺐다. 위 시험 Pod의 대표 탐지 시각은 두 측정 구간 사이에 있다.
+
+| 항목 | 변경 전 | 변경 후 |
+|---|---:|---:|
+| peakorder-local-worker 커널 이벤트 증가 | 13,476,926 | 13,456,900 |
+| peakorder-local-worker2 커널 이벤트 증가 | 13,478,175 | 13,456,210 |
+| 커널 drop 증가 | 0 | 0 |
+| 출력 큐 drop 증가 | 0 | 0 |
+| 정상 수집 표본(`up=1`) | 62/62 | 62/62 |
+| PeakOrder Root UID State After Change WARNING 증가 | 90 | 90 |
+
+두 구간 모두 첫 번째 Worker에서 관측된 Root UID WARNING은 30초마다 3건씩 증가해 분당 6건으로 유지됐다. 이번 비교에서 CPU·메모리 오버헤드는 측정하지 않았다.
+
+**최종 상태** — 개선 센서 구성과의 diff는 0이었다. Falco 2/2 Ready, 재시작 0건, Sidekick 0/0, HTTP 출력 비활성화를 확인했다. 애플리케이션 7/7, RabbitMQ 1/1, 모니터링 Pod 11/11 정상, Prometheus 29/29 UP, Loki Ready였다. 개선 센서를 유지했고 Discord 전송과 변경 전 구성으로의 전체 복구는 수행하지 않았다.
+
+### Dev 메시 편입 후 확인 사항 (미검증)
+
+Dev에서 `peakorder` Pod의 `istio-proxy`와 `istio-validation`이 어떤 규칙에 일치하고 반복 알림을 유발하는지는 이번 Local 시험에서 확인하지 않았다. [메시 편입 후 탐지 영향 확인 절차](README.md#dev-메시-편입-후-탐지-영향-확인)에 따라 Dev에서 별도로 검증한다.

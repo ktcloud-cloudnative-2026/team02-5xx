@@ -24,6 +24,8 @@ spec:
       terminationGracePeriodSeconds: 50
       # Issue #516: 서비스는 Kubernetes API를 쓰지 않으므로 API 토큰을 마운트하지 않는다.
       automountServiceAccountToken: false
+      # #510(#588): 서비스 전용 SA. 되돌릴 때는 이 줄과 API 서버가 채운 serviceAccount 필드를 함께 지운 뒤 SA를 삭제한다.
+      serviceAccountName: payment-service
       # Issue #516: non-root(이미지 USER app의 숫자 UID·GID)와 seccomp 기본 프로필을 강제한다.
       securityContext:
         runAsNonRoot: true
@@ -81,6 +83,8 @@ spec:
                 secretKeyRef:
                   name: rabbitmq-secret
                   key: password
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: "readinessState,db"
           lifecycle:
             preStop:
               # Pod가 Service 엔드포인트에서 빠져 Gateway·Service가 새 요청 보내기를 멈출 때까지
@@ -105,6 +109,7 @@ spec:
               path: /actuator/health/readiness
               port: http
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness

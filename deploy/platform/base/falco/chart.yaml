@@ -4,7 +4,7 @@
 # Chart: falco 9.2.2; appVersion: 0.45.2
 # Chart archive SHA256: b8a1aa984c3d513ab1639be760e6a07a9eb203d4da77a45a1512d382b6d3687d
 # Renderer: Helm v4.3.1; releaseName: falco; namespace: falco; kubeVersion: 1.37.0
-# Values: values.yaml; rules/peakorder-rules.yaml via --set-file customRules.peakorder-rules\.yaml
+# Values: values.yaml; rules/peakorder-rules.yaml and rules/stable-output-overrides.yaml via --set-file
 # No extra values files, API versions, or other --set overrides.
 # Common labels and access restrictions are applied by kustomization.yaml.
 # Normalization: UTF-8 without BOM, LF newlines, trailing whitespace removed.
@@ -154,6 +154,7 @@ data:
     rule_matching: all
     rules_files:
     - /etc/falco/falco_rules.yaml
+    - /etc/falco/rules.d/stable-output-overrides.yaml
     - /etc/falco/rules.d/peakorder-rules.yaml
     stdout_output:
       enabled: true
@@ -262,6 +263,7 @@ data:
     - macro: po_sensitive_failed_open
       condition: >
         (po_sensitive_fd or evt.arg.name in (sensitive_file_names) or
+         evt.arg.name in (/etc/sudoers.d, /etc/pam.d) or
          evt.arg.name startswith /etc/sudoers.d/ or evt.arg.name startswith /etc/pam.d/)
 
     - macro: po_sensitive_rename_source
@@ -302,11 +304,6 @@ data:
          fd.num>=0 and fd.type=directory and
          fd.name in (/etc/sudoers.d, /etc/pam.d))
 
-    - macro: po_runtime_sensitive_directory_read
-      condition: >
-        (po_runc_init_identity and fd.type=directory and
-         fd.name in (/etc/sudoers.d, /etc/pam.d))
-
     - macro: po_high_risk_effective_caps
       condition: >
         (thread.cap_effective contains CAP_SYS_ADMIN or
@@ -336,7 +333,7 @@ data:
 
     - rule: PeakOrder Sensitive File Opened For Reading
       desc: Sensitive file opened with read access, including readers excluded by Stable rules; does not prove bytes were read.
-      condition: po_scope and open_read and po_sensitive_path and not po_runtime_sensitive_directory_read
+      condition: po_scope and open_read and po_sensitive_path
       output: >
         PeakOrder sensitive file opened for reading | file=%fd.name fd_type=%fd.type path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
       priority: WARNING
@@ -359,10 +356,10 @@ data:
       tags: [peakorder, filesystem, runtime_init]
 
     - rule: PeakOrder Sensitive File Access Denied
-      desc: EACCES or EPERM from a sensitive-file open attempt; unresolved relative paths may not match.
+      desc: EACCES or EPERM opening a sensitive file or exact protected directory root; unresolved relative paths may not match.
       condition: po_scope and evt.type in (open, openat, openat2) and evt.rawres in (-13, -1) and po_sensitive_failed_open
       output: >
-        PeakOrder sensitive file open denied | file=%fd.name requested_path=%evt.arg.name evt_type=%evt.type result=%evt.res raw_result=%evt.rawres process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+        PeakOrder sensitive path open denied | file=%fd.name requested_path=%evt.arg.name evt_type=%evt.type result=%evt.res raw_result=%evt.rawres process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
       priority: WARNING
       tags: [peakorder, filesystem, mitre_credential_access, T1555]
 
@@ -406,11 +403,14 @@ data:
       priority: ERROR
       tags: [peakorder, filesystem, mitre_defense_evasion, T1222]
 
+    # observed_uid is libsinsp state, not a before/after kernel measurement.
+    # For setreuid/setresuid, raw_euid=4294967295 means leave EUID unchanged.
+    # libs 0.26.1 may also store that sentinel in user.uid after success.
     - rule: PeakOrder UID Change Request
-      desc: Record setuid/setreuid/setresuid request and outcome, including no-op/drop requests; not proof of elevation.
+      desc: Record setuid/setreuid/setresuid request and outcome, including no-op/drop requests. EUID unchanged (-1) may appear as 4294967295 in both raw_euid and tracked UID.
       condition: po_scope and po_uid_request
       output: >
-        PeakOrder UID change request | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres requested_uid=%evt.arg.uid requested_ruid=%evt.arg.ruid requested_euid=%evt.arg.euid requested_suid=%evt.arg.suid raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+        PeakOrder UID change request | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres requested_uid=%evt.arg.uid requested_ruid=%evt.arg.ruid requested_euid=%evt.arg.euid requested_suid=%evt.arg.suid raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
       priority: NOTICE
       tags: [peakorder, users, mitre_privilege_escalation, T1548]
 
@@ -418,15 +418,15 @@ data:
       desc: EACCES/EPERM on setuid/setreuid/setresuid, including but not limited to root requests. Raw UID literals cannot be compared by this pinned engine. No runtime exemption for denial.
       condition: po_scope and po_uid_request and evt.rawres in (-13, -1)
       output: >
-        PeakOrder UID change denied (target not restricted to root) | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+        PeakOrder UID change denied (target not restricted to root) | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
       priority: WARNING
       tags: [peakorder, users, mitre_privilege_escalation, T1548]
 
     - rule: PeakOrder Root UID State After Change
-      desc: Successful UID call with observed effective UID 0 outside identified runtime init. Not proof of a prior non-root state or detection of all root-valued ruid/suid requests.
+      desc: Successful UID call with sensor-tracked UID 0 outside identified runtime init. Not proof of a prior non-root state or detection of all root-valued ruid/suid requests.
       condition: po_scope and po_uid_request and evt.rawres=0 and user.uid=0 and not po_runc_init_identity
       output: >
-        PeakOrder root UID state after successful UID call | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+        PeakOrder sensor-reported UID 0 after successful UID call | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
       priority: WARNING
       tags: [peakorder, users, mitre_privilege_escalation, T1548]
 
@@ -466,6 +466,161 @@ data:
       priority: NOTICE
       tags: [peakorder, namespace, mitre_privilege_escalation, T1611]
 
+  stable-output-overrides.yaml: |-
+    # SPDX-License-Identifier: Apache-2.0
+    # Copyright (C) 2025 The Falco Authors. Output templates adapted by Peak Order.
+    # Generated by render.ps1 from falco-rules 5.2.0. Output-only replacements.
+
+    - rule: Directory traversal monitored file read
+      override:
+        output: replace
+      output: >-
+        Read monitored file via directory traversal | file=%fd.name fileraw=%fd.nameraw gparent=%proc.aname[2] ggparent=%proc.aname[3] gggparent=%proc.aname[4] evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Read sensitive file trusted after startup
+      override:
+        output: replace
+      output: >-
+        Sensitive file opened for reading by trusted program after startup | file=%fd.name gparent=%proc.aname[2] ggparent=%proc.aname[3] gggparent=%proc.aname[4] evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Read sensitive file untrusted
+      override:
+        output: replace
+      output: >-
+        Sensitive file opened for reading by non-trusted program | file=%fd.name gparent=%proc.aname[2] ggparent=%proc.aname[3] gggparent=%proc.aname[4] evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Run shell untrusted
+      override:
+        output: replace
+      output: >-
+        Shell spawned by untrusted binary | parent_exepath=%proc.pexepath gparent=%proc.aname[2] ggparent=%proc.aname[3] aname[4]=%proc.aname[4] aname[5]=%proc.aname[5] aname[6]=%proc.aname[6] aname[7]=%proc.aname[7] evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: System user interactive
+      override:
+        output: replace
+      output: >-
+        System user ran an interactive command | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Terminal shell in container
+      override:
+        output: replace
+      output: >-
+        A shell was spawned in a container with an attached terminal | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Contact K8S API Server From Container
+      override:
+        output: replace
+      output: >-
+        Unexpected connection to K8s API Server from container | connection=%fd.name lport=%fd.lport rport=%fd.rport fd_type=%fd.type fd_proto=%fd.l4proto evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Netcat Remote Code Execution in Container
+      override:
+        output: replace
+      output: >-
+        Netcat runs inside container that allows remote code execution | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Search Private Keys or Passwords
+      override:
+        output: replace
+      output: >-
+        Grep private keys or passwords activities found | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Clear Log Activities
+      override:
+        output: replace
+      output: >-
+        Log files were tampered | file=%fd.name evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Remove Bulk Data from Disk
+      override:
+        output: replace
+      output: >-
+        Bulk data has been removed from disk | file=%fd.name evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Create Symlink Over Sensitive Files
+      override:
+        output: replace
+      output: >-
+        Symlinks created over sensitive files | target=%evt.arg.target linkpath=%evt.arg.linkpath evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Create Hardlink Over Sensitive Files
+      override:
+        output: replace
+      output: >-
+        Hardlinks created over sensitive files | target=%evt.arg.oldpath linkpath=%evt.arg.newpath evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Packet socket created in container
+      override:
+        output: replace
+      output: >-
+        Packet socket was created in a container | socket_domain=%evt.arg.domain connection=%fd.name lport=%fd.lport rport=%fd.rport fd_type=%fd.type fd_proto=%fd.l4proto evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Redirect STDOUT/STDIN to Network Connection in Container
+      override:
+        output: replace
+      output: >-
+        Redirect stdout/stdin to network connection | gparent=%proc.aname[2] ggparent=%proc.aname[3] gggparent=%proc.aname[4] fd.sip=%fd.sip connection=%fd.name lport=%fd.lport rport=%fd.rport fd_type=%fd.type fd_proto=%fd.l4proto evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Linux Kernel Module Injection Detected
+      override:
+        output: replace
+      output: >-
+        Linux Kernel Module injection from container | parent_exepath=%proc.pexepath gparent=%proc.aname[2] gexepath=%proc.aexepath[2] res=%evt.res evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Debugfs Launched in Privileged Container
+      override:
+        output: replace
+      output: >-
+        Debugfs launched started in a privileged container | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Detect release_agent File Container Escapes
+      override:
+        output: replace
+      output: >-
+        Detect an attempt to exploit a container escape using release_agent file | file=%fd.name cap_effective=%thread.cap_effective evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: PTRACE attached to process
+      override:
+        output: replace
+      output: >-
+        Detected ptrace PTRACE_ATTACH attempt | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: PTRACE anti-debug attempt
+      override:
+        output: replace
+      output: >-
+        Detected potential PTRACE_TRACEME anti-debug attempt | evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Find AWS Credentials
+      override:
+        output: replace
+      output: >-
+        Detected AWS credentials search activity | proc_cwd=%proc.cwd group_gid=%group.gid group_name=%group.name user_loginname=%user.loginname evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Execution from /dev/shm
+      override:
+        output: replace
+      output: >-
+        File execution detected from /dev/shm | evt_res=%evt.res file=%fd.name proc_cwd=%proc.cwd user_loginname=%user.loginname group_gid=%group.gid group_name=%group.name evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Drop and execute new binary in container
+      override:
+        output: replace
+      output: >-
+        Executing binary not part of base image | proc_sname=%proc.sname gparent=%proc.aname[2] proc_exe_ino_ctime=%proc.exe_ino.ctime proc_exe_ino_mtime=%proc.exe_ino.mtime proc_exe_ino_ctime_duration_proc_start=%proc.exe_ino.ctime_duration_proc_start proc_cwd=%proc.cwd container_start_ts=%container.start_ts evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
+    - rule: Disallowed SSH Connection Non Standard Port
+      override:
+        output: replace
+      output: >-
+        Disallowed SSH Connection | connection=%fd.name lport=%fd.lport rport=%fd.rport fd_type=%fd.type fd_proto=%fd.l4proto evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty
+
+    - rule: Fileless execution via memfd_create
+      override:
+        output: replace
+      output: >-
+        Fileless execution via memfd_create | container_start_ts=%container.start_ts proc_cwd=%proc.cwd evt_res=%evt.res proc_sname=%proc.sname gparent=%proc.aname[2] evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid process=%proc.name proc_exepath=%proc.exepath parent=%proc.pname pid=%proc.pid ppid=%proc.ppid terminal=%proc.tty exe_flags=%evt.arg.flags
+
 ---
 # Source: falco/templates/daemonset.yaml
 apiVersion: apps/v1
@@ -495,8 +650,8 @@ spec:
         app: falco
         team: team02
       annotations:
-        checksum/config: b5f9bbb5fb133d7dbc63ad95f5f95650bfc5296f90667d4d8d9942684fe99323
-        checksum/rules: 4dc191f8adde5ab519c375a27495109f117d07ddb06046ad64e5808df4a47828
+        checksum/config: 417cef745e7b491d5583091f92a65c186204e0c8f5f37e141cdcd0024f5ad12b
+        checksum/rules: 485aa5fc105fe41f47e9b2743abd8f27f5948cf30cfbbb6f1e33d942b5f619ce
         checksum/certs: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         container.apparmor.security.beta.kubernetes.io/falco: unconfined
     spec:
