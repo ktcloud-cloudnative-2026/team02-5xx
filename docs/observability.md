@@ -49,6 +49,7 @@ runtimeOnly 'io.micrometer:micrometer-registry-prometheus'                // /ac
 | order, cooking     | 있음             | 있음                           |
 
 - 2026-12-01 코드 기준 6개 백엔드 모두 Actuator·Prometheus 의존성·application 라벨·HTTP histogram 설정이 있다. ServiceMonitor 6개와 RabbitMQ 수집은 #401 포함 Dev 반영·#412 O-01/O-05 확인. 의존성 존재와 실제 수집은 각각 검증한다.
+- 메시를 켠 Pod(`sidecar.istio.io/inject: "true"`, #510)는 ServiceMonitor(8080)에서 빠지고 PodMonitor `peakorder-mesh`가 15020(`/stats/prometheus`)에서 수집한다(#589). 15020은 Istio가 앱 지표와 Envoy 지표를 합쳐 내보내는 포트이고, `job`은 Pod의 `app` 라벨(서비스 이름)이라 기존 쿼리·알림은 그대로다. 앱 지표가 합쳐지려면 Pod에 `prometheus.io/scrape`·`port`(8080)·`path`(`/actuator/prometheus`) 어노테이션이 있어야 하며, 메시 편입 component가 붙인다. NetworkPolicy `allow-monitoring-mesh-metrics`가 monitoring → 15020을 연다. 메시가 없는 환경(Local)과 메시 전 서비스는 지금처럼 8080에서 수집한다.
 
 `application.yml`을 쓰는 서비스:
 
@@ -131,7 +132,7 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
 ### 3-1. 형식: Spring Boot 내장 ECS JSON — 현재 적용과 한계
 
 - 로그는 표준 출력(stdout)에 **한 줄에 JSON 하나**로 쓴다. 파일에 쓰지 않는다(Alloy가 수집).
-- 현재 K8s Auth·Cooking·Menu·Order·Inventory는 Spring Boot 내장 **ECS**를 사용한다(#325·#190·#392·#274·#460). Payment는 현재 기본 텍스트 로그다. 공통 형식 목표와 적용 완료 범위를 구분한다.
+- 현재 K8s Auth·Cooking·Menu·Order·Inventory·Payment는 Spring Boot 내장 **ECS**를 사용한다(#325·#190·#392·#274·#460·#631). 매니페스트 설정과 환경별 반영 여부는 구분한다.
 - **K8s에서만 켠다.** 로컬 개발은 사람이 읽기 쉬운 기존 텍스트 로그를 그대로 쓴다. 그래서 `application.yml`이 아니라 배포 매니페스트(base Deployment)의 환경 변수로 넣는다.
   ```yaml
   env:
@@ -204,6 +205,19 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
 
 - RabbitMQ 리스너·스케줄러 로그는 HTTP 요청이 아니라 요청 ID가 없다. 이때는 `orderId`·`eventId`로 이어 본다. 전달 규칙은 5절.
 
+### 3-6. 로그 ↔ Trace 이동 (#631)
+
+Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 연결한다. Loki 라벨은 늘리지 않는다.
+
+| 방향 | 방법 |
+| --- | --- |
+| 로그 → Trace | Explore(Loki)에서 로그 한 줄을 펼치고 `traceId` 옆의 **Trace 보기** |
+| Trace → 로그 | Explore(Tempo)에서 span을 펼치고 **Logs for this span**. `namespace="peakorder"` 로그에서 같은 `traceId`를 앞뒤 5분 범위로 찾는다 |
+
+- 상태 점검·주기 작업의 span은 내보내지 않으므로, 스케줄러 로그의 `traceId`는 Tempo에 없다. Cooking의 "조리를 시작했습니다"·"조리를 완료했습니다" 로그가 여기에 해당한다. 조리 완료 Trace(`cooking.complete`)는 `order.id`로 찾고, 그 Trace의 로그에는 Order의 "조리 완료 반영"이 나온다.
+- 추적 전송이 꺼진 환경에서도 로그에는 `traceId`가 남지만 Trace는 조회되지 않는다.
+- monitoring은 수동 Sync라 병합만으로는 반영되지 않는다.
+
 ## 4. 알림 기준
 
 ### 4-1. 원칙 — 제안
@@ -227,7 +241,12 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
 | 5   | `max(cooking_outbox_pending) > 0`, `max(order_outbox_pending) > 0` (서비스별 규칙)                                                                              | 5분                         | warning  | 이벤트 발행이 막힘(정상이면 1초 안에 비워짐)                           | **구현 (#289)** — 규칙 `CookingOutboxPending`·`OrderOutboxPending`(`deploy/platform/monitoring/values.yaml`). Order ServiceMonitor #310 적용·수집 확인, Cooking 발화/해제 #412 | [runbook `Outbox`](runbook.md#outbox)                     |
 | 6   | `max(order_cancel_follow_up_manual_required) > 0`                                                                                                               | 1분                         | warning  | 사람이 확인해야 하는 취소 주문이 있음                                  | **구현 (#309)** — 규칙 `OrderCancelFollowUpManualRequired`(`deploy/platform/monitoring/values.yaml`, `outbox-pending` 그룹)                                                    | `services/order-service/README.md` 수동 확인 운영 방법    |
 | 7   | `kube_deployment_status_replicas_available{namespace="peakorder"} == 0 and on (namespace, deployment) kube_deployment_spec_replicas{namespace="peakorder"} > 0` | 1분                         | critical | 서비스 Pod가 하나도 없음(수집 대상 자체가 사라짐 — 2번이 못 잡는 경우) | **구현 (#339)** — 규칙 `PeakorderDeploymentNoAvailablePods`(`service-health` 그룹). kube-state-metrics 방식, 일부러 0개로 줄인 Deployment는 제외                               | [runbook 공통 확인 순서](runbook.md#공통-확인-순서)       |
+| 8 | `absent(up{job="tempo"} == 1)` | 5분 | warning | Trace를 저장·조회할 수 없음 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 9 | `absent(up{job="monitoring/alloy"} == 1)` 또는 Alloy DaemonSet 미준비 Pod > 0 | 5분 | warning | 로그·Trace 수집 중단 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 10 | `otelcol_exporter_queue_size{data_type="traces"} > 0`이고 최근 1분간 전송 0 | 2분 | warning | Alloy가 Trace를 Tempo로 보내지 못함 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
+| 11 | 최근 10분 안에 전송 실패·대기열 거절·수신 거절 span 발생 | — | warning | Trace 일부가 버려짐 | **구현 (#666)** — `tracing-pipeline` 그룹 | [runbook `Tracing`](runbook.md#tracing) |
 
+- 알림 전달: 위 규칙(라벨 `team: team02`)은 Alertmanager가 Discord 채널로 보낸다(#630, `deploy/platform/monitoring/README.md` "알림 채널"). Prod는 미적용이다.
 - p95 응답 시간은 기준값(SLO)이 정해지기 전까지 **대시보드에서만** 본다.
 - **감시 한계 (미정 — 후속 플랫폼 작업)**: DB를 세는 Gauge(5·6번)는 DB 조회가 실패하면 값이 NaN이 되어 `> 0` 조건이 성립하지 않는다(Micrometer가 값 함수 예외를 삼킴, #146 리뷰에서 재현). 업무 요청이 없으면 5xx(3번)도 생기지 않고, 앱과 수집이 살아 있으면 2·7번도 울리지 않는다. **지금 규칙으로는 이 경우의 자동 감지를 보장하지 않는다.**
   - 후속 후보: ① 지표 값이 NaN인지 검사하는 규칙(PromQL `x != x`) ② DB 연결 실패 지표(`hikaricp_connections_timeout_total` 증가) 알림 ③ "요청 없음 + DB 장애" 시나리오 검증
@@ -255,7 +274,7 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
   - 관리자 경로는 승인된 JWT SecurityPolicy·서비스 역할 검사와 함께 operation별 연결한다. internal·actuator는 외부에 연결하지 않는다.
   - 공개 경로 목록은 Gateway 담당이 관리한다.
 - [x] 공통 라벨 `application`, HTTP histogram 설정 (1-2)
-- [ ] 전체 서비스 ECS 목표: 현재 5개 적용·Payment 미적용. 배포 매니페스트에 `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` (3-1)
+- [x] 전체 서비스 ECS: 백엔드 6개 적용(Payment는 #631). 배포 매니페스트에 `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` (3-1)
 - [ ] 서비스별 업무 지표 전체: Cooking·Order 구현 범위는 2절, 나머지 추가는 후속
 
 ### 5-2. 요청 ID — 1단계(HTTP) 제안
@@ -283,5 +302,54 @@ curl -s localhost:<포트>/actuator/prometheus | grep -E "http_server_requests_s
 - #412 CT-08에서 알림 1(DLQ)·5(Cooking Outbox)·7(가용 Pod 0)의 발화/해제를 확인했다. 나머지 규칙을 모두 고의 발화 시험했다고 표시하지 않는다. 5xx 알림3은 성공 기준 미정으로 여전히 제안이다.
 - #351 담당 보고: Grafana 화면 대시보드 5개 Row·20패널, 패널 쿼리와 CT-06/08·HPA 구간 대조, S1~S4 영상·대본·JSON 링크. 첨부 파일 자체는 이번 문서 작업에서 재실행·검증하지 않았다. **JSON ConfigMap Git 관리·monitoring-dev Sync·성공 수치·외부 통지 채널은 후속**, #351은 Open이다.
 - Loki는 single binary·replication1·보관72h(3일)이며 w2 배치·노드 로컬 저장의 한계가 있다. Prometheus7일과 혼동하지 않는다. 시험 당시 로그가 보관 기간을 지났다면 기존 영상/캡처·보고를 근거로 사용한다.
-- ECS orderId·eventId는 현재 message에 포함한 키 문자열인 경우가 있다. `| json`만으로 모든 업무 키가 독립 라벨/MDC 필드로 만들어지는 것은 아니다. requestId/traceId의 전 서비스 전파·이벤트 전달은 5-2/5-3의 후속 제안이다.
+- ECS orderId·eventId는 현재 message에 포함한 키 문자열인 경우가 있다. `| json`만으로 모든 업무 키가 독립 라벨/MDC 필드로 만들어지는 것은 아니다. `requestId` 전파는 5-2/5-3의 후속 제안이다. `traceId` 전파는 2026-12 분산 추적(7절)으로 반영했다.
 - Gauge DB 조회 실패 NaN·사라진 up 시계열·드문 오류 첫 Counter 증가 누락·성능 기준 미정·Payment 업무 Counter 미구현을 보존한다. Prod 모니터링·외부 알림·모든 장애 자동 감지 완료로 확대하지 않는다.
+
+## 7. 분산 추적 (#517, 2026-12-11 기준)
+
+설계 결정은 [ADR 0002](adr/0002-distributed-tracing.md), 저장소 구성은 [Tempo README](../deploy/platform/tracing/README.md)를 따른다.
+
+### 7-1. 구성
+
+- 백엔드 6개 → Alloy(OTLP) → Tempo → Grafana. 전파 형식은 W3C `traceparent`다.
+- 전송은 기본 꺼짐이고 overlay가 `deploy/components/tracing`을 참조하면 켜진다. **dev만 켜져 있고** prod와 Local은 꺼짐이다.
+- 샘플링은 검증용 100%다. prod 값은 정하지 않았다.
+
+### 7-2. 어디까지 보이나
+
+| 구간 | 상태 |
+| --- | --- |
+| 서비스 간 HTTP (order → menu·payment·inventory) | 한 Trace |
+| 결제 → Outbox → RabbitMQ → Cooking 접수 | 한 Trace. Outbox에 `traceparent`를 저장했다가 발행할 때 복원한다 |
+| 조리 완료 → Order 반영 | 타이머가 일으키므로 새 Trace(`cooking.complete`, `order.id`) |
+| 상태 점검·주기 작업 | 내보내지 않음 |
+| Gateway, 브라우저, DB 쿼리, 함수 단위 | 없음. 필요한 함수는 span을 직접 추가한다 |
+
+로그와 오가는 방법은 3-6을 본다.
+
+### 7-3. 확인한 것
+
+| 항목 | 환경 | 결과 |
+| --- | --- | --- |
+| 결제 Trace, 로그 ↔ Trace 양방향 | dev | 서비스 5개가 한 Trace, 두 방향 이동 |
+| 요청이 없을 때 주기 작업 Trace | dev | 최근 1시간 `actuator`·`task` 이름 0건 |
+| RabbitMQ 중단 중 결제 후 복구 | Local | 결제 200, 복구 후 발행·Cooking 접수가 원래 Trace에 이어짐 |
+| 지연 주입(재고 테이블 2.5초 잠금) | Local | 전체 2,570ms 중 inventory 호출 2,369ms로 확인 |
+| 오류 주입(inventory 중지) | Local | order의 inventory 호출 span이 ERROR |
+| Alloy·Tempo 중지 상태의 주문·결제 25건 | Local | 실패 0, p95 주문 137ms·결제 142ms(복구 후 136ms·131ms) |
+| 수집 경로 알림 4개(#666, 12/14): Tempo 중지·복구, Alloy 중지, 시험 span | Local | `TempoDown`·`TraceExportStuck`·`TraceSpansDropped` 발화와 해제, `AlloyDown` 발화·해제 |
+| 수집 경로 감시 적용(#666, 12/14) | dev | Alloy 2개·Tempo 1개 UP, 적용 직후 추적 알림 0건. Prometheus 메모리 593Mi → 580Mi(각 1회 조회, 증가 확인 못 함). 시험 알림 `TraceAlertTest`(warning)가 Discord에 도착 |
+
+Local 확인은 추적 전송을 임시로 켠 상태에서 했고, 확인한 뒤 다시 껐다(Local 기본은 꺼짐).
+
+### 7-4. 알아둘 점
+
+- 수집 경로의 상태는 알림 4-2의 8~11번이 본다(#666). 대응은 [runbook `Tracing`](runbook.md#tracing)을 따른다.
+- Alloy·Tempo가 내려가면 그동안의 Trace는 유실되고 앱 로그에 `Failed to export spans` ERROR가 남는다.
+- RabbitMQ가 멈추면 발행 재시도마다 `outbox.publish` 오류 span이 쌓인다(주문 1건, 약 100초에 60개 이상).
+- Cooking의 "조리를 시작·완료했습니다" 로그의 `traceId`는 Tempo에 없다(스케줄러 로그).
+
+### 7-5. 확인하지 않은 것
+
+- Gateway tracing, prod 적용
+- 높은 부하의 지연·CPU·메모리, 디스크, 장시간 수집기 중단. 평상시 부하의 켬/끔 비교는 [성능 기준선](advanced/performance-baseline.md)에 있다(각 1회, 차이 확인 못 함).

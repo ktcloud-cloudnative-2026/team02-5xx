@@ -5,7 +5,7 @@
 ## 현재 상태 (dev 읽기 전용 조회, 2026-12-09)
 
 - **사용자**: 팀원 모두 `t2-dev-cp`에서 kubeadm의 `kubernetes-admin`(그룹 `kubeadm:cluster-admins` → cluster-admin)을 함께 쓴다. 사람별 계정·권한 구분이 없다.
-- **앱 ServiceAccount**: `peakorder`에는 `default`만 있고 RoleBinding이 없다. 앱·RabbitMQ·Redis는 API 토큰 자동 마운트를 껐다(#516, #527).
+- **앱 ServiceAccount**: `peakorder`에는 `default`만 있고 RoleBinding이 없다. 앱·RabbitMQ는 API 토큰 자동 마운트를 껐다(#516, #527).
 
 ## 역할
 
@@ -101,7 +101,7 @@ CSR로 시험 사용자 인증서(`O=team02:viewers`, `O=team02:operators`, 유�
 | 전체 권한(`*`) | `argocd/argocd-application-controller` (Argo CD 기본 설치. 모든 리소스를 배포하는 역할이며, AppProject 허용 목록으로 범위를 제한한다) |
 | Secret 조회 포함 | `argocd/argocd-server`, `argocd/argocd-applicationset-controller`, `envoy-gateway-system/envoy-gateway`, `monitoring/monitoring-kube-prometheus-operator`, `tigera-operator/tigera-operator` |
 | 그 외 | Calico, MetalLB, local-path-provisioner, Alloy, Prometheus, kube-state-metrics |
-| 권한 없음 | `peakorder`의 앱·RabbitMQ·Redis (`default` ServiceAccount, 토큰 마운트 끔) |
+| 권한 없음 | `peakorder`의 앱·RabbitMQ (`default` ServiceAccount, 토큰 마운트 끔) |
 
 설치형 구성요소의 기본 권한은 각 도구의 동작에 필요해 이번에는 바꾸지 않는다. 서비스별 ServiceAccount는 메시 작업(#510)에서 추가하며, RoleBinding 없이 쓴다.
 

@@ -16,6 +16,7 @@ import com.peakorder.cooking.entity.OutboxEvent;
 import com.peakorder.cooking.entity.OutboxStatus;
 import com.peakorder.cooking.entity.TicketStatus;
 import com.peakorder.cooking.messaging.CookingCompletedEvent;
+import com.peakorder.cooking.messaging.OutboxTracing;
 import com.peakorder.cooking.repository.CookingTicketRepository;
 import com.peakorder.cooking.repository.OutboxEventRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -50,7 +51,8 @@ class CookingProgressServiceTest {
             outboxEventRepository,
             jsonMapper,
             Clock.fixed(NOW, ClockConfig.ZONE),
-            new CookingMetrics(registry));
+            new CookingMetrics(registry),
+            mock(OutboxTracing.class));
     when(ticketRepository.tryAdvisoryXactLock(anyLong())).thenReturn(true);
     when(ticketRepository.findFirstWithLockByStatusOrderByQueuedAtAscIdAsc(any()))
         .thenReturn(Optional.empty());

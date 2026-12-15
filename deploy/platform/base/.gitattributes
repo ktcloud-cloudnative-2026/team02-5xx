@@ -1,0 +1,3 @@
+# Helm --set-file and Kustomize ConfigMap hashes depend on exact input bytes.
+falco/rules/peakorder-rules.yaml text eol=lf
+falco-sidekick/relay.mjs text eol=lf

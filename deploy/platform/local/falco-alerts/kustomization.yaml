@@ -1,0 +1,24 @@
+# Enable only after Sidekick is ready. Use the rules-preserving integration
+# render documented in deploy/local/README.md and compare with installed metrics settings.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../falco
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: falco
+        namespace: falco
+      spec:
+        template:
+          spec:
+            containers:
+              - name: falco
+                args:
+                  - /usr/bin/falco
+                  - -o
+                  - http_output.enabled=true
+                  - -o
+                  - http_output.url=http://falco-falcosidekick:2801

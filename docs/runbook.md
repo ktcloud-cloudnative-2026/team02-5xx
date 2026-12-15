@@ -41,7 +41,7 @@ kubectl -n peakorder exec rabbitmq-0 -- rabbitmqctl list_queues name messages co
   {namespace="peakorder", app="<서비스>"} |~ " (WARN|ERROR) "               # 텍스트 로그
   ```
   안 보이면 시간 범위를 넓힌다(로그는 원래 찍힌 시각 기준).
-- **로그 형식은 서비스마다 다르다.** K8s ECS JSON: Auth·Cooking·Menu·Order·Inventory(#460). Payment는 기본 텍스트 로그다. ECS의 중첩 log.level과 점으로 표기한 log.level은 도구/출력에 따라 구분하고 위 grep은 두 표기를 허용한다. Loki에서는 json 파싱 후 log_level을 사용한다. Inventory I-20은 실제 상태 전이·Loki 수집을 확인했으며 DB 이력 테이블 기록은 아니다.
+- **로그 형식은 서비스마다 다르다.** K8s ECS JSON: Auth·Cooking·Menu·Order·Inventory(#460)·Payment(#631, Sync 전 환경은 텍스트). ECS의 중첩 log.level과 점으로 표기한 log.level은 도구/출력에 따라 구분하고 위 grep은 두 표기를 허용한다. Loki에서는 json 파싱 후 log_level을 사용한다. Inventory I-20은 실제 상태 전이·Loki 수집을 확인했으며 DB 이력 테이블 기록은 아니다.
 - 시각은 **UTC**라 한국 시간은 +9시간이다(ECS의 `@timestamp`).
 - `consumers`가 0인 업무 큐는 받는 서비스가 연결돼 있지 않다는 뜻이다(메시지가 쌓인다).
 - DB 접속 문제는 아래 [PostgreSQL](#postgresql-t2-db) 절의 "접속이 안 될 때"를 본다.
@@ -174,6 +174,28 @@ sudo -u postgres psql -d cooking_dev -c "SELECT event_type, count(*), min(create
 - 원인을 해결하면 다음 주기(1초)에 자동으로 발행된다.
 - **`status`를 직접 `SENT`로 바꾸거나 행을 지우지 않는다.** 이벤트가 사라져 주문이 완료되지 않거나 전표가 생기지 않는다.
 - 알림 5번 지표(`cooking_outbox_pending` 등)는 아직 구현 전이다. 그 전까지는 위 SQL과 로그로 확인한다.
+
+### Tracing
+
+분산 추적 수집 경로는 `백엔드 → Alloy(DaemonSet) → Tempo → Grafana`이고 모두 `monitoring` namespace에 있다. 이 경로가 끊겨도 **업무 요청은 정상 처리**된다. 그동안의 Trace는 유실될 수 있다.
+
+| 알림 | 뜻 | 먼저 볼 것 |
+| --- | --- | --- |
+| `TempoDown` | Tempo가 응답하지 않음 | `tempo-0` 상태·Events, PVC, 노드 |
+| `AlloyDown` | Alloy가 없거나 일부 노드에서 준비 안 됨(로그 수집도 영향) | DaemonSet `alloy`, 해당 노드 |
+| `TraceExportStuck` | Alloy 대기열이 비지 않고 전송도 없는 상태가 2분 넘게 이어짐 | Tempo 상태, Alloy 로그의 전송 오류 |
+| `TraceSpansDropped` | 최근 10분 안에 버렸거나 받지 않은 span이 있음 | Alloy 로그, Alloy 메모리(memory_limiter) |
+
+```bash
+kubectl -n monitoring get pods -o wide | grep -E 'alloy|tempo'
+kubectl -n monitoring describe pod tempo-0 | tail -20
+kubectl -n monitoring logs ds/alloy -c alloy --since=15m | grep -iE 'error|drop|refus' | tail -20
+kubectl -n monitoring logs tempo-0 --since=15m | grep -iE 'level=(warn|error)' | tail -20
+```
+
+- 원인을 해결하면 `TempoDown`·`AlloyDown`·`TraceExportStuck`은 저절로 해제된다. `TraceSpansDropped`는 마지막 실패 후 약 10분 뒤 해제된다.
+- 버려진 Trace는 되살릴 수 없다. 같은 시간의 흐름은 Loki 로그로 확인한다.
+- Alloy·Tempo를 설치하지 않은 환경에서는 `AlloyDown`·`TempoDown`이 울린 상태로 남는다.
 
 ## PostgreSQL (t2-db)
 

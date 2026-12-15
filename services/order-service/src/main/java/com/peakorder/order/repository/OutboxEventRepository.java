@@ -12,14 +12,14 @@ public class OutboxEventRepository {
 
   private static final String INSERT_SQL =
       """
-      INSERT INTO outbox_events (event_id, event_type, payload, status, created_at)
-      VALUES (?, ?, ?::jsonb, 'PENDING', ?)
+      INSERT INTO outbox_events (event_id, event_type, payload, status, created_at, trace_parent)
+      VALUES (?, ?, ?::jsonb, 'PENDING', ?, ?)
       """;
 
   /** 여러 인스턴스가 같은 이벤트를 동시에 발행하지 않도록 잠긴 행은 건너뛴다. */
   private static final String SELECT_PENDING_SQL =
       """
-      SELECT id, event_id, event_type, payload::text AS payload
+      SELECT id, event_id, event_type, payload::text AS payload, trace_parent
       FROM outbox_events
       WHERE status = 'PENDING'
       ORDER BY id
@@ -44,11 +44,16 @@ public class OutboxEventRepository {
     this.jdbcTemplate = jdbcTemplate;
   }
 
-  public record PendingEvent(Long id, UUID eventId, String eventType, String payload) {}
+  public record PendingEvent(
+      Long id, UUID eventId, String eventType, String payload, String traceParent) {}
 
   public void insertPending(
-      UUID eventId, String eventType, String payloadJson, OffsetDateTime createdAt) {
-    jdbcTemplate.update(INSERT_SQL, eventId, eventType, payloadJson, createdAt);
+      UUID eventId,
+      String eventType,
+      String payloadJson,
+      OffsetDateTime createdAt,
+      String traceParent) {
+    jdbcTemplate.update(INSERT_SQL, eventId, eventType, payloadJson, createdAt, traceParent);
   }
 
   /** 발행 대기 중인 이벤트를 오래된 순서로 잠그고 읽는다. 호출한 트랜잭션이 끝날 때까지 잠금이 유지된다. */
@@ -60,7 +65,8 @@ public class OutboxEventRepository {
                 rs.getLong("id"),
                 rs.getObject("event_id", UUID.class),
                 rs.getString("event_type"),
-                rs.getString("payload")),
+                rs.getString("payload"),
+                rs.getString("trace_parent")),
         limit);
   }
 

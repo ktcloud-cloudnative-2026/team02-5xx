@@ -1,0 +1,120 @@
+# #510 ③: 받는 쪽 menu. 호출자마다 허용 경로가 달라 rule 2개.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-to-menu
+  namespace: peakorder
+  labels:
+    team: team02
+  annotations:
+    istio.io/dry-run: "true"
+spec:
+  selector:
+    matchLabels:
+      app: menu-service
+  action: ALLOW
+  rules:
+    # 주문·조리 시 구매 가능 검증
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/peakorder/sa/order-service
+              - cluster.local/ns/peakorder/sa/cooking-service
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/internal/v1/menus/validate-purchase"]
+    # 재고 등록 시 메뉴 존재 확인
+    - from:
+        - source:
+            principals: ["cluster.local/ns/peakorder/sa/inventory-service"]
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/internal/v1/menus/{*}/existence"]
+---
+# #510 ③: 받는 쪽 inventory. 호출자는 order만. 메서드마다 경로가 달라 operation 2개
+# (한 operation 안의 methods×paths는 모든 조합 허용 → 섞으면 DELETE /restorations까지 열림).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-to-inventory
+  namespace: peakorder
+  labels:
+    team: team02
+  annotations:
+    istio.io/dry-run: "true"
+spec:
+  selector:
+    matchLabels:
+      app: inventory-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/peakorder/sa/order-service"]
+      to:
+        - operation:
+            methods: ["POST"]
+            paths:
+              - /internal/v1/inventory/holds
+              - /internal/v1/inventory/holds/{*}/confirm
+              - /internal/v1/inventory/restorations
+        - operation:
+            methods: ["DELETE"]
+            paths: ["/internal/v1/inventory/holds/{*}"]
+---
+# #510 ③: 받는 쪽 payment. 결제·환불은 order만 호출. GET /internal/v1/payments/{id}는 호출하는 곳이 없어 열지 않음.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-to-payment
+  namespace: peakorder
+  labels:
+    team: team02
+  annotations:
+    istio.io/dry-run: "true"
+spec:
+  selector:
+    matchLabels:
+      app: payment-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/peakorder/sa/order-service"]
+      to:
+        - operation:
+            methods: ["POST"]
+            paths:
+              - /internal/v1/payments
+              - /internal/v1/payments/{*}/refund
+---
+# #510 ③: 받는 쪽 cooking. order가 조리 상태 조회·취소, 조리 서비스 상태 확인(/actuator/health — ②에서 외부는 막힘).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-to-cooking
+  namespace: peakorder
+  labels:
+    team: team02
+  annotations:
+    istio.io/dry-run: "true"
+spec:
+  selector:
+    matchLabels:
+      app: cooking-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/peakorder/sa/order-service"]
+      to:
+        - operation:
+            methods: ["GET"]
+            paths:
+              - /internal/v1/cooking/orders/{*}
+              - /actuator/health
+        - operation:
+            methods: ["POST"]
+            paths: ["/internal/v1/cooking/orders/{*}/cancel"]

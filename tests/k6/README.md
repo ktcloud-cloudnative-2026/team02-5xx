@@ -82,7 +82,7 @@ CSV에는 요청별 시각이 남아 구간별로 나눠 볼 수 있다. 결과 
 5. 직전 기록 (dev CP):
    - `kubectl get pods -n peakorder -o wide`
    - `kubectl get pods -n envoy-gateway-system -o wide`
-   - `kubectl get pods -A -o wide | grep -E "rabbitmq|redis|prometheus|loki|tempo"` (local-path 볼륨이라 다른 노드로 옮겨지지 않는 것들)
+   - `kubectl get pods -A -o wide | grep -E "rabbitmq|prometheus|loki|tempo"` (local-path 볼륨이라 다른 노드로 옮겨지지 않는 것들)
    - `kubectl get servicel2status -n metallb-system -o wide` (MetalLB IP를 광고하는 노드)
    - `kubectl top pods -n peakorder`, `kubectl top nodes`
 6. k6를 실행한다 (PC). 발생량은 기준선과 같게 두고(주문 분당 6건), 시간만 늘린다.
@@ -106,7 +106,7 @@ CSV에는 요청별 시각이 남아 구간별로 나눠 볼 수 있다. 결과 
 - kubelet만 멈추면 그 노드의 컨테이너는 계속 살아 있을 수 있다. 노드가 NotReady가 된 뒤 약 5분이 지나야 Pod가 다른 노드로 옮겨진다.
 - kubelet stop에서는 그 노드의 MetalLB speaker도 계속 돌 수 있어서 IP가 옮겨지지 않을 수 있다(externalTrafficPolicy에 따라 다름, 미확인). servicel2status로 실제로 옮겨졌는지 기록한다.
 - 12/9 아침 클러스터 재시작 뒤 백엔드 6개, rabbitmq·redis, Envoy Proxy, MetalLB 광고가 모두 w1에 몰려 있어서 Worker·MetalLB IP 노드 시험을 w1 노드 장애 하나로 합쳤다. Worker·Envoy·MetalLB 장애가 함께 일어난다.
-- rabbitmq-0, redis-0, Prometheus, Loki, Tempo는 local-path 볼륨이라 노드에 묶여 있다. 그 노드를 내리면 메시지 처리나 지표·로그 수집이 끊길 수 있으므로 핵심 수치는 k6 결과로 남긴다.
+- rabbitmq-0, Prometheus, Loki, Tempo는 local-path 볼륨이라 노드에 묶여 있다. 그 노드를 내리면 메시지 처리나 지표·로그 수집이 끊길 수 있으므로 핵심 수치는 k6 결과로 남긴다.
 - menu는 부하 중 HPA로 3개까지 늘어나서 Pod 삭제 영향이 잘 안 보인다.
 - 주문은 분당 6건이라 장애 구간 표본이 적다. 장애 구간의 실패 수는 메뉴 조회를 주로 본다.
 - CoreDNS는 Java가 DNS 결과를 잠시 캐시해서 실패가 늦게 보일 수 있으니 장애 후 3분 이상 본다.

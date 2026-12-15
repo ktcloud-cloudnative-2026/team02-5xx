@@ -1,0 +1,20 @@
+# dev 메시 정책 Application(#628). mTLS PERMISSIVE + 인가 정책 6개 dry-run(실제 차단 없음, #587).
+# - 수동 Sync. Istio CRD가 있어야 하므로 istio-base-dev·istio-cni-dev·istiod-dev(#616) Sync 다음에 한다.
+# - 매니페스트: deploy/platform/dev/mesh-policies → base/mesh-policies. 차단 켜기(STRICT·dry-run 해제)는 진입점 patch PR로 한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mesh-policies-dev
+  namespace: argocd
+  labels:
+    app: mesh-policies
+    team: team02
+spec:
+  project: peakorder-dev
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/dev/mesh-policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: peakorder

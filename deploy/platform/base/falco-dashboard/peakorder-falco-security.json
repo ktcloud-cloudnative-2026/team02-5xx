@@ -1,0 +1,941 @@
+{
+  "id": null,
+  "uid": "peakorder-falco-security",
+  "title": "피크오더 · Falco 보안 이벤트",
+  "description": "Falco 보안 이벤트 수·심각도·대상·원문. 고유 공격 수 또는 센서 정상 상태 지표가 아니다. Loki 보관 72h.",
+  "tags": [
+    "peakorder",
+    "falco",
+    "security"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m",
+      "15m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "severity",
+        "label": "심각도 (JSON priority)",
+        "type": "custom",
+        "query": "Emergency,Alert,Critical,Error,Warning,Notice,Informational,Debug,Unclassified",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [
+          {
+            "text": "Emergency",
+            "value": "Emergency",
+            "selected": false
+          },
+          {
+            "text": "Alert",
+            "value": "Alert",
+            "selected": false
+          },
+          {
+            "text": "Critical",
+            "value": "Critical",
+            "selected": false
+          },
+          {
+            "text": "Error",
+            "value": "Error",
+            "selected": false
+          },
+          {
+            "text": "Warning",
+            "value": "Warning",
+            "selected": false
+          },
+          {
+            "text": "Notice",
+            "value": "Notice",
+            "selected": false
+          },
+          {
+            "text": "Informational",
+            "value": "Informational",
+            "selected": false
+          },
+          {
+            "text": "Debug",
+            "value": "Debug",
+            "selected": false
+          },
+          {
+            "text": "Unclassified",
+            "value": "Unclassified",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "target_namespace",
+        "label": "대상 Namespace 포함",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "name": "rule",
+        "label": "규칙 포함",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "name": "target_pod",
+        "label": "대상 Pod 포함",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "name": "event_time",
+        "label": "상세 발생 시각 포함",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 10,
+      "title": "조회 기준",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**탐지 건수**는 중복과 대상 미식별을 포함한 이벤트 수입니다. 고유 공격 수와 다르며, 0건으로 센서 정상 여부를 판단할 수 없습니다.  \n심각도는 Falco priority 기준입니다. 최근 목록에서 발생 시각을 클릭하면 원문을 볼 수 있습니다. 로그 보관은 72시간입니다."
+      }
+    },
+    {
+      "id": 1,
+      "title": "전체 탐지 건수",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 5,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "P8E80F9AEF21F6940"
+      },
+      "description": "선택 시간 범위와 필터의 수집 이벤트 수. 중복 제거 없음. 0은 상태 판정이 아니다.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "P8E80F9AEF21F6940"
+          },
+          "editorMode": "code",
+          "expr": "sum(count_over_time({namespace=\"falco\",app=\"falco\",container=\"falco\"} | json event_rule=\"rule\", event_priority=\"priority\", target_namespace=\"output_fields[\\\"k8s.ns.name\\\"]\", target_pod=\"output_fields[\\\"k8s.pod.name\\\"]\" | __error__=\"\" | event_rule!=\"\" | label_format valid_json=`{{if fromJson (__line__)}}yes{{end}}` | valid_json=\"yes\" | label_format severity=`{{if .event_priority}}{{.event_priority}}{{else}}Unclassified{{end}}`, target_namespace=`{{if and .target_namespace (ne .target_namespace \"<NA>\")}}{{.target_namespace}}{{else}}미식별{{end}}`, target_pod=`{{if and .target_pod (ne .target_pod \"<NA>\")}}{{.target_pod}}{{else}}미식별{{end}}` | severity=~`${severity:regex}` | target_namespace=~`.*${target_namespace:regex}.*` | event_rule=~`.*${rule:regex}.*` | target_pod=~`.*${target_pod:regex}.*` | keep namespace[$__range])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "{{severity}}",
+          "maxLines": 200
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "이벤트 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "title": "심각도별 탐지 건수",
+      "type": "barchart",
+      "gridPos": {
+        "x": 5,
+        "y": 4,
+        "w": 9,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "P8E80F9AEF21F6940"
+      },
+      "description": "JSON priority별 선택 범위 전체 건수. detected_level은 사용하지 않는다. 분류 누락은 Unclassified.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "P8E80F9AEF21F6940"
+          },
+          "editorMode": "code",
+          "expr": "sum by (severity) (count_over_time({namespace=\"falco\",app=\"falco\",container=\"falco\"} | json event_rule=\"rule\", event_priority=\"priority\", target_namespace=\"output_fields[\\\"k8s.ns.name\\\"]\", target_pod=\"output_fields[\\\"k8s.pod.name\\\"]\" | __error__=\"\" | event_rule!=\"\" | label_format valid_json=`{{if fromJson (__line__)}}yes{{end}}` | valid_json=\"yes\" | label_format severity=`{{if .event_priority}}{{.event_priority}}{{else}}Unclassified{{end}}`, target_namespace=`{{if and .target_namespace (ne .target_namespace \"<NA>\")}}{{.target_namespace}}{{else}}미식별{{end}}`, target_pod=`{{if and .target_pod (ne .target_pod \"<NA>\")}}{{.target_pod}}{{else}}미식별{{end}}` | severity=~`${severity:regex}` | target_namespace=~`.*${target_namespace:regex}.*` | event_rule=~`.*${rule:regex}.*` | target_pod=~`.*${target_pod:regex}.*` | keep severity[$__range]))",
+          "queryType": "instant",
+          "legendFormat": "{{severity}}",
+          "maxLines": 200
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "이벤트 없음",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "탐지 건수"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "severity"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Emergency": {
+                        "text": "Emergency",
+                        "color": "dark-red"
+                      },
+                      "Alert": {
+                        "text": "Alert",
+                        "color": "dark-red"
+                      },
+                      "Critical": {
+                        "text": "Critical",
+                        "color": "red"
+                      },
+                      "Error": {
+                        "text": "Error",
+                        "color": "light-red"
+                      },
+                      "Warning": {
+                        "text": "Warning",
+                        "color": "orange"
+                      },
+                      "Notice": {
+                        "text": "Notice",
+                        "color": "yellow"
+                      },
+                      "Informational": {
+                        "text": "Informational",
+                        "color": "blue"
+                      },
+                      "Debug": {
+                        "text": "Debug",
+                        "color": "green"
+                      },
+                      "Unclassified": {
+                        "text": "Unclassified",
+                        "color": "#9099A8"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "keepLabels": [
+              "severity"
+            ]
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "time": true
+            },
+            "indexByName": {
+              "severity": 0
+            }
+          }
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "xField": "severity",
+        "colorByField": "severity",
+        "showValue": "always",
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        },
+        "barRadius": 0.12,
+        "groupWidth": 0.76,
+        "barWidth": 0.9
+      }
+    },
+    {
+      "id": 4,
+      "title": "대상별 탐지 건수",
+      "type": "table",
+      "gridPos": {
+        "x": 14,
+        "y": 4,
+        "w": 10,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "P8E80F9AEF21F6940"
+      },
+      "description": "센서 app 라벨 대신 실제 탐지 대상 Namespace/컨테이너별 집계. 비어 있거나 <NA>이면 미식별 버킷에 포함한다.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "P8E80F9AEF21F6940"
+          },
+          "editorMode": "code",
+          "expr": "sum by (target_namespace, target_container) (count_over_time({namespace=\"falco\",app=\"falco\",container=\"falco\"} | json event_rule=\"rule\", event_priority=\"priority\", target_namespace=\"output_fields[\\\"k8s.ns.name\\\"]\", target_pod=\"output_fields[\\\"k8s.pod.name\\\"]\", target_container=\"output_fields[\\\"container.name\\\"]\" | __error__=\"\" | event_rule!=\"\" | label_format valid_json=`{{if fromJson (__line__)}}yes{{end}}` | valid_json=\"yes\" | label_format severity=`{{if .event_priority}}{{.event_priority}}{{else}}Unclassified{{end}}`, target_namespace=`{{if and .target_namespace (ne .target_namespace \"<NA>\")}}{{.target_namespace}}{{else}}미식별{{end}}`, target_pod=`{{if and .target_pod (ne .target_pod \"<NA>\")}}{{.target_pod}}{{else}}미식별{{end}}`, target_container=`{{if and .target_container (ne .target_container \"<NA>\")}}{{.target_container}}{{else}}미식별{{end}}` | severity=~`${severity:regex}` | target_namespace=~`.*${target_namespace:regex}.*` | event_rule=~`.*${rule:regex}.*` | target_pod=~`.*${target_pod:regex}.*` | keep target_namespace, target_container[$__range]))",
+          "queryType": "instant",
+          "legendFormat": "{{severity}}",
+          "maxLines": 200
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "minWidth": 90,
+            "wrapText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_namespace"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Namespace"
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_container"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "컨테이너"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "탐지 건수"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 104
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "keepLabels": [
+              "target_namespace",
+              "target_container"
+            ]
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "time": true
+            },
+            "indexByName": {
+              "target_namespace": 0,
+              "target_container": 1
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "탐지 건수",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "시간대별 탐지 추이",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "P8E80F9AEF21F6940"
+      },
+      "description": "각 $__interval 구간의 수집 이벤트 수. 첫 구간은 조회 시작 전 lookback이 포함될 수 있어 전체 건수 패널과 별도로 해석한다.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "P8E80F9AEF21F6940"
+          },
+          "editorMode": "code",
+          "expr": "sum(count_over_time({namespace=\"falco\",app=\"falco\",container=\"falco\"} | json event_rule=\"rule\", event_priority=\"priority\", target_namespace=\"output_fields[\\\"k8s.ns.name\\\"]\", target_pod=\"output_fields[\\\"k8s.pod.name\\\"]\" | __error__=\"\" | event_rule!=\"\" | label_format valid_json=`{{if fromJson (__line__)}}yes{{end}}` | valid_json=\"yes\" | label_format severity=`{{if .event_priority}}{{.event_priority}}{{else}}Unclassified{{end}}`, target_namespace=`{{if and .target_namespace (ne .target_namespace \"<NA>\")}}{{.target_namespace}}{{else}}미식별{{end}}`, target_pod=`{{if and .target_pod (ne .target_pod \"<NA>\")}}{{.target_pod}}{{else}}미식별{{end}}` | severity=~`${severity:regex}` | target_namespace=~`.*${target_namespace:regex}.*` | event_rule=~`.*${rule:regex}.*` | target_pod=~`.*${target_pod:regex}.*` | keep namespace[$__interval])) or vector(0)",
+          "queryType": "range",
+          "legendFormat": "탐지 이벤트",
+          "maxLines": 200
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "이벤트 없음",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 30,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "최근 이벤트 및 센서 로그",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 13
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "P8E80F9AEF21F6940"
+      },
+      "description": "최근 200줄. 발생 시각은 대시보드 시간대의 월-일 시:분:초.밀리초로 표시하며, 원문 링크는 나노초 단위 시각을 사용한다. 비이벤트와 파싱 실패는 집계에서 제외한다.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "P8E80F9AEF21F6940"
+          },
+          "editorMode": "code",
+          "expr": "{namespace=\"falco\",app=\"falco\",container=\"falco\"} | json event_time=\"time\", event_rule=\"rule\", event_priority=\"priority\", sensor_node=\"hostname\", target_namespace=\"output_fields[\\\"k8s.ns.name\\\"]\", target_pod=\"output_fields[\\\"k8s.pod.name\\\"]\", target_container=\"output_fields[\\\"container.name\\\"]\" | label_format severity=`{{if .event_priority}}{{.event_priority}}{{else}}Unclassified{{end}}`, sensor_node=`{{if and .sensor_node (ne .sensor_node \"<NA>\")}}{{.sensor_node}}{{else}}미식별{{end}}`, target_namespace=`{{if and .target_namespace (ne .target_namespace \"<NA>\")}}{{.target_namespace}}{{else}}미식별{{end}}`, target_pod=`{{if and .target_pod (ne .target_pod \"<NA>\")}}{{.target_pod}}{{else}}미식별{{end}}`, target_container=`{{if and .target_container (ne .target_container \"<NA>\")}}{{.target_container}}{{else}}미식별{{end}}` | label_format event_rule=`{{if or .__error__ (not (fromJson (__line__)))}}[JSON 파싱 실패]{{else if .event_rule}}{{.event_rule}}{{else}}[비이벤트]{{end}}` | severity=~`${severity:regex}` | target_namespace=~`.*${target_namespace:regex}.*` | event_rule=~`.*${rule:regex}.*` | target_pod=~`.*${target_pod:regex}.*`",
+          "queryType": "range",
+          "legendFormat": "{{severity}}",
+          "maxLines": 200
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "minWidth": 80
+          },
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "display_time"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "발생 시각"
+              },
+              {
+                "id": "custom.width",
+                "value": 174
+              },
+              {
+                "id": "unit",
+                "value": "time:MM-DD HH:mm:ss.SSS"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "이 시각의 이벤트 원문",
+                    "url": "/d/peakorder-falco-security?from=${__from}&to=${__to}&${severity:queryparam}&${target_namespace:queryparam}&${rule:queryparam}&${target_pod:queryparam}&var-event_time=${__data.fields[\"event_time\"]}&viewPanel=6",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "severity"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "심각도"
+              },
+              {
+                "id": "custom.width",
+                "value": 112
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Emergency": {
+                        "text": "Emergency",
+                        "color": "dark-red"
+                      },
+                      "Alert": {
+                        "text": "Alert",
+                        "color": "dark-red"
+                      },
+                      "Critical": {
+                        "text": "Critical",
+                        "color": "red"
+                      },
+                      "Error": {
+                        "text": "Error",
+                        "color": "light-red"
+                      },
+                      "Warning": {
+                        "text": "Warning",
+                        "color": "orange"
+                      },
+                      "Notice": {
+                        "text": "Notice",
+                        "color": "yellow"
+                      },
+                      "Informational": {
+                        "text": "Informational",
+                        "color": "blue"
+                      },
+                      "Debug": {
+                        "text": "Debug",
+                        "color": "green"
+                      },
+                      "Unclassified": {
+                        "text": "Unclassified",
+                        "color": "#9099A8"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "event_rule"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "규칙"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 175
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_namespace"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "대상 Namespace"
+              },
+              {
+                "id": "custom.width",
+                "value": 124
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_pod"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "대상 Pod"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 125
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "target_container"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "대상 컨테이너"
+              },
+              {
+                "id": "custom.width",
+                "value": 112
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sensor_node"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "센서 노드"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 125
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "센서 Pod"
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "event_time"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom.viz",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true,
+            "jsonPaths": [
+              {
+                "path": "event_time",
+                "alias": "display_time"
+              },
+              {
+                "path": "severity"
+              },
+              {
+                "path": "event_rule"
+              },
+              {
+                "path": "target_namespace"
+              },
+              {
+                "path": "target_pod"
+              },
+              {
+                "path": "target_container"
+              },
+              {
+                "path": "sensor_node"
+              },
+              {
+                "path": "pod"
+              },
+              {
+                "path": "event_time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "display_time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "발생 시각",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "이벤트 상세 및 원문",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 11
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "P8E80F9AEF21F6940"
+      },
+      "description": "기본 필터에서는 비이벤트·파싱 실패를 포함해 최근 200줄을 그대로 표시한다. 이벤트를 펼쳐 output_fields를 확인한다. 시각 필터를 비우면 전체 범위로 돌아간다.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "P8E80F9AEF21F6940"
+          },
+          "editorMode": "code",
+          "expr": "{namespace=\"falco\",app=\"falco\",container=\"falco\"} | json event_time=\"time\", event_rule=\"rule\", event_priority=\"priority\", sensor_node=\"hostname\", target_namespace=\"output_fields[\\\"k8s.ns.name\\\"]\", target_pod=\"output_fields[\\\"k8s.pod.name\\\"]\", target_container=\"output_fields[\\\"container.name\\\"]\" | label_format severity=`{{if .event_priority}}{{.event_priority}}{{else}}Unclassified{{end}}`, sensor_node=`{{if and .sensor_node (ne .sensor_node \"<NA>\")}}{{.sensor_node}}{{else}}미식별{{end}}`, target_namespace=`{{if and .target_namespace (ne .target_namespace \"<NA>\")}}{{.target_namespace}}{{else}}미식별{{end}}`, target_pod=`{{if and .target_pod (ne .target_pod \"<NA>\")}}{{.target_pod}}{{else}}미식별{{end}}`, target_container=`{{if and .target_container (ne .target_container \"<NA>\")}}{{.target_container}}{{else}}미식별{{end}}` | severity=~`${severity:regex}` | target_namespace=~`.*${target_namespace:regex}.*` | event_rule=~`.*${rule:regex}.*` | target_pod=~`.*${target_pod:regex}.*` | event_time=~`.*${event_time:regex}.*`",
+          "queryType": "range",
+          "legendFormat": "{{severity}}",
+          "maxLines": 200
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "이벤트 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "enableLogDetails": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      }
+    }
+  ],
+  "links": [],
+  "annotations": {
+    "list": []
+  }
+}

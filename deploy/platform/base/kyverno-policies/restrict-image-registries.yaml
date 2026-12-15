@@ -1,6 +1,6 @@
 # 승인된 이미지만 peakorder에서 실행한다(#570).
 # - 팀 GHCR(ghcr.io/ktcloud-cloudnative-2026/team02-5xx/*)
-# - 공통 인프라: RabbitMQ·Redis(매니페스트의 고정 태그 그대로)
+# - 공통 인프라: RabbitMQ(매니페스트의 고정 태그 그대로)
 # - Istio(#510 합의): sidecar proxyv2와 istio-system 구성요소, 1.31.5 고정
 # 태그를 올리거나 새 외부 이미지를 쓰려면 이 목록을 바꾸는 PR을 함께 올린다(필수 리뷰 대상).
 apiVersion: policies.kyverno.io/v1
@@ -35,7 +35,7 @@ spec:
         ['ghcr.io/ktcloud-cloudnative-2026/team02-5xx/']
     - name: allowedImages
       expression: >-
-        ['rabbitmq:4.3.7-management', 'redis:7.4',
+        ['rabbitmq:4.3.7-management',
          'docker.io/istio/proxyv2:1.31.5', 'docker.io/istio/install-cni:1.31.5', 'docker.io/istio/pilot:1.31.5']
     - name: denied
       expression: >-

@@ -204,6 +204,7 @@ Argo CD AppProject:
 - **dev 반영(2026-12-09, #590)**: Argo CD `kyverno-dev`·`kyverno-policies-dev`를 Sync했고, 둘 다 Synced·Healthy다. 정책은 Audit·Warn이라 배포를 막지 않는다.
   - PolicyReport(2026-12-10, `peakorder` Deployment 7·StatefulSet 2 기준): 허용 목록 위반 0, latest 위반 0, 서명 검증 pass 5·fail 2(auth·web-frontend, 2-1 참고).
   - 배포 차단 정책이 있는 환경: Dev·Prod 0 → Dev 1(보고 단계). prod는 아직이다.
+- **admission controller 이중화(#613, Local)**: 1개 → 2개. admission Pod 하나를 지우는 동안 검사 없이 통과한 요청이 60회 중 24회 → 0회가 됐다([kyverno.md](kyverno.md#admission-controller-이중화-613)).
 
 ### 4-3. 사용자 RBAC 역할 Local 검증 (#579)
 
@@ -249,6 +250,18 @@ Argo CD AppProject:
 | prod 플랫폼 복사본 | 2개, 323줄 | 0 (`deploy/platform/base`를 dev·prod가 참조) |
 | JWT issuer·audience를 적는 매니페스트 | 환경마다 5개 파일 | 환경마다 1개 (`deploy/components/jwt-<환경>`) |
 | 렌더 결과 변화 | — | 서비스 5개·플랫폼 2개는 변경 전과 같음. menu·order Deployment는 환경변수 **순서만** 바뀜(값·개수 같음) |
+
+### 5-2. 서비스 Argo CD Application 일원화 후 (#626)
+
+| 항목 | 개선 전 | #626 후 |
+| --- | --- | --- |
+| 서비스 Application 정의 | 파일 14개(dev 7·prod 7), 서비스마다 같은 설정을 반복 | ApplicationSet 템플릿 1개(`deploy/argocd/services/base`) + 환경별 overlay 2개 |
+| dev·prod 차이를 적는 곳 | 파일 14개에 흩어짐 | overlay 2개의 env·project·autoSync 3개 값 |
+| 공통 설정 한 번 바꿀 때 고칠 파일 | 최대 14개 (예: replicas 비교 제외는 dev PR 6개 + prod 1개) | 1개 |
+| 생성되는 Application | — | 이름·spec이 기존 파일과 같음 (Local 검증, [Argo CD README](../../deploy/argocd/README.md#local-검증-2026-12-10-local-kind--argo-cd-v361)) |
+
+- Local kind에서 dev·prod 각각 기존 Application 7개를 ApplicationSet이 넘겨받게 했다. UID·spec·Sync 이력·Pod·재시작 횟수가 모두 그대로였다.
+- dev 등록은 병합 후 한다. prod 등록은 prod 반영 일정에 맞춰 한다. prod까지 등록해야 이 항목의 일원화가 끝난다.
 
 ## 6. 승격 절차
 

@@ -1,6 +1,6 @@
 # platform (공통 인프라)
 
-Redis, RabbitMQ, Gateway, Namespace 등 서비스들이 함께 쓰는 인프라 매니페스트입니다.
+RabbitMQ, Gateway, Namespace 등 서비스들이 함께 쓰는 인프라 매니페스트입니다.
 
 ## 1. Argo CD 설치 (v3.6.1 고정)
 ```bash
@@ -29,9 +29,6 @@ Pod Security Admission(#529): `namespaces.yaml`의 라벨로 namespace별 Pod �
 ## 3. Secret 만들기
 실제 값은 Git에 올리지 않습니다. 팀 비공개 채널에서 받아 입력하세요.
 ```bash
-kubectl create secret generic redis-secret -n peakorder \
-  --from-literal=password='<비밀번호>'
-
 kubectl create secret generic rabbitmq-secret -n peakorder \
   --from-literal=username='<사용자이름>' \
   --from-literal=password='<비밀번호>'
@@ -41,7 +38,6 @@ kubectl create secret generic rabbitmq-secret -n peakorder \
 ```bash
 kubectl apply -f gateway.yaml
 kubectl apply -k dev/rabbitmq      # 내용은 base/rabbitmq (#503)
-kubectl apply -f redis.yaml
 ```
 
 ### NetworkPolicy (`base/network-policies/`) — dev는 직접 적용
@@ -67,7 +63,6 @@ kubectl apply -k dev/network-policies
 | payment-service | 모니터링, order-service |
 | rabbitmq (5672) | order-service, payment-service, cooking-service |
 | rabbitmq (15692) | 모니터링(`monitoring`) |
-| redis | 없음 (사용 서비스가 생기면 추가) |
 
 **한계**
 - `namespaceSelector`로 허용한 namespace(Gateway·모니터링)는 그 안의 모든 Pod를 신뢰합니다. 같은 `app` 라벨을 단 Pod나 허용된 내부 호출자가 침해된 경우의 사칭은 이 정책만으로 막지 못합니다.
@@ -83,7 +78,7 @@ HPA와 `kubectl top`이 쓰는 리소스 사용량 API입니다. 공식 v0.9.1 �
 
 ## 5. 확인
 ```bash
-kubectl get pod -n peakorder   # rabbitmq-0, redis-0 Running
+kubectl get pod -n peakorder   # rabbitmq-0 Running
 kubectl get pvc -n peakorder   # data-*-0 Bound
 kubectl get pod -n argocd      # 전부 Running
 ```

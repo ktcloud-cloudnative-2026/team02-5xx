@@ -1,0 +1,13 @@
+# #510: peakorder로 들어오는 요청의 mTLS 강제 수준(이름 default = ns 전체).
+# base는 PERMISSIVE(평문도 받음) — 편입 중 메시 밖 호출자가 끊기지 않게(EG 메시 밖 + STRICT = 503, 실습).
+# STRICT 전환은 전 서비스·EG 편입 후 환경 진입점(platform/<환경>/mesh-policies) patch로만 한다.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default            # 이름 default = 네임스페이스 전체 적용
+  namespace: peakorder
+  labels:
+    team: team02
+spec:
+  mtls:
+    mode: PERMISSIVE
