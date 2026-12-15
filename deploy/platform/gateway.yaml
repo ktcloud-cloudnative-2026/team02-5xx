@@ -38,12 +38,17 @@ metadata:
   labels:
     team: team02
 spec:
+  routingType: Service                      # #679: Service IP로 보내 sidecar가 서비스 단위로 mTLS
   provider:
     type: Kubernetes
     kubernetes:
       envoyDeployment:
         replicas: 2
         pod:
+          labels:
+            sidecar.istio.io/inject: "true" # #679: Pod 라벨 주입(앱과 같은 방식)
+          annotations:
+            traffic.sidecar.istio.io/includeInboundPorts: ""   # #679: 외부->envoy 수신은 가로채지 않음
           topologySpreadConstraints:
             - maxSkew: 1
               topologyKey: kubernetes.io/hostname
