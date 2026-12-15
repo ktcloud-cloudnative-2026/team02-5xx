@@ -108,9 +108,9 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 
 | 정책 | 조건 | 상태 |
 | --- | --- | --- |
-| 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 | dev 0건(Deployment 7·Pod 15·StatefulSet 1 모두 pass). prod는 Kyverno 반영 전 |
+| 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 | dev 0건(12-15 #618 Sync 후 PolicyReport 67건 모두 pass). prod는 Kyverno 반영 전 |
 | 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후, 팀 GHCR 이미지를 쓰는 Deployment 7개 각각의 `verify-image-signatures` 결과가 pass인지 확인. pass 건수 합계로 판단하지 않는다 | dev 7개 각각 pass. prod 이미지 7개는 #543 이전이라 Local 시험에서 모두 거부 |
-| 공통 | admission controller 2개와 PDB(#613) | values 반영(#618). dev는 Sync 전(admission 1개) |
+| 공통 | admission controller 2개와 PDB(#613) | values 반영(#618). dev는 12-15 Sync 완료(admission 2개, PDB). 노드 분리 보장은 이 PR의 anti-affinity로 들어간다 |
 
 그래서 Local·dev는 Deny로 바꾸고, prod는 `deploy/platform/prod/kyverno-policies` overlay에서 `[Audit, Warn]`으로 되돌려 둔다(임시 예외). 서명 이미지로 승격하고 prod PolicyReport 위반 0건을 확인한 PR에서 이 patch를 지운다.
 
@@ -176,11 +176,21 @@ dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618
 - 같은 상황에서 admission 1개와 Fail이었다면 백엔드 새 Pod 생성이 거부돼 복구가 늦어진다. 그래서 Fail은 admission 2개를 서로 다른 노드에 둔 뒤에 켠다(dev 반영 순서 1 → 2).
 - kubelet만 멈추면 w1의 컨테이너는 계속 실행돼 NotReady 전까지 요청에 응답한다. VM 전원이 꺼져 멈춘 Pod로 간 요청이 시간 초과까지 기다리는 경우는 이 시험으로 확인되지 않았다.
 
+### #618 dev Sync (2026-12-15)
+
+이 PR보다 먼저 main의 #618(admission 2개, PDB, 자원 재설정)을 dev에 Sync했다. 정책은 Audit·Warn, 실패 정책은 Ignore 그대로다.
+
+- 14:29:11~14:30:42(KST). Argo CD `kyverno-dev` Synced/Healthy.
+- admission 2개 Running. w1·w2에 하나씩 있지만 ScheduleAnyway라 우연히 나뉜 것이다.
+- PDB 최소 1개(허용 중단 1). 요청량은 admission 192Mi, background·cleanup·reports 128Mi다.
+- `peakorder` Pod 재시작 없음. PolicyReport 67건 모두 pass, 위반 0건.
+- worker 메모리 요청: w1 6,392Mi, w2 3,738Mi(합계 10,130Mi, 예상과 같음).
+
 ### dev 반영 순서 (병합 후)
 
 dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 확인을 받는다. 두 Application 모두 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
 
-1. `kyverno-dev` Sync 전에 `kubectl describe node`의 Allocated resources로 두 worker의 메모리 요청을 본다. 지금 admission이 없는 worker에 192Mi 이상 여유가 있어야 두 번째 admission이 뜬다(12-15: w1 3,826Mi / 7,774Mi). Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Fail인지 확인한다. admission이 Pending이면 정책 Sync(2단계)로 넘어가지 않는다.
+1. `kyverno-dev` Sync. admission 개수와 요청량은 #618 Sync(위)에서 이미 바뀌었다. 이번 Sync는 배치 규칙(anti-affinity)과 실패 정책(Fail)만 바꾸고, admission은 한 번에 1개씩 교체된다. Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Fail인지 확인한다. admission이 Pending이면 정책 Sync(2단계)로 넘어가지 않는다.
 
    ```sh
    kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide
