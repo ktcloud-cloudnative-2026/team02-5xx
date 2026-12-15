@@ -94,7 +94,7 @@ falcoctl:
       follow:
         refs: []
 
-# render.ps1 injects rules/peakorder-rules.yaml via --set-file (single source).
+# render.ps1 injects both rule files via --set-file.
 customRules: {}
 falcosidekick:
   enabled: false
@@ -132,6 +132,7 @@ falco:
   # Stable 규칙은 Worker 전체에 유지하고 별도 peakorder 범위 규칙을 뒤에 로드한다.
   rules_files:
     - /etc/falco/falco_rules.yaml
+    - /etc/falco/rules.d/stable-output-overrides.yaml
     - /etc/falco/rules.d/peakorder-rules.yaml
 
 # 차트 기본 자원값. 실측한 최소/권장값이 아니며 설치 후 재평가한다.
