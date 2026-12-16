@@ -15,8 +15,8 @@
 
 | # | 항목 | dev | prod | 분류 | 제안 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | HPA (백엔드 6개) | 있음, 1~3개 | 없음. metrics-server는 Git에만 있고 prod에 미설치(#511, 12-14 `kubectl top` 불가) | 구성 차이 | prod에도 HPA. 최대 개수만 환경별로 허용. **선행 조건: 아래 DB 연결 수**. 메시 편입(#643·#648)이 dev HPA를 앱 컨테이너 기준(`ContainerResource`)으로 바꾸므로, prod에 HPA와 메시를 넣을 때 이 기준도 함께 맞춘다 |
-| 2 | 이중화 (#642, 열림) | 2개 | 1개(HPA가 없어 기본값) | 구성 차이(예정) | prod도 2개. prod 반영 일정에. **선행 조건: 아래 DB 연결 수** |
+| 1 | HPA (백엔드 6개) | 있음, 2~3개(#642 이후 최소 2) | 없음. metrics-server는 Git에만 있고 prod에 미설치(#511, 12-14 `kubectl top` 불가) | 구성 차이 | prod에도 HPA. 최대 개수만 환경별로 허용. **선행 조건: 아래 DB 연결 수**. 메시 편입(#643·#648)이 dev HPA를 앱 컨테이너 기준(`ContainerResource`)으로 바꾸므로, prod에 HPA와 메시를 넣을 때 이 기준도 함께 맞춘다 |
+| 2 | 이중화 (#642, 병합) | 2개(HPA 최소 2) | 1개(HPA가 없어 기본값) | 구성 차이(예정) | prod도 2개. prod 반영 일정에. **선행 조건: 아래 DB 연결 수** |
 | 3 | 분산 추적 전송 설정 | 켬 | 없음 | 구성 차이 | prod 추적 반영 때 함께 |
 | 4 | Istio·메시 정책 | 있음 | 없음 | prod 대기 | prod 반영 일정 |
 | 5 | 모니터링·로깅·추적 Argo 앱 | 있음 | 없음 | prod 대기 | prod 반영 일정 |
@@ -29,14 +29,37 @@
 
 플랫폼 매니페스트(kyverno-policies·metrics-server·network-policies·rabbitmq·rbac)는 dev·prod 렌더 차이 0줄이다.
 
-**prod HPA·이중화의 선행 조건 — DB 연결 수(kiwoom2002 리뷰)**: dev·prod가 PostgreSQL 1대를 같이 쓴다(`max_connections` 150, 일반 연결 147, Pod당 최대 4개). prod에도 HPA(1~3)를 넣으면 백엔드 6개 × 3 × 4 × 2환경 = 144개로 한도에 닿고, 배포 중(새 Pod와 이전 Pod가 함께 있을 때)에는 넘는다. prod HPA·이중화 전에 연결 수 한도·Pod당 연결 수를 먼저 정한다.
+**prod HPA·이중화의 선행 조건 — DB 연결 수(kiwoom2002 리뷰)**: dev·prod가 PostgreSQL 1대를 같이 쓴다(`max_connections` 150, 일반 연결 147, Pod당 최대 4개). prod에도 HPA(최대 3)를 넣으면 백엔드 6개 × 3 × 4 × 2환경 = 144개로 한도에 닿고, 배포 중(새 Pod와 이전 Pod가 함께 있을 때)에는 넘는다. prod HPA·이중화 전에 연결 수 한도·Pod당 연결 수를 먼저 정한다.
+
+**12-16 확인(읽기 전용)**: 연결 풀은 백엔드 6개 모두 dev·prod 같은 값이다(최대 4, 최소 유휴 1, 렌더 확인). 서비스 Deployment는 배포 전략을 따로 두지 않아 배포 중 서비스마다 Pod가 1개 더 생긴다(기본 maxSurge 25%, 올림). dev Prometheus의 Hikari 지표로 실제 연결을 봤다.
+
+| 항목 | 값 |
+| --- | --- |
+| dev 지금 연결 수 (Pod 12개) | 13 |
+| dev 최근 7일 최대 (5분 간격) | 43 |
+| dev 최근 7일 사용 중 연결 최대 | 1 |
+
+| 경우 | dev + prod 최대 연결 | 한도 147 |
+| --- | --- | --- |
+| 지금 (dev HPA 2~3개, prod 1개) | 72 + 24 = 96 | 여유 |
+| prod도 HPA, 평상시 (Pod 2개씩) | 48 + 48 = 96 | 여유 |
+| 두 환경 모두 HPA 최대 (Pod 3개씩) | 72 + 72 = 144 | 한도에 닿음 |
+| 위 상태에서 두 환경이 함께 배포 중 (서비스마다 +1) | 96 + 96 = 192 | 넘음 |
+
+prod HPA·이중화 전에 아래 중 하나를 정한다(kiwoom2002, DB 담당과 협의).
+
+- prod HPA 최대를 2로 둔다: 이중화는 dev와 같고, 두 환경 최대 72 + 48 = 120(배포 중 168, 함께 배포할 때만 넘음).
+- Pod당 연결 최대를 4에서 3으로 줄인다(dev·prod 공통): 두 환경 최대 108, 함께 배포 중 144. 사용 중 연결이 최대 1이라 영향은 작을 것으로 보지만, prod 부하에서는 재지 않았다.
+- DB `max_connections`를 올린다: DB 메모리와 함께 DB 담당이 정한다.
+
+확인하지 못한 것: DB 서버의 실제 `max_connections`와 지금 전체 연결 수(DB 접속 정보가 필요해 조회하지 않음, 150은 menu README(#416)·kiwoom2002 리뷰 기록). Flyway·관리 접속처럼 Hikari 밖의 연결. prod 서비스의 실제 연결 수(prod에는 Prometheus가 없다).
 
 ## 3. 노드 용량과 dev 실측 (잠정)
 
 | | worker 2대 각각 | 비고 |
 | --- | --- | --- |
 | dev | 4 vCPU, 할당 가능 메모리 약 7,774Mi | 2026-12-15 조회 |
-| prod | 4 vCPU, 할당 가능 메모리 약 15.45GiB | 2026-11-26 사전 점검 기록. prod는 이번에 조회하지 않음 |
+| prod | 4 vCPU, 할당 가능 메모리 약 15,826Mi | 2026-12-16 조회(읽기 전용). 11-26 사전 점검 기록은 약 15.45GiB |
 
 dev 실측(2026-12-15, 이중화·메시 반영 전, Kyverno는 #618 반영 전):
 
@@ -59,6 +82,25 @@ dev 실측(2026-12-15, 이중화·메시 반영 전, Kyverno는 #618 반영 전)
 - CPU도 빠듯하다. #618·이중화·메시·Envoy Proxy(#650)를 더하면 worker 1대 장애 시 CPU requests가 약 3.8코어/4코어, HPA 최대면 4코어를 넘는다(kiwoom2002 계산). prod worker도 4 vCPU라 CPU는 prod도 같은 제약이 있다.
 - prod가 worker 1대로 버틸 수 있는지는 **메모리** requests 기준의 어림값으로만 가능해 보인다. DaemonSet 중복, control plane 배치, CPU·Pod 수, affinity·taint, 스토리지 제약을 반영하지 않았다. **prod 노드별 스케줄링과 부하 검증을 완료 조건으로 둔다.**
 
+**prod 용량 확인(2026-12-16, 읽기 전용 `kubectl describe nodes`)**
+
+| | t2-prod-w1 | t2-prod-w2 |
+| --- | --- | --- |
+| 할당 가능 | 4 vCPU, 15,826Mi | 4 vCPU, 15,826Mi |
+| 지금 requests (CPU / 메모리) | 535m / 1,984Mi | 400m / 1,408Mi |
+
+- prod에는 아직 메시·모니터링·Kyverno·이중화가 없어 거의 비어 있다(`peakorder` Pod 8개). metrics-server가 없어 실사용은 보지 못했다.
+- 같은 날(12-16 오후) dev worker 2대 requests 합계는 CPU 3,360m, 메모리 10,258Mi다(이중화·메시·모니터링·Kyverno 포함). dev 구성을 prod에 그대로 올리면 prod requests도 이와 비슷하다고 보고 계산했다.
+
+| 상황 | CPU requests | 메모리 requests |
+| --- | --- | --- |
+| prod worker 2대 | 3.4 / 8코어 (42%) | 10,258 / 31,652Mi (32%) |
+| prod worker 1대 장애 | 3.4 / 4코어 (84%) | 10,258 / 15,826Mi (65%) |
+
+- 메모리는 prod worker 1대만 남아도 들어간다. dev의 메모리 부족(위 판단)은 prod에는 없다.
+- CPU는 worker 1대 장애에 HPA 최대가 겹치면 4코어를 넘을 수 있다. dev와 같은 제약이다.
+- 그래서 prod 용량은 dev 구성을 맞추는 데 걸림돌이 아니다. 남은 선행 조건은 2절의 DB 연결 수다. 위 계산은 requests 합계 기준이라, prod 노드별 스케줄링과 부하 검증은 그대로 완료 조건이다.
+
 ## 4. dev 자원 방안 (비교, 잠정)
 
 requests를 낮추는 것은 노드에 미리 잡아 두는 양만 줄이고 실제 사용량은 줄이지 않는다. 부하 중 메모리가 모자라면 requests보다 많이 쓰는 Pod부터 쫓겨난다(eviction). 그래서 아래 방안을 dev 부하 중 실측 후 비교한다.
@@ -75,7 +117,7 @@ requests를 낮추는 것은 노드에 미리 잡아 두는 양만 줄이고 실
 ## 5. 팀장 확인이 필요한 것 (제안 상태)
 
 1. 1번 원칙(같아야 하는 것 / 달라도 되는 것)이 맞는지
-2. 이중화(#642): prod도 2개로 맞추는 것(prod 반영 일정에). 그 전에 공유 PostgreSQL 연결 수 한도를 정하는 것
+2. 이중화(#642): prod도 2개로 맞추는 것(prod 반영 일정에). 그 전에 공유 PostgreSQL 연결 수 한도를 정하는 것(선택지는 2절 "12-16 확인")
 3. dev 자원 방안: A(requests 조정)·B(부가 구성 축소)·C(VM 증설) 중 무엇을 비교·선택할지. 실측으로는 A만으로 부족하다
 4. 이중화(#642)·메시(#648) dev 반영과 자원 방안의 순서. 그대로 올리면 worker 1대 장애 시험에서 일부 Pod가 Pending·eviction될 수 있다
 
