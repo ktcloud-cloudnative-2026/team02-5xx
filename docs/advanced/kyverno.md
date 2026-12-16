@@ -231,8 +231,6 @@ required anti-affinity는 이미 떠 있는 admission에도 걸려 있다. 그�
 
 | 상황 | 1단계(Ignore) | 2단계(Fail) |
 | --- | --- | --- |
-| 상황 | 1단계(Ignore) | 2단계(Fail) |
-| --- | --- | --- |
 | Kyverno는 응답하는데 정책이 잘못 거부 | A. admission을 0개로 줄인다. 정상 종료하면서 webhook 설정을 지워 검사 없이 통과한다(Local 확인) | A와 같다 |
 | Kyverno가 응답하지 못함(Pod 멈춤·노드 장애) | 해제할 필요가 없다. 제한 시간 뒤 검사 없이 통과한다(배포가 늦어질 뿐 막히지 않는다) | B. 0개로 줄인 뒤 webhook 설정을 직접 지운다. 0개로 줄이기만 하면 Pod가 정상 종료하지 못해 webhook 설정이 남고 계속 거부된다(Local 확인) |
 
@@ -255,12 +253,30 @@ Local 시험(2026-12-15, kind worker 2대): 실패 정책을 Fail로 바꾸고 a
 | B. webhook 설정 삭제 | 바로 검사 없이 통과 |
 | 복구: worker 재개, admission 2개 | 약 40초 뒤 webhook 설정(Fail) 다시 생성, 정책으로 거부(5~7초), 정책 READY |
 
+복구 확인 보강(2026-12-16, 리뷰 반영): 12-15 시험은 validating 설정과 거부만 봤다. 그래서 B와 복구를 Local main 설정(Ignore)에서 다시 해, 나머지 확인 항목을 봤다. 시험용 Deny 정책과 namespace는 끝난 뒤 지웠다.
+
+| 단계 | 결과 |
+| --- | --- |
+| 시작 | 서명 이미지 통과, 서명 없는 이미지 정책으로 거부 |
+| B. 0개로 줄이고 webhook 설정 2개 삭제 | 서명 없는 이미지도 검사 없이 통과 |
+| 복구: admission 2개 | 39초 뒤 validating(Ignore)·mutating 설정 모두 다시 생성(mutating은 webhook 목록 없음, 삭제 전과 같음). 서명 이미지 통과, 서명 없는 이미지 거부, 정책 READY |
+
 - Argo CD는 수동 Sync라 줄인 개수를 되돌리지 않는다. 해제 동안은 승인되지 않은 이미지도 배포된다. 해제한 사람이 팀에 알린다.
 - 복구: 원인을 해결한 뒤 `kyverno-<환경>` Sync로 admission을 2개로 되돌리고, 아래가 모두 맞으면 정상으로 본다.
   1. admission 2개가 서로 다른 worker에서 Running(`kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide`)
-  2. webhook 설정이 다시 생기고 실패 정책이 예상과 같다(dev 반영 순서 1의 `validatingwebhookconfigurations` 명령)
+  2. 지운 webhook 설정 2개가 모두 다시 생기고, validating의 실패 정책이 예상과 같다(1단계 Ignore, 2단계 Fail). mutating 설정은 지금 mutating 정책이 없어 webhook 목록이 비어 있는 것이 정상이다.
   3. 정책 3개 READY(`kubectl get vpol,ivpol`)
   4. 거부 확인 명령(dev 반영 순서 3)이 `restrict-image-registries`로 거부된다
+  5. 지금 쓰는 서명 이미지는 통과한다(잘못 막지 않는다)
+
+  ```sh
+  kubectl get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}={.failurePolicy}{"\n"}{end}'
+  kubectl get mutatingwebhookconfigurations kyverno-resource-mutating-webhook-cfg
+  # 5. auth-service가 쓰는 이미지로 dry-run. "created (server dry run)"이면 통과다.
+  IMG=$(kubectl -n peakorder get deploy auth-service -o jsonpath='{.spec.template.spec.containers[0].image}')
+  kubectl -n peakorder run kyverno-allow-check --image="$IMG" --dry-run=server \
+    --overrides="{\"spec\":{\"securityContext\":{\"runAsNonRoot\":true,\"seccompProfile\":{\"type\":\"RuntimeDefault\"}},\"containers\":[{\"name\":\"kyverno-allow-check\",\"image\":\"$IMG\",\"securityContext\":{\"allowPrivilegeEscalation\":false,\"capabilities\":{\"drop\":[\"ALL\"]}}}]}}"
+  ```
 - 이 조작(`kyverno` namespace의 Deployment 변경, webhook 설정 삭제)을 할 수 있는 사람이 곧 우회할 수 있는 사람이다. 사람별 클러스터 계정과 함께 정한다.
 
 ### 남은 확인
