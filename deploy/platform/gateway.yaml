@@ -51,5 +51,7 @@ spec:
               labelSelector:
                 matchLabels:
                   gateway.envoyproxy.io/owning-gateway-name: peakorder-gateway
+              matchLabelKeys:
+                - pod-template-hash
       envoyPDB:
         minAvailable: 1
