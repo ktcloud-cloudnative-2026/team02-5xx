@@ -201,9 +201,13 @@ dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618
 
 dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 확인을 받는다. 두 Application 모두 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
 
-1. `kyverno-dev` Sync. admission 개수와 요청량은 #618 Sync(위)에서 이미 바뀌었다. 이번 Sync는 배치 규칙(anti-affinity)과 교체 방식만 바꾸고, admission은 한 번에 1개씩 교체된다. 실패 정책은 Ignore 그대로다. Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Ignore인지 확인한다. 새 admission이 5분 넘게 Pending이면 다음 단계로 넘어가지 않고 원인을 본다. 그동안에도 남은 admission 1개가 검사하고, Ignore라 배포는 막히지 않는다.
+1. `kyverno-dev` Sync. Sync 전에 worker별 메모리 requests와 Pending Pod가 없는지 보고 기록한다. VM을 다시 켜면 Pod가 다시 배치돼 노드별 값이 바뀐다(12-16 09:02 재시작 뒤 w1 4,536Mi, w2 5,722Mi로 12-15 값과 다름). 교체 때 새 admission(192Mi)은 기존 admission이 빠진 노드에 들어간다. admission 개수와 요청량은 #618 Sync(위)에서 이미 바뀌었다. 이번 Sync는 배치 규칙(anti-affinity)과 교체 방식만 바꾸고, admission은 한 번에 1개씩 교체된다. 실패 정책은 Ignore 그대로다. Sync한 뒤에는 admission 2개가 서로 다른 worker에서 Running인지, webhook 실패 정책이 Ignore인지 확인한다. 새 admission이 5분 넘게 Pending이면 다음 단계로 넘어가지 않고 원인을 본다. 그동안에도 남은 admission 1개가 검사하고, Ignore라 배포는 막히지 않는다.
 
    ```sh
+   # Sync 전
+   kubectl describe node t2-dev-w1 t2-dev-w2 | grep -E "^Name:|^  memory"
+   kubectl get pods -A --field-selector=status.phase=Pending
+   # Sync 후
    kubectl -n kyverno get pods -l app.kubernetes.io/component=admission-controller -o wide
    kubectl get validatingwebhookconfigurations kyverno-resource-validating-webhook-cfg -o jsonpath='{range .webhooks[*]}{.name}={.failurePolicy}{"\n"}{end}'
    ```
