@@ -1,0 +1,40 @@
+kind: CronJob
+schedule: "*/2 * * * *"
+
+image:
+  tag: "v0.37.0"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+deschedulerPolicy:
+  maxNoOfPodsToEvictPerNamespace: 1
+  maxNoOfPodsToEvictTotal: 1
+  profiles:
+    - name: peakorder-spread
+      pluginConfig:
+        - name: DefaultEvictor
+          args:
+            nodeFit: true
+            podProtections:
+              defaultDisabled:
+                - "PodsWithLocalStorage"
+              extraEnabled:
+                - "PodsWithPVC"
+        - name: RemovePodsViolatingTopologySpreadConstraint
+          args:
+            namespaces:
+              include:
+                - "peakorder"
+            constraints:
+              - DoNotSchedule
+              - ScheduleAnyway
+      plugins:
+        balance:
+          enabled:
+            - RemovePodsViolatingTopologySpreadConstraint
