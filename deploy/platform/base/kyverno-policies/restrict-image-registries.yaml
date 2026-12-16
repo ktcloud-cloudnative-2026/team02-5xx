@@ -8,7 +8,7 @@ kind: ValidatingPolicy
 metadata:
   name: restrict-image-registries
 spec:
-  validationActions: [Audit, Warn]
+  validationActions: [Deny]
   evaluation:
     background:
       enabled: true

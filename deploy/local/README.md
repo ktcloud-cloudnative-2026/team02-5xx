@@ -1077,7 +1077,7 @@ kubectl --context kind-peakorder-local auth can-i delete pods -n peakorder --as=
 
 ## 배포 정책 구성 — Kyverno (선택)
 
-이미지 허용 목록·`latest` 금지·팀 GHCR 서명 검증 정책을 Local에서 검증한다(#570). Dev와 같은 공통 values(`deploy/platform/kyverno/values.yaml`)와 정책 base(`deploy/platform/base/kyverno-policies`)를 쓴다. 정책은 모두 Audit·Warn(보고만)이며, Kyverno가 멈춰도 배포는 막히지 않는다. 운영·전환 조건은 [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md)를 참고한다.
+이미지 허용 목록·`latest` 금지·팀 GHCR 서명 검증 정책을 Local에서 검증한다(#570). Dev와 같은 공통 values(`deploy/platform/kyverno/values.yaml`)와 정책 base(`deploy/platform/base/kyverno-policies`)를 쓴다. 정책은 Dev와 같이 Deny라 위반 이미지는 배포가 거부된다. webhook 실패 정책은 아직 Ignore라, Kyverno가 응답하지 못하면 검사 없이 통과한다(Fail은 2단계 PR). admission controller 2개를 서로 다른 worker에 띄우므로 worker 2대가 필요하다(팀 `kind-config.yaml` 기준). 운영·전환 내용은 [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md)를 참고한다.
 
 ```sh
 helm repo add kyverno https://kyverno.github.io/kyverno/
@@ -1088,13 +1088,13 @@ kubectl --context kind-peakorder-local apply -k deploy/platform/local/kyverno-po
 kubectl --context kind-peakorder-local get validatingpolicies,imagevalidatingpolicies
 ```
 
-정책 3개가 READY=true인지 확인한다. 위반 리소스를 적용하면 `Warning: Policy ... failed`가 출력되고, 결과는 PolicyReport에 쌓인다.
+정책 3개가 READY=true인지 확인한다. 위반 리소스를 적용하면 `admission webhook ... denied the request: Policy ... failed`로 거부된다. 이미 실행 중인 리소스의 결과는 PolicyReport에 쌓인다.
 
 ```sh
 kubectl --context kind-peakorder-local -n peakorder get policyreports -o custom-columns='KIND:.scope.kind,NAME:.scope.name,PASS:.summary.pass,FAIL:.summary.fail'
 ```
 
-#543 이전에 게시된 팀 이미지는 서명이 없어 `verify-image-signatures`만 FAIL로 보고된다. 서명 정책은 팀 GHCR 이미지가 있는 Pod만 평가하므로 RabbitMQ와 직접 빌드 이미지(`peakorder/<서비스>`)는 결과에 나오지 않는다. Local overlay는 직접 빌드 이미지를 허용 목록에 추가한다.
+#543 이전에 게시된 팀 이미지는 서명이 없어 거부된다. Local 이미지 태그를 최신 main 기준([기존 Local 환경 업데이트](#기존-local-환경-업데이트-638))으로 맞춘 뒤 설치한다. 서명 정책은 팀 GHCR 이미지가 있는 Pod만 평가하므로 RabbitMQ와 직접 빌드 이미지(`peakorder/<서비스>`)는 결과에 나오지 않는다. Local overlay는 직접 빌드 이미지를 허용 목록에 추가한다.
 
 정책을 바꾼 뒤에는 이전 결과가 PolicyReport에 남을 수 있다. 판정이 의심되면 해당 리소스의 PolicyReport를 지우고 리소스를 다시 적용해 새로 생성한다.
 

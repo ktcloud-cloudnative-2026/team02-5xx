@@ -1,12 +1,12 @@
 # 팀 GHCR 이미지는 main CI(pr-ci.yml)가 cosign keyless로 서명한 것이어야 한다(#543, #570).
-# - #543 이전에 게시된 이미지는 서명이 없으므로 Audit으로 현황만 본다. 서명된 이미지로 교체한 뒤 Deny로 바꾼다.
+# - #543 이전에 게시된 이미지는 서명이 없어 거부된다. prod는 서명 이미지로 승격하기 전까지 Audit·Warn이다(prod overlay).
 # - digest 변환(mutateDigest)은 끈다. Argo CD가 관리하는 Deployment와 실제 Pod 사이 차이를 만들지 않기 위해서다.
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
 metadata:
   name: verify-image-signatures
 spec:
-  validationActions: [Audit, Warn]
+  validationActions: [Deny]
   webhookConfiguration:
     timeoutSeconds: 15
   evaluation:
