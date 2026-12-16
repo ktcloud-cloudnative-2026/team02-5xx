@@ -110,7 +110,7 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 | --- | --- | --- |
 | 레지스트리·latest | Dev·Prod PolicyReport 위반 0건 | dev 0건(12-15 #618 Sync 후 PolicyReport 67건 모두 pass). prod는 Kyverno 반영 전 |
 | 서명 검증 | 서비스 7개 모두 #543 이후 서명 이미지로 교체(dev 태그 PR, prod는 #553 승격 PR) 후, 팀 GHCR 이미지를 쓰는 Deployment 7개 각각의 `verify-image-signatures` 결과가 pass인지 확인. pass 건수 합계로 판단하지 않는다 | dev 7개 각각 pass. prod 이미지 7개는 #543 이전이라 Local 시험에서 모두 거부 |
-| 공통 | admission controller 2개와 PDB(#613) | values 반영(#618). dev는 12-15 Sync 완료(admission 2개, PDB). 노드 분리 보장은 이 PR의 anti-affinity로 들어간다 |
+| 공통 | admission controller 2개와 PDB(#613) | values 반영(#618). dev는 12-15 Sync 완료(admission 2개, PDB). 노드 분리(required anti-affinity)는 #688로 12-16 dev 반영 |
 
 그래서 Local·dev는 Deny로 바꾸고, prod는 `deploy/platform/prod/kyverno-policies` overlay에서 `[Audit, Warn]`으로 되돌려 둔다(임시 예외). 서명 이미지로 승격하고 prod PolicyReport 위반 0건을 확인한 PR에서 이 patch를 지운다.
 
@@ -118,7 +118,7 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 
 | 항목 | 결정 | 이유 |
 | --- | --- | --- |
-| webhook 실패 정책 | Fail(`forceFailurePolicyIgnore` 끔). 이 PR이 아니라 2단계 PR에서 켠다 | Ignore면 Kyverno가 응답하지 못하는 동안 서명 없는 이미지도 검사 없이 통과한다 |
+| webhook 실패 정책 | Fail(`forceFailurePolicyIgnore` 끔). 1단계(#688)가 아니라 2단계 PR에서 켠다 | Ignore면 Kyverno가 응답하지 못하는 동안 서명 없는 이미지도 검사 없이 통과한다 |
 | admission 배치 | 서로 다른 노드 강제(required anti-affinity), 롤아웃 1개씩(maxSurge 0, maxUnavailable 1) | 노드 분산을 선호만 하면(ScheduleAnyway) 노드 장애 뒤 2개가 한 노드에 모이고, 그 노드가 다시 멈추면 약 6분 동안 검사가 멈춘다 |
 
 - Fail은 공통 values라 prod에도 적용된다. prod 정책이 Audit·Warn이어도 Kyverno가 응답하지 못하면 peakorder Pod 생성이 거부된다. prod에 반영하기 전에 따로 확인한다.
@@ -127,12 +127,12 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 
 | 단계 | 바꾸는 것 | 실패 정책 |
 | --- | --- | --- |
-| 1단계(이 PR) | 정책 Deny, admission 노드 분리(required anti-affinity), 1개씩 교체 | Ignore 그대로 |
+| 1단계(#688, 12-16 dev 반영) | 정책 Deny, admission 노드 분리(required anti-affinity), 1개씩 교체 | Ignore 그대로 |
 | 2단계(다음 PR) | 실패 정책 Fail | Fail |
 
 - 한 번의 `kyverno-dev` Sync로 둘을 같이 바꾸면, admission이 서로 다른 노드에 있는지 확인하기 전에 Fail이 켜진다. 노드 장애 시험(아래)에서 보듯 admission이 한 노드에 모인 채 Fail이면 복구 배포가 막힌다.
 - 나누면 문제가 생겼을 때 배치 때문인지 Fail 때문인지 구분할 수 있고, 되돌릴 때도 Fail을 먼저 끈 뒤 배치를 되돌리면 된다.
-- Fail일 때 Kyverno가 응답하지 못하는 경우의 비상 해제는 이 PR에서 Local로 시험해 정했다(아래 "비상 해제"). 2단계 PR에서는 dev 중단·복구 조건만 정한다.
+- Fail일 때 Kyverno가 응답하지 못하는 경우의 비상 해제는 1단계(#688)에서 Local로 시험해 정했다(아래 "비상 해제"). 2단계 PR에서는 dev 중단·복구 조건만 정한다.
 - worker가 2대라, 노드 1대를 비우거나(drain) 장애가 난 동안 admission은 1개다. PDB `minAvailable: 1`과 맞는다. 대체 Pod는 노드가 돌아올 때까지 Pending이다.
 - 정책 대상은 `peakorder` namespace뿐이다. kube-system·kyverno·monitoring 등은 Kyverno 상태와 관계없이 막히지 않는다.
 
@@ -189,7 +189,7 @@ dev worker w1의 kubelet을 멈췄다(VM은 켜 둠). 이때 dev Kyverno는 #618
 
 ### #618 dev Sync (2026-12-15)
 
-이 PR보다 먼저 main의 #618(admission 2개, PDB, 자원 재설정)을 dev에 Sync했다. 정책은 Audit·Warn, 실패 정책은 Ignore 그대로다.
+#688보다 먼저 main의 #618(admission 2개, PDB, 자원 재설정)을 dev에 Sync했다. 정책은 Audit·Warn, 실패 정책은 Ignore 그대로다.
 
 - 14:29:11~14:30:42(KST). Argo CD `kyverno-dev` Synced/Healthy.
 - admission 2개 Running. w1·w2에 하나씩 있지만 ScheduleAnyway라 우연히 나뉜 것이다.
@@ -223,9 +223,24 @@ dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 �
 4. 다음 dev 태그 갱신 배포가 정상인지, HPA 확장 때 새 Pod 생성 시간이 늘었는지 확인한다.
 5. 1~4가 정상이고 admission이 서로 다른 노드에 있으면, 2단계 PR(Fail)을 올린다.
 
+### dev 반영 결과 (2026-12-16)
+
+#688 병합(main `db86c40`) 후 팀에 공지하고 위 순서 1~3을 했다. 서비스 Pod에는 변화가 없었다.
+
+| 단계 | 결과 |
+| --- | --- |
+| Sync 전 | worker 메모리 requests w1 4,536Mi, w2 5,722Mi. Pending Pod 0개. admission w1·w2에 1개씩. PolicyReport 67건 모두 pass |
+| 1. `kyverno-dev` Sync (12:20:22~12:21:38) | OutOfSync는 admission Deployment 하나였다. w2 → w1 순서로 1개씩 교체됐고, 교체 중에도 admission 1개 이상이 Ready였다. 끝난 뒤 w1·w2에 1개씩 Running, anti-affinity(`kubernetes.io/hostname`)·maxSurge 0·maxUnavailable 1 적용, PDB 허용 중단 1, webhook 실패 정책 Ignore |
+| 2. `kyverno-policies-dev` Sync (12:23:41~12:23:47) | 정책 3개 `[Deny]`, READY |
+| 3. 확인(`--dry-run=server`, Pod를 만들지 않음) | `nginx:1.27`은 `restrict-image-registries`, 팀 GHCR `latest`는 `disallow-latest-tag`, 서명 없는 팀 GHCR 이미지(#543 이전)는 `verify-image-signatures`로 거부. dev 서비스 7개가 쓰는 이미지는 모두 통과 |
+| 끝난 뒤 | `peakorder` Pod 이름·UID·재시작 횟수 Sync 전과 같음. Pending 0개. PolicyReport 67건 모두 pass |
+
+- 서명 검증까지 가는 요청은 dry-run 1건에 약 4.5~6.5초 걸렸다(서비스 이미지 7개 허용, 서명 없는 이미지 거부). 서명 검증 전에 거부되는 요청은 0.1~0.6초였다. Pod를 새로 만들 때마다 이만큼 늦어질 수 있어, 4번(HPA 확장 시간)에서 확인한다.
+- 4번(다음 dev 태그 배포, HPA 확장 시간)과 5번(2단계 PR)은 남았다.
+
 ### 되돌리기
 
-required anti-affinity는 이미 떠 있는 admission에도 걸려 있다. 그래서 기존 롤링 전략(새 Pod를 먼저 띄움)으로 한 번에 되돌리면, 새 Pod가 어느 노드에도 뜨지 못해 롤아웃이 멈춘다(Local 확인). 이 PR을 그대로 revert하지 않고 아래 순서로 되돌린다.
+required anti-affinity는 이미 떠 있는 admission에도 걸려 있다. 그래서 기존 롤링 전략(새 Pod를 먼저 띄움)으로 한 번에 되돌리면, 새 Pod가 어느 노드에도 뜨지 못해 롤아웃이 멈춘다(Local 확인). #688을 그대로 revert하지 않고 아래 순서로 되돌린다.
 
 1. 2단계(Fail)를 적용했다면 먼저 끈다(2단계 PR revert → `kyverno-dev` Sync → webhook 실패 정책 Ignore 확인).
 2. 정책을 `[Audit, Warn]`으로, admission은 anti-affinity만 지우고 maxSurge 0·maxUnavailable 1은 남긴 PR을 병합한다. `kyverno-policies-dev`, `kyverno-dev` 순서로 Sync하고 admission 2개가 Running인지 확인한다.
@@ -286,8 +301,8 @@ Local 시험(2026-12-15, kind worker 2대): 실패 정책을 Fail로 바꾸고 a
 ### 남은 확인
 
 - 실제 VM이 꺼졌을 때 첫 요청 대기·거부 시간: 12-15 dev 시험은 kubelet 정지라 확인되지 않았다. VM 전원 끄기 시험 때 잰다.
-- dev 서명 검증 응답 시간과 HPA 확장 시간 영향.
-- 2단계(Fail): dev 중단·복구 조건.
+- HPA 확장 시간 영향: dev 서명 검증은 Pod 생성 요청 1건에 약 4.5~6.5초였다(12-16, dry-run). 실제 확장 때 새 Pod Ready까지 늘어난 시간은 아직 재지 않았다.
+- 2단계(Fail): Fail 환경에서 응답 불가 → 해제 → 복구 전체 확인(12-16 복구 보강 시험은 Ignore 환경), dev 중단·복구 조건.
 - prod: 서명 이미지 승격 → prod PolicyReport 위반 0건 → prod overlay patch 삭제.
 
 ## 허용 목록 변경·예외
