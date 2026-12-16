@@ -261,7 +261,8 @@ Argo CD AppProject:
 | 생성되는 Application | — | 이름·spec이 기존 파일과 같음 (Local 검증, [Argo CD README](../../deploy/argocd/README.md#local-검증-2026-12-10-local-kind--argo-cd-v361)) |
 
 - Local kind에서 dev·prod 각각 기존 Application 7개를 ApplicationSet이 넘겨받게 했다. UID·spec·Sync 이력·Pod·재시작 횟수가 모두 그대로였다.
-- dev 등록은 병합 후 한다. prod 등록은 prod 반영 일정에 맞춰 한다. prod까지 등록해야 이 항목의 일원화가 끝난다.
+- dev는 2026-12-16에 등록했다. 기존 Application 7개를 그대로 넘겨받았고 UID·spec·Sync 이력·Pod·재시작 횟수는 바뀌지 않았다([Argo CD README](../../deploy/argocd/README.md#dev-등록-2026-12-16)).
+- prod 등록은 prod 반영 일정에 맞춰 한다. prod까지 등록해야 이 항목의 일원화가 끝난다.
 
 ## 6. 승격 절차
 

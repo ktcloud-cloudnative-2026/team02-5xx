@@ -100,6 +100,19 @@ dev·prod overlay 각각 같은 순서로 시험했다. Local에는 dev·prod �
 | 다시 켜기(`true`, `automated` 다시 넣기) | 켠 상태 유지 |
 | 대조: 예외 설정을 빼고 false로 바꿈 | 바로 `true`로 되돌려짐 |
 
+### dev 등록 (2026-12-16)
+
+2026-12-16 09:24 KST에 [등록·변경 (dev)](#등록변경-dev) 절차로 `peakorder-services-dev`를 dev에 등록했다. 기준 커밋은 main `4252a8cbdaf1a4e48d04e5e4a7b54fe262ff9136`(#674 병합)이다. prod(`peakorder-services-prod`)는 아직 등록하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| 사전 확인 | applicationset-controller 1/1. 기존 Application 7개는 #627 이전 파일(`2de9e09`)과 `kubectl diff` 차이 없음(손으로 바꾼 설정 없음) |
+| 적용 | 서버 dry-run 후 생성. 상태 조건은 `ErrorOccurred=False`, `ResourcesUpToDate=True` |
+| controller 로그 | 7개 모두 "updated Application"(새로 만들지 않음) |
+| Application | argocd의 Application 17개 모두 UID·spec(syncPolicy 포함)이 적용 전과 같음. 서비스 7개만 OWNER가 `peakorder-services-dev`로 바뀜. finalizer 없음 |
+| Sync | 이력·operation 변화 없음. 7개 모두 Synced·Healthy, 자동 Sync 켜짐 |
+| Pod | `peakorder`의 Pod 15개 이름·UID·재시작 횟수 같음. 서비스마다 w1·w2에 1개씩 |
+
 ## 최초 확인한 환경 (2026-11-18)
 
 2026-11-18 점검에서 dev `t2-dev-cp`의 Argo CD `v3.6.1` 구성요소가 Running이고 `argocd`, `peakorder` namespace가 Active임을 확인했다. 저장소는 공개되어 있어 읽기 전용 Git 접근에 별도 토큰이 필요하지 않으며, repo-server에서 Git main 조회가 성공했다.
