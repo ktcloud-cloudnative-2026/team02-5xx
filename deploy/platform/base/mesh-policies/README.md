@@ -149,10 +149,11 @@ $d.configs.route_config | Where-Object name -eq '8080' | ForEach-Object { $_.vir
 | `interval` | 10s | 판정 주기 |
 | `baseEjectionTime` | 30s | 제외 시간(다시 제외될 때마다 늘어남) |
 | `maxEjectionPercent` | 50 | 한 서비스에서 동시에 제외할 수 있는 Pod 비율 상한 |
+| `minHealthPercent` | 50 | 정상 Pod가 이 비율 미만이면 제외를 멈추고 남은 Pod로 계속 보냄(Pod 1개만 남았을 때 503만 나가는 것 방지) |
 
 - 대상: menu·inventory·payment·cooking(위 VirtualService와 같은 받는 쪽 4개).
 - **dev에만 둔다.** Local은 replica 1이라 뺄 Pod가 없다.
-- **호출자에 sidecar가 있어야** 동작한다(호출하는 쪽 sidecar가 판정). Envoy Gateway의 외부 요청에는 적용되지 않는다.
+- **호출자에 sidecar가 있어야** 동작한다(호출하는 쪽 sidecar가 판정). Envoy Gateway가 편입된 뒤(#680)에는 Gateway sidecar가 호출자가 되어 외부 요청에도 적용된다(설정상 판단, dev 실측 전).
 - `tls`를 적지 않는다. auto mTLS가 그대로 동작하며 PERMISSIVE/STRICT 전환과 무관하다.
 - 주의: 메시 timeout(504)·연결 실패(503)도 5xx로 센다. 받는 쪽이 느려 timeout이 연속으로 나면 그 Pod가 제외될 수 있다.
 
