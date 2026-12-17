@@ -14,3 +14,9 @@ patches:
       - op: replace
         path: /spec/mtls/mode
         value: STRICT
+  # #682 ⑦-2: 인가 차단(dry-run 해제, 6개 한 번에. 조건: STRICT 확인·shadow denied 0)
+  - target:
+      kind: AuthorizationPolicy
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/istio.io~1dry-run
