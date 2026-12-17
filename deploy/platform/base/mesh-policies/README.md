@@ -16,7 +16,8 @@
 | `base/mesh-policies/authz-services.yaml` | AuthorizationPolicy `allow-to-menu`·`allow-to-inventory`·`allow-to-payment`·`allow-to-cooking` | 서비스 간 내부 호출: 받는 쪽마다 호출자(ServiceAccount)·메서드·경로 허용 목록 |
 | `base/mesh-policies/traffic-policies.yaml` | VirtualService `menu-service`·`inventory-service`·`payment-service`·`cooking-service` | 서비스 간 내부 호출의 timeout·재시도(아래 "트래픽 정책") |
 | `local/mesh-policies/kustomization.yaml` | | Local 진입점(base만 포함) |
-| `dev/mesh-policies/kustomization.yaml` | | dev 진입점(base만 포함) |
+| `dev/mesh-policies/kustomization.yaml` | | dev 진입점(base + `traffic-outlier.yaml`) |
+| `dev/mesh-policies/traffic-outlier.yaml` | DestinationRule `menu-service`·`inventory-service`·`payment-service`·`cooking-service` | dev만: 서비스 간 내부 호출의 Outlier Detection(아래 "Outlier Detection") |
 
 - AuthorizationPolicy 6개에는 모두 `istio.io/dry-run: "true"`가 붙어 있다. **실제로 막지 않고** sidecar 로그에 "막았을 것(shadow denied)"만 남긴다. 이 기록은 기본 로그 레벨에서는 보이지 않는다(아래 "shadow 기록 보기").
 - 서비스 간 허용 목록은 호출자를 ServiceAccount 이름(`cluster.local/ns/peakorder/sa/<서비스>`)으로 구분한다. 각 서비스의 ServiceAccount는 #588에서 추가한다.
@@ -137,6 +138,26 @@ $d.configs.route_config | Where-Object name -eq '8080' | ForEach-Object { $_.vir
 기대값: 위 표와 같다(예: order 기준 cooking `from-order-get` 3s·2·`connect-failure,refused-stream`, `from-order` 4s·재시도 없음, `default` 0s·재시도 없음).
 
 되돌리기: base `kustomization.yaml`에서 `traffic-policies.yaml` 한 줄을 빼고 다시 적용(또는 Sync)한다. VirtualService가 지워지면 Istio 기본값(timeout 없음, 기본 재시도)으로 돌아간다.
+
+### Outlier Detection (dev만, #664)
+
+서비스 간 내부 호출에서 5xx를 연속으로 내는 Pod를 잠시 부하 분산 대상에서 뺀다(#510 작업 5-2). 파일은 `dev/mesh-policies/traffic-outlier.yaml`이다.
+
+| 항목 | 값 | 뜻 |
+|---|---|---|
+| `consecutive5xxErrors` | 5 | 한 Pod가 5xx를 연속 5번 내면 제외 |
+| `interval` | 10s | 판정 주기 |
+| `baseEjectionTime` | 30s | 제외 시간(다시 제외될 때마다 늘어남) |
+| `maxEjectionPercent` | 50 | 한 서비스에서 동시에 제외할 수 있는 Pod 비율 상한 |
+| `minHealthPercent` | 50 | 정상 Pod가 이 비율 미만이면 제외를 멈추고 남은 Pod로 계속 보냄(Pod 1개만 남았을 때 503만 나가는 것 방지) |
+
+- 대상: menu·inventory·payment·cooking(위 VirtualService와 같은 받는 쪽 4개).
+- **dev에만 둔다.** Local은 replica 1이라 뺄 Pod가 없다.
+- **호출자에 sidecar가 있어야** 동작한다(호출하는 쪽 sidecar가 판정). Envoy Gateway가 편입된 뒤(#680)에는 Gateway sidecar가 호출자가 되어 외부 요청에도 적용된다(설정상 판단, dev 실측 전).
+- `tls`를 적지 않는다. auto mTLS가 그대로 동작하며 PERMISSIVE/STRICT 전환과 무관하다.
+- 주의: 메시 timeout(504)·연결 실패(503)도 5xx로 센다. 받는 쪽이 느려 timeout이 연속으로 나면 그 Pod가 제외될 수 있다.
+
+되돌리기: dev `kustomization.yaml`에서 `traffic-outlier.yaml` 한 줄을 빼고 Sync한다. DestinationRule이 지워지면 제외 없이 모든 Pod로 보낸다.
 
 ## 차단 켜기 (STRICT·dry-run 해제)
 
