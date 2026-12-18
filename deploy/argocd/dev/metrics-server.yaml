@@ -1,0 +1,21 @@
+# dev metrics-server Application(#711). prod `metrics-server-prod`와 같은 구조다. dev HPA와 `kubectl top`의 전제 조건이다.
+# - 다른 dev 플랫폼 Application(kyverno-dev 등)처럼 자동 동기화를 두지 않는다. 병합 후 Argo CD에서 수동 Sync한다.
+# - dev에는 같은 내용이 kubectl로 직접 적용돼 있다(#711 확인 때 차이 0). 첫 Sync는 기존 리소스를 넘겨받기만 한다(README "dev 플랫폼 Application").
+# - 매니페스트: deploy/platform/dev/metrics-server → base/metrics-server(v0.9.1, prod와 같은 설정)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metrics-server-dev
+  namespace: argocd
+  labels:
+    app: metrics-server
+    team: team02
+spec:
+  project: platform-dev
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/dev/metrics-server
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system

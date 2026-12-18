@@ -181,7 +181,7 @@ deploy/
 | `apps/<서비스>/base/` | dev·prod에 똑같이 들어가는 설정 전부: Deployment·Service·HTTPRoute, 관리자 HTTPRoute, SecurityPolicy 본문, 관리자 기능 켜기, Probe·세션 patch |
 | `apps/<서비스>/overlays/<환경>/` | 환경마다 다르게 관리하는 값만: 이미지 태그, HPA(dev), DB 연결 풀(Hikari)·리소스 크기 |
 | `components/jwt-<환경>/` | 그 환경 Gateway JWT의 issuer·audience. SecurityPolicy가 있는 서비스 overlay가 포함한다. base의 SecurityPolicy는 자리표시자 값이라, component를 빠뜨리면 요청이 401로 막힌다 |
-| `platform/base/<구성>/` | RabbitMQ·NetworkPolicy 공통 매니페스트. `platform/dev/<구성>`(직접 적용)과 `platform/prod/<구성>`(Argo CD)이 이를 참조한다 |
+| `platform/base/<구성>/` | RabbitMQ·NetworkPolicy 공통 매니페스트. `platform/dev/<구성>`과 `platform/prod/<구성>`이 이를 참조하고, 두 환경 모두 Argo CD Application으로 반영한다(dev #711) |
 
 - 새 환경(예: Local)은 `overlays/<환경>/`과 `components/jwt-<환경>/`만 추가하면 됩니다.
 - dev·prod 양쪽에 같은 값을 넣어야 하는 변경은 overlay 두 곳이 아니라 base 한 곳에서 합니다.

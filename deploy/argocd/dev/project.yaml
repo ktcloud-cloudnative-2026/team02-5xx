@@ -40,4 +40,9 @@ spec:
     # 이중화(PDB)를 위해 허용한다(#507). PDB 매니페스트는 이중화 작업 PR로 들어온다.
     - group: policy
       kind: PodDisruptionBudget
+    # dev 공통 인프라 Application(rabbitmq-dev·network-policies-dev)용. prod `peakorder-prod`와 같다(#711).
+    - group: apps
+      kind: StatefulSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
       
