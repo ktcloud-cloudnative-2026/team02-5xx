@@ -14,11 +14,17 @@ Kyverno 1.20부터 `ClusterPolicy` 등 기존 API는 실행되지 않으므로 `
 
 | 정책 | 종류 | 검사 |
 | --- | --- | --- |
-| `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Istio `proxyv2·install-cni·pilot:1.31.5`(#510)만 허용 |
+| `restrict-image-registries` | ValidatingPolicy | 팀 GHCR, RabbitMQ `4.3.7-management`, Istio sidecar `proxyv2:1.31.5`(#510)만 허용. 정책은 `peakorder`에만 적용되므로 istio-system 구성요소(install-cni·pilot)는 목록에 두지 않는다(#713) |
 | `disallow-latest-tag` | ValidatingPolicy | `latest` 또는 태그 없는 이미지 금지(digest 지정은 허용) |
 | `verify-image-signatures` | ImageValidatingPolicy | 팀 GHCR 이미지만 대상으로 `pr-ci.yml@refs/heads/main` cosign keyless 서명 확인(#543). 팀 GHCR 이미지가 없는 Pod(RabbitMQ, Istio 구성요소, Local 직접 빌드 이미지)는 평가하지 않음 |
 
 모두 `validationActions: [Deny]`다. 위반하면 Pod·Deployment·StatefulSet 생성과 변경이 거부된다. prod만 서명 이미지 승격 전까지 overlay에서 `[Audit, Warn]`(경고와 PolicyReport만)이다. 아래 [Enforce(Deny) 전환](#enforcedeny-전환)을 본다.
+
+Istio 허용 정리(#713, Local 2026-12-18 `--dry-run=server`): `install-cni`·`pilot`을 뺀 뒤 `proxyv2:1.31.5`·RabbitMQ·팀 GHCR 이미지는 통과하고, `install-cni:1.31.5`·`pilot:1.31.5`·`nginx:1.27`은 `restrict-image-registries`로 거부됐다. dev `peakorder`가 쓰는 Istio 이미지는 `proxyv2`뿐이다(12-18 조회, sidecar·init 28개). dev 반영(`kyverno-policies-dev` 수동 Sync) 전후로 기존 Pod의 background 평가 실패 수를 비교해 같으면 정상으로 본다.
+
+```sh
+kubectl -n peakorder get policyreport -o jsonpath='{range .items[*]}{.summary.fail}{" "}{end}'
+```
 
 ## Local 검증 결과 (2026-12-09)
 
