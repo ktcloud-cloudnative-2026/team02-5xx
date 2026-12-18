@@ -40,7 +40,9 @@ kubectl apply -f gateway.yaml
 kubectl apply -k dev/rabbitmq      # 내용은 base/rabbitmq (#503)
 ```
 
-### NetworkPolicy (`base/network-policies/`) — dev는 직접 적용
+> dev는 #711부터 RabbitMQ·NetworkPolicy·metrics-server를 Argo CD Application(`rabbitmq-dev`·`network-policies-dev`·`metrics-server-dev`, 수동 Sync)으로 관리합니다. 아래 `kubectl apply -k dev/...`는 Argo CD 등록 전 새 클러스터를 처음 만들 때만 씁니다. 등록 뒤 변경은 PR 병합 후 Argo CD Sync로 합니다([deploy/argocd/README.md](../argocd/README.md#dev-플랫폼-application-711)).
+
+### NetworkPolicy (`base/network-policies/`)
 
 `peakorder`에 들어오는 요청을 **기본 차단**하고 서비스별로 필요한 호출만 엽니다(Gateway 우회 차단, #112). namespace 전체 통신에 바로 영향을 주므로 **접속한 클러스터를 반드시 확인**한 뒤 적용합니다.
 
@@ -73,7 +75,7 @@ kubectl apply -k dev/network-policies
 
 HPA와 `kubectl top`이 쓰는 리소스 사용량 API입니다. 공식 v0.9.1 매니페스트를 그대로 보관하고, kubeadm kubelet 인증서 때문에 `--kubelet-insecure-tls`만 patch로 더합니다.
 
-- dev: 같은 설정이 이미 직접 설치돼 있습니다. `dev/metrics-server`는 그 설치를 Git에 남긴 진입점입니다(라벨 `app`·`team`만 추가됨).
+- dev: Argo CD `metrics-server-dev`(프로젝트 `platform-dev`, #711)로 수동 Sync합니다. 처음에는 직접 설치했고, `dev/metrics-server`와 내용이 같아 Sync로 넘겨받았습니다.
 - prod: Argo CD `metrics-server-prod`(프로젝트 `platform-prod`)로 수동 Sync합니다. 확인: `kubectl top nodes`.
 
 ## 5. 확인

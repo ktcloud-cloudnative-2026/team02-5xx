@@ -113,6 +113,51 @@ dev·prod overlay 각각 같은 순서로 시험했다. Local에는 dev·prod �
 | Sync | 이력·operation 변화 없음. 7개 모두 Synced·Healthy, 자동 Sync 켜짐 |
 | Pod | `peakorder`의 Pod 15개 이름·UID·재시작 횟수 같음. 서비스마다 w1·w2에 1개씩 |
 
+## dev 플랫폼 Application (#711)
+
+dev의 RabbitMQ·NetworkPolicy·metrics-server를 prod처럼 Argo CD Application으로 관리한다. 전에는 `kubectl apply -k deploy/platform/dev/<구성>`으로 직접 적용했다.
+
+| Application | 프로젝트 | 경로 | 대상 namespace |
+| --- | --- | --- | --- |
+| `rabbitmq-dev` | `peakorder-dev` | `deploy/platform/dev/rabbitmq` | `peakorder` |
+| `network-policies-dev` | `peakorder-dev` | `deploy/platform/dev/network-policies` | `peakorder` |
+| `metrics-server-dev` | `platform-dev` | `deploy/platform/dev/metrics-server` | `kube-system` |
+
+- prod 파일과 같은 구조다. 다른 dev 플랫폼 Application(`kyverno-dev` 등)처럼 수동 Sync이고, 자동 Sync·prune을 두지 않는다.
+- AppProject 허용 범위를 prod와 같게 맞췄다. `peakorder-dev`에 StatefulSet·NetworkPolicy, `platform-dev`에 `kube-system` 대상과 APIService를 더했다.
+- `rabbitmq-secret`은 Git에 없고 Application이 관리하지 않는다. StatefulSet이 만든 PVC도 관리 대상이 아니다.
+- 등록 전 확인(2026-12-18, 읽기 전용): dev 현재 리소스와 Git 렌더 결과를 `kubectl diff`로 비교해 3개 모두 차이가 없었다. 그래서 첫 Sync는 기존 리소스에 Argo CD 추적 표시만 더하고, Pod 템플릿은 바뀌지 않아 RabbitMQ·metrics-server가 재시작하지 않는다.
+
+### 등록 (dev, 병합 후)
+
+담당자 확인을 받고, dev 부하·장애 시험이나 다른 dev 반영과 겹치지 않는 시간에 한다. `<SHA>`는 병합 커밋이다.
+
+```sh
+R=https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/<SHA>/deploy/argocd/dev
+# 1. 등록 전 상태 기록과 차이 확인(차이가 있으면 멈추고 담당자와 확인한다)
+kubectl -n peakorder get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid,R:.status.containerStatuses[*].restartCount
+kubectl -n kube-system get pods -l k8s-app=metrics-server -o custom-columns=N:.metadata.name,UID:.metadata.uid
+# (저장소 체크아웃에서) kubectl kustomize deploy/platform/dev/<구성> | kubectl diff -f -
+# 2. AppProject 갱신 후 Application 생성
+for f in project platform-project; do kubectl apply --dry-run=server -f $R/$f.yaml && kubectl apply -f $R/$f.yaml; done
+for f in rabbitmq network-policies metrics-server; do kubectl apply --dry-run=server -f $R/$f.yaml && kubectl apply -f $R/$f.yaml; done
+# 3. Argo CD에서 하나씩 Sync: rabbitmq-dev → metrics-server-dev → network-policies-dev
+```
+
+확인
+- 3개 모두 Synced·Healthy
+- `peakorder` Pod와 metrics-server Pod의 이름·UID·재시작 횟수가 등록 전과 같음
+- `kubectl top nodes`, HPA `TARGETS`가 값을 보임(metrics-server)
+- 서비스 API 정상, 앱 로그에 RabbitMQ 연결 오류 없음
+
+### 되돌리기
+
+Application에 finalizer가 없어 Application만 지우면 리소스는 남고 전처럼 직접 적용 상태가 된다. 되돌린 뒤 AppProject는 그대로 두어도 된다(허용만 한다).
+
+```sh
+kubectl -n argocd delete application rabbitmq-dev network-policies-dev metrics-server-dev
+```
+
 ## 최초 확인한 환경 (2026-11-18)
 
 2026-11-18 점검에서 dev `t2-dev-cp`의 Argo CD `v3.6.1` 구성요소가 Running이고 `argocd`, `peakorder` namespace가 Active임을 확인했다. 저장소는 공개되어 있어 읽기 전용 Git 접근에 별도 토큰이 필요하지 않으며, repo-server에서 Git main 조회가 성공했다.

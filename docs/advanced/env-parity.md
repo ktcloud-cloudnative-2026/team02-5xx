@@ -21,8 +21,8 @@
 | 4 | Istio·메시 정책 | 있음 | 없음 | prod 대기 | prod 반영 일정 |
 | 5 | 모니터링·로깅·추적 Argo 앱 | 있음 | 없음 | prod 대기 | prod 반영 일정 |
 | 6 | Kyverno·RBAC | Git 양쪽, dev만 반영 | 미반영 | prod 대기 | prod 반영 일정 |
-| 7 | rabbitmq·network-policies·metrics-server 관리 | `kubectl`로 직접 적용 | Argo CD Application | **관리 방식 차이** | dev도 Argo CD Application으로(바로 가능) |
-| 8 | AppProject 허용 범위 | 7번 때문에 다름 | | 관리 방식 차이 | 7번과 함께 맞춤 |
+| 7 | rabbitmq·network-policies·metrics-server 관리 | Argo CD Application(#711) | Argo CD Application | 같음(dev 등록 후) | #711 병합 후 dev 등록 |
+| 8 | AppProject 허용 범위 | prod와 같음(#711) | | 같음(dev 등록 후) | 7번과 함께 등록 |
 | 9 | JWT issuer·audience | 환경 값 | 환경 값 | 달라도 됨 | 유지 |
 | 10 | Sync 방식·일시 중지 | 자동, 일시 중지 가능 | 수동 | 달라도 됨(운영) | 유지 |
 | 11 | CPU·메모리 requests·limits | 같음 | 같음 | 자원 | **dev 축소 대상** |
@@ -81,6 +81,6 @@ requests를 낮추는 것은 노드에 미리 잡아 두는 양만 줄이고 실
 
 ## 6. 합의 후 작업 순서
 
-1. dev의 rabbitmq·network-policies·metrics-server를 Argo CD Application으로 맞춤(2번 표 7·8번). Local → PR → dev
+1. dev의 rabbitmq·network-policies·metrics-server를 Argo CD Application으로 맞춤(2번 표 7·8번, #711). Local → PR → dev
 2. 이중화 반영 후 dev 부하 중 실측(노드별 실사용·Pending 여부) → 4절 방안 비교 결과를 팀장에게 보고 → 선택한 방안을 Local → PR → dev
 3. 2번 표 1~6번은 prod 반영 대기 목록으로 팀장에게 넘긴다
