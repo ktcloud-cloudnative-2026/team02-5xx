@@ -144,11 +144,27 @@ for f in rabbitmq network-policies metrics-server; do kubectl apply --dry-run=se
 # 3. Argo CD에서 하나씩 Sync: rabbitmq-dev → metrics-server-dev → network-policies-dev
 ```
 
+AppProject를 먼저 갱신한 뒤 Application을 만든다. 순서가 바뀌어 Application이 갱신 전 프로젝트로 판정되면 `not permitted`·destination 오류가 남는다. 이때는 프로젝트 갱신 후 Application을 hard refresh(`argocd.argoproj.io/refresh=hard` annotation)하고 Sync한다(Local 시험에서 확인).
+
 확인
 - 3개 모두 Synced·Healthy
 - `peakorder` Pod와 metrics-server Pod의 이름·UID·재시작 횟수가 등록 전과 같음
 - `kubectl top nodes`, HPA `TARGETS`가 값을 보임(metrics-server)
 - 서비스 API 정상, 앱 로그에 RabbitMQ 연결 오류 없음
+
+### Local 검증 (2026-12-18, Local kind + Argo CD v3.6.1)
+
+Local에는 dev 이미지·Secret이 없어 Application 경로만 Local 것으로 바꿨다(`deploy/platform/local/rabbitmq`, `deploy/platform/local/metrics-server`, `deploy/platform/base/network-policies`). 기준은 이 브랜치다. 먼저 Local 리소스를 `kubectl apply -k`로 Git과 같게 맞춰 dev와 같은 "직접 적용, 차이 0" 상태를 만들었다.
+
+| 시험 | 결과 |
+| --- | --- |
+| 대조: 갱신 전 AppProject(main)로 Sync | `network-policies-dev` `NetworkPolicy is not permitted in project peakorder-dev`, `metrics-server-dev` `kube-system` destination 불일치로 거부 |
+| 갱신한 AppProject로 하나씩 Sync | 3개 모두 Succeeded, Synced·Healthy. StatefulSet에 Argo CD 추적 annotation이 붙음 |
+| Pod·리소스 | RabbitMQ·metrics-server Pod 이름·UID·재시작 횟수 같음, StatefulSet revision 같음, NetworkPolicy 10개 UID·generation 같음. metrics-server Deployment generation만 1 → 2(Deployment는 annotation이 바뀌어도 올라간다). ReplicaSet은 revision 1 그대로라 Pod 템플릿 변화 없음 |
+| metrics-server 동작 | `kubectl top nodes` 정상 |
+| 되돌리기(Application 삭제) | 3개 삭제 뒤 StatefulSet·NetworkPolicy 10개·metrics-server가 남고 Pod UID 같음 |
+
+시험 뒤 Application을 지우고 Local AppProject를 main 내용으로 되돌렸다.
 
 ### 되돌리기
 
