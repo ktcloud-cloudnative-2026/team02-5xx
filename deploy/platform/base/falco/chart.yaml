@@ -403,6 +403,26 @@ data:
       priority: ERROR
       tags: [peakorder, filesystem, mitre_defense_evasion, T1222]
 
+    # #690: UID-only fallback for the observed RabbitMQ exec bootstrap with
+    # missing shim ancestry. These are correlated signals, not binary attestation.
+    # Keep other workloads, UID APIs and directory rules outside this fallback.
+    - macro: po_rabbitmq_runc_setuid_init
+      condition: >
+        (evt.type=setuid and
+         k8s.pod.name=rabbitmq-0 and container.name=rabbitmq and
+         proc.name="runc:[1:CHILD]" and proc.pname=runc and
+         proc.exepath=/usr/local/sbin/runc and proc.aexepath[1]=/usr/local/sbin/runc and
+         not proc.apid[2] exists and not proc.aexepath[2] exists and
+         proc.pid=val(thread.tid) and proc.is_sid_leader=true and
+         proc.ppid.ts>0 and proc.pid.ts>val(proc.ppid.ts) and
+         proc.exe_ino>0 and proc.exe_ino.mtime>0 and proc.exe_ino.ctime>=val(proc.exe_ino.mtime) and
+         proc.is_exe_lower_layer=true and proc.is_exe_upper_layer=false and
+         proc.is_exe_from_memfd=false and
+         thread.cap_effective contains CAP_SETUID and
+         thread.cap_permitted contains CAP_SETUID and
+         thread.cap_effective contains CAP_SETGID and
+         thread.cap_permitted contains CAP_SETGID)
+
     # observed_uid is libsinsp state, not a before/after kernel measurement.
     # For setreuid/setresuid, raw_euid=4294967295 means leave EUID unchanged.
     # libs 0.26.1 may also store that sentinel in user.uid after success.
@@ -424,11 +444,35 @@ data:
 
     - rule: PeakOrder Root UID State After Change
       desc: Successful UID call with sensor-tracked UID 0 outside identified runtime init. Not proof of a prior non-root state or detection of all root-valued ruid/suid requests.
-      condition: po_scope and po_uid_request and evt.rawres=0 and user.uid=0 and not po_runc_init_identity
+      condition: >
+        po_scope and po_uid_request and evt.rawres=0 and user.uid=0
+        and not po_runc_init_identity and not po_rabbitmq_runc_setuid_init
       output: >
         PeakOrder sensor-reported UID 0 after successful UID call | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
       priority: WARNING
       tags: [peakorder, users, mitre_privilege_escalation, T1548]
+
+    # #690: runc 1.4.3 re-execs its sealed binary as /proc/self/fd/6 init
+    # before namespace setup. This observed FD layout is specific to Local.
+    # Require parent and argument evidence at exec time; never log arguments.
+    - macro: po_rabbitmq_runc_init_exec
+      condition: >
+        (evt.type=execve and k8s.pod.name=rabbitmq-0 and container.name=rabbitmq and
+         proc.exepath=/runc and proc.name="6" and proc.args="init" and
+         proc.pid=val(thread.tid) and proc.pname=runc and
+         proc.aexepath[1]=/usr/local/sbin/runc and
+         thread.cap_effective contains CAP_SETUID and
+         thread.cap_effective contains CAP_SETGID)
+
+    - rule: PeakOrder Root Process Execution
+      desc: Successful program execution with observed EUID 0 in PeakOrder outside the narrow RabbitMQ runc init re-exec pattern.
+      condition: >
+        po_scope and spawned_process and evt.rawres=0 and user.uid=0
+        and not po_rabbitmq_runc_init_exec
+      output: >
+        PeakOrder program executed as root | evt_type=%evt.type uid=%user.uid process=%proc.name executable=%proc.exepath pid=%proc.pid tid=%thread.tid ppid=%proc.ppid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+      priority: WARNING
+      tags: [peakorder, users, process]
 
     - rule: PeakOrder Capability Change Request
       desc: Audit capset and result only; reductions/repeated sets are not classified as actual elevation.
@@ -651,7 +695,7 @@ spec:
         team: team02
       annotations:
         checksum/config: 417cef745e7b491d5583091f92a65c186204e0c8f5f37e141cdcd0024f5ad12b
-        checksum/rules: 485aa5fc105fe41f47e9b2743abd8f27f5948cf30cfbbb6f1e33d942b5f619ce
+        checksum/rules: 1aee1b932de192946b512100cf068ee7f663ae644c26cfe278e4f50c5ca3c9a4
         checksum/certs: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
         container.apparmor.security.beta.kubernetes.io/falco: unconfined
     spec:

@@ -1116,3 +1116,151 @@ Local 메뉴 목록 API에 동시 요청 1건, 최대 5 RPS로 부하를 가했�
 ### Dev 메시 편입 후 확인 사항 (미검증)
 
 Dev에서 `peakorder` Pod의 `istio-proxy`와 `istio-validation`이 어떤 규칙에 일치하고 반복 알림을 유발하는지는 이번 Local 시험에서 확인하지 않았다. [메시 편입 후 탐지 영향 확인 절차](README.md#dev-메시-편입-후-탐지-영향-확인)에 따라 Dev에서 별도로 검증한다.
+
+## 12. #690 전달 방식 결정
+
+이전 900초 측정에서 정상 RabbitMQ 초기화 경고 90건을 15개 요약으로 전달했지만 정상 상태에서도 매분 알림이 남았다. 두 Root 조건을 개선하고 WARNING 이상은 개별 전달한다. 집약 구현과 당시 증적은 저장소 밖에 보존한다. 이전 전달 시험 결과로 최종 구성의 전달 시간을 판정하지 않는다.
+
+
+## 13. Falco Root UID와 Root 프로그램 실행 (#690, 2026-12-16)
+
+**판정** — 기준 `1d9a542` 대비 의도한 규칙 차이를 격리 환경에서 확인했다. 실제 위험과 정상 초기화의 완전한 분리는 실패했다. 두 합성 반례의 미탐 위험을 수용하고 14절의 실행 예외까지 포함한 최종 두 규칙을 채택했다. 정상 운영 15분에 요약 15건이 남아 탐지 조건을 재검토했다. 전체 NOTICE 하향과 exec 단독 탐지는 실행 후의 UID 0 변경 경고를 잃는다.
+
+### 기존 실측 자료의 필드 대조
+
+`C:\M\projects\Peak_Order\evidence\690-uid-diag-20261216` 아래 두 자료에서 README의 추가 제외 조건을 사후 대조했다. 실제 이벤트를 새 센서에 재생한 결과가 아니다.
+
+| 자료 | UID 요청 | 관측 root 초기화 | 추가 제외 조건 일치 |
+|---|---:|---:|---:|
+| Worker1 `uid690-7eda952324/recovered-loki/falco-6mxsn.jsonl` | 145 | 21 (정상 구간 12, 수동 3, 그 외 6) | 21/21 |
+| Worker2 `uid690-ac7b719585/uid.jsonl` | 16 | 2 | 0/2 (다른 시험 Pod) |
+
+런타임 159건과 Worker2의 일반 프로그램 2건을 구분했다. 같은 주 스레드의 후속 UID 하향 129건에서 999 또는 65532를 확인했다. 일반 프로그램 실행 뒤에는 같은 PID와 시작 시각이 유지돼도 실행 파일 정보가 바뀌었다. 수동 exec의 초기화도 같은 조건에 해당한다. 명령의 안전성을 판정하지 않는다. 기존 15분 90건은 확장 필드가 없어 일괄 재분류할 수 없다.
+
+### 격리 합성 SCAP 비교
+
+증적은 `C:\M\projects\Peak_Order\evidence\690-uid-rules-20261216`의 `replay.py`, SCAP, JSON, `matrix.json` 및 로드 결과다. 이전 로컬 자료에 의존한다. Falco 0.45.2, libs 0.26.1, Stable 5.2.0과 출력 재정의, `rule_matching: all`을 동일하게 사용했다. 컨테이너는 네트워크 없음, 읽기 전용, capability 전부 제거, 권한 상승 금지이며 호스트 proc·CRI를 연결하지 않았다.
+
+- 원본 규칙 `-V` 양쪽 오류·경고 0. `-L` 기준 Stable 25 유지, 사용자 18→19, 전체 43→44, WARNING 19→20. 기존 규칙 중 Root UID State After Change만 판정식 변경. 공통 런타임 매크로 유지.
+- SCAP은 신규 31개, #686 기존 5개, #690 기존 3개다. CRI가 없어 재생본에서만 `po_scope`를 PID 101~114로 대체하고 113·114로 Pod·컨테이너 불일치를 모사했다. UID NOTICE에 진단 필드 17개를 추가했다. 실제 Kubernetes 메타데이터 매칭은 미검증이다.
+- 시각·규칙·소스·심각도별 중복 포함 비교에서 예상 차이 39/39 일치. 전체 매칭 127→126, UID 감사 47→47, 거부 4→4, Root UID 32→28, Root 실행 0→3. 합성 비공개 인자 표식 미노출. 아래 표는 UID 관련 WARNING만 표시한다.
+
+| 사례 | 기존 | 후보 |
+|---|---|---|
+| 초기화 단독, 초기화 후 999 하향·실행·유지 | Root UID | 없음, 요청 NOTICE 유지 |
+| 일반 프로그램 UID 100 실행 후 같은 PID에서 setuid(0), 후속 exec 없음 | Root UID | Root UID |
+| setreuid·setresuid 성공 후 EUID 0 | Root UID | Root UID |
+| root execve 또는 execveat 성공 | 없음 | Root 실행 |
+| root 실행과 UID 0 호출 모두 발생 | Root UID | Root 실행과 Root UID |
+| 비root 실행·실행 실패, 비root UID 유지·하향 | 없음 | 없음 |
+| UID 호출 EPERM·EACCES / EINVAL | 거부 / 감사만 | 동일 |
+| 다른 범위, inode·파일 시각 누락, 경로·부모·조상·단계·세션·레이어·capability 불일치 등 14개 | Root UID | Root UID |
+| 이전 격리 대조 same-file-0, same-file-1000, other-file-1000 | Root UID | Root UID (부모 시각 등 조건 미충족) |
+| same-observables-risk (초기 UID 1000, 나머지 신호 일치) | Root UID | **감사만 남음** |
+| different-inode (inode만 88445로 교체) | Root UID | **감사만 남음** |
+
+**잔여 위험** — 마지막 두 건은 실제 공격 재현이 아닌 합성 반례다. [libs 0.26.1 파서](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/parsers.cpp)의 성공 후 추적값은 호출 전 UID를 제공하지 않는다. exec에서는 EUID를 사용하지만 UID 호출의 EUID 유지값 -1 추적과 ruid/suid만 0인 경우의 한계는 남는다. 파일 시각은 mtime·ctime끼리, 시작 시각은 부모·자식끼리 비교한다. 양수 inode와 레이어는 파일 신원 보증이 아니다. 같은 신호로 실제 상승 후 추가 exec가 없으면 WARNING을 잃는다. 반대로 경로·계보·파일 속성이 바뀌면 정상 경고가 재발할 수 있다.
+
+**배포 전 확인** — `render.ps1 -Check`, `prepare.ps1 -RulesRef 1d9a542`와 `-WorkingTree`의 로드 순서·HTTP 인자 차이 검사 통과. Local·Dev·Prod 오프라인 렌더 24개에서 백엔드 6개 UID 100, Frontend 101, RabbitMQ 999와 runAsNonRoot=true, allowPrivilegeEscalation=false를 확인했다. 당시 미검증이던 센서 전환과 정상 운영의 후속 결과는 15절에 기록했다. 기존 전달 결과를 후보에 승계하지 않는다.
+
+## 14. RabbitMQ Root 실행 경고 재검증 (#690, 2026-12-16)
+
+**기존 Local 자료** — `690-uid-normal-20261216`의 `smoke-20261216T054911Z`에서 90초간 Probe 성공 6+3회, Root UID 경고 0건, Root 실행 경고 9건이었다. 별도 과거 조회 `lookup-054911Z`에서는 Root 실행 경고 90건이었다. 두 구간은 겹치지 않으며 정식 900초 본 시험은 하지 않았다.
+
+99건 모두 `rabbitmq-0/rabbitmq`의 execve, UID 0, `/runc`, 이름 `6`, PID=TID였다. 같은 컨테이너에서 1초 내 namespace 이벤트가 뒤따랐고, 경고와 PPID가 같은 runc 자식의 UID 0 설정 이후 같은 자식 PID에서 UID 999 설정을 관측했다. UID 이벤트의 부모 경로는 `/usr/local/sbin/runc`였다. 후속 이벤트는 분석 근거로만 사용한다.
+
+두 Worker의 runc 바이너리 SHA-256은 `cd10ed79df34b18565ab59e0f877ce2533b33d76f5e8321fb3afb960cf139e48`로 동일하다. v1.4.3 [실행 명령 구성](https://github.com/opencontainers/runc/blob/bb14dabeb7185bb72c8c86735d090dcb20f36587/libcontainer/container_linux.go#L512-L601)과 [보호된 overlay 실행 파일](https://github.com/opencontainers/runc/blob/bb14dabeb7185bb72c8c86735d090dcb20f36587/libcontainer/exeseal/overlayfs_linux.go#L62-L105)에 따르면 기본 통신 FD 3개 뒤에 실행 파일을 넣으면 `/proc/self/fd/6`을 통해 `init`으로 재실행한다. 이 분기와 관측값은 부합하지만 원본에 실제 FD 경로·인자·해당 exec 시점 부모 경로 및 capability가 모두 담기지는 않았다.
+
+**격리 검증** — `690-root-exec-20261216`의 `correlation.json`, `replay.py`, `matrix.json`과 변경 전후 YAML·SCAP·JSON 참조. 기준은 위 Local 센서의 사용자 규칙과 동일한 19개 원본이다. Falco 0.45.2, libs 0.26.1, Stable 5.2.0에서 양쪽 컴파일 성공, 44개 중 Root Process Execution만 변경했다. 13절과 같은 PID 기반 시험 범위 대체를 사용했다. 격리 단계에서는 실제 CRI와 운영 센서 적용을 검증하지 않았다.
+
+| 합성 사례 | 변경 전 → 후보 |
+|---|---|
+| 초기화 신호 일치 1개 | WARNING → 해당 실행 경고 없음 |
+| 부모·인자 누락/불일치, 다른 대상·경로·FD·capability, execveat 등 15개 | WARNING 유지 |
+| 비root 및 실행 실패 2개 | 해당 경고 없음 유지 |
+| 기존 Root 프로그램 실행, 실행 이후 UID 변경, 거부, 하향 등 12개 | 판정 동일 |
+| 초기 UID 1000이고 exec에서 모든 신호가 일치하는 위험 모형 1개 | WARNING → **실행 경고 손실** |
+
+실행 파일 신원을 증명할 수 없고, 별도 UID 호출이 없으면 동일 신호의 위험 모형에는 UID 감사도 보장되지 않는다. `proc.args`는 argv[0]을 뺀 인자열이며 조건에서만 사용한다. 경고 99건이 당시 후보에서 모두 제외될지는 미확인이었다. 후속 Local 결과는 15절을 참조한다. 기존 UID 조건, 감사·거부, 공통 매크로와 심각도는 변경하지 않았다.
+
+## 15. #690 최종 Local 검수와 미검증 범위 (2026-12-16)
+
+12~14절은 각 시험 당시의 기록이다. 최종 기준은 `1d9a542`의 미커밋 작업 파일과 Local 규칙 체크섬 `1aee1b93…`이다. 이전 `485aa5fc…`(43개)와 `deadf2be…`(44개)를 구분한다. [현재 운영·복구 기준](README.md#root-uid-경고와-root-실행-탐지-690)을 따른다.
+
+### 최신 90초 결과
+
+`690-uid-normal-20261216/smoke-20261216T060906Z`의 [06:09:07.737, 06:10:37.737) UTC 원본 및 `recheck-060906Z-061551`을 사용했다. 종료된 센서의 과거 5분 rate 값까지 수집 대상으로 삼아 최초 집계가 실패했다. 기존 센서 이름·UID·Node·컨테이너 ID와 샘플 시각으로 구분하여 원본 재집계 통과. 측정은 반복하지 않았다.
+
+| 항목 | 결과 |
+|---|---|
+| Probe | Readiness 6, Liveness 3 성공. 실패 증가 없음 |
+| Falco stdout / Loki | 각각 79건. UID 요청 61, namespace 9, capability 9. 이벤트 차이 0 |
+| WARNING 이상 | 두 Root 규칙 포함 전체 0건. 두 규칙의 Prometheus 시계열은 없었고, 발생한 NOTICE의 카운터 증가는 각각 61·9·9 |
+| 센서 안정성 | 2개 UP 유지, 커널·출력 큐 drop 및 재시작 증가 0. 기존 서비스 정상 |
+| 센서 CPU | 기존 5분 rate 4시점의 합계 평균 38.34, 최대 46.72 mCPU. 센서 나이 56.737·110.737초라 기동 영향이 있다. 카운터 경계 보간으로 추정한 90초 평균 합계는 57.51 mCPU |
+| 센서 working set | 합계 평균 115.86, 동일 시점 합산 최대 116.32 MiB |
+
+### 비교 기준과 판정
+
+12월 15일 원본에는 쿼리 문자열이 없었다. 동일 기간 실제 Prometheus 재조회에서 2분 rate 4계열 × 31값은 원본과 전부 일치했고 5분은 달랐다. 이전 센서 2개 합계 평균/최대는 58.72/61.13 mCPU, 135.46/136.74 MiB다. 새 수집은 2분 rate로 맞추고 과거 자료는 저장된 쿼리의 창을 유지한다. 90초 값으로 CPU 감소를 주장하지 않는다. 기존 시점은 HTTP 및 전달 구성도 달랐다.
+
+900초 시험은 30초 간격 31시점, 2분 선행 CPU 이력, 실제 원시 샘플 양끝과 45초 미만 간격, Node별 센서 연속성 및 전체 WARNING 이상 0건을 확인한다. 범위 밖 센서의 실제 중첩은 한정하지 않은 원시 CPU 조회로 별도 검사한다. Probe 성공은 예상 60·30에서 측정 경계 1회 차이까지, 주 스레드 UID 0·999 감사도 성공 합계와 각 1회 이내 차이까지 검사한다. 초과 차이, 누락·중복 및 카운터 부정합은 정상으로 판정하지 않는다. 운영 실패, 수집 실패 및 근거 부족은 각각 `GOAL_FAILED`, `COLLECTION_ERROR`, `INCOMPLETE`로 구분한다.
+
+새 규칙은 두 전용 예외만 가지며 신규 Root 실행 예외 자체의 별도 NOTICE는 없다. 실행 인자는 조건에서만 사용한다. 두 합성 위험 반례는 여전히 유효하다. 비특권 가정이 다른 사이드카와 init 컨테이너도 Namespace 범위에 포함된다. Dev·Prod는 runc 및 Istio 차이와 정책·네트워크 영향을 별도 확인한다.
+
+### 최종 소스 및 재집계 검증
+
+- 개별 전달 Relay·테스트·Local 설정은 `1d9a542`와 일치한다. Windows 및 고정 Node 이미지에서 각각 9/9 통과했다. 센서와 Sidekick 렌더 검사가 통과했고 Local의 44개 규칙 구성과 HTTP 비활성본이 일치했다. 활성본은 HTTP 인자만 추가한다. 이 단계에서는 이전 Relay가 중지 상태였다. 이후 개별 전달 Sidekick을 적용한 결과는 아래에 기록했다.
+- 측정 도구의 기존 회귀 40개와 추가 CLI 시험 13개가 통과했다. `raw-up.json` 누락은 INCOMPLETE/1에서 INCOMPLETE/2로, 수집 인스턴스만 다른 중복 및 Prometheus 양쪽 자료에만 10,000을 더한 경우는 PASS/0에서 INCOMPLETE/2로 바뀌었다.
+- 동일 Node·Pod UID·컨테이너에서 Probe 유형과 결과별로 원시 및 평가 시계열이 유일해야 한다. 평가값은 해당 시각까지의 마지막 원시값과 대조한다. 직접 조회 구간 전후의 원시 카운터로 하한과 상한을 잡는다. 조회 중 scrape는 순서를 단정하지 않는다. 양끝 자료 부족, 역행 또는 45초 이상 공백은 근거 부족이다. 최신 Readiness 직접값 1582와 1588은 각각 1581~1583, 1587~1589에 있다.
+- 보존한 90초 원본 두 건의 재집계에서 `054911Z`는 Root 실행 경고 9건으로 GOAL_FAILED/3, `060906Z`는 PASS/0이다. 모두 Readiness 6회, Liveness 3회다. 재측정하지 않았다.
+
+### #690 최종 운영 실측
+
+2026-12-16 Local에서 최종 44개 규칙으로 두 구간을 따로 검증했다. 아래 경로는 저장소 밖 `evidence/` 기준이며 시각은 UTC다.
+
+#### 정상 대기 900초
+
+`690-final-20261216/run-20261216T070733-994178Z`의 `measurement.json`, `assessment.json`, `event-counts.json`, `summary.json` 및 원시 로그·시계열을 대조했다. [07:07:36.174, 07:22:36.174) 동안 HTTP를 끄고 Sidekick은 0 Replica로 유지했다. 기존 서비스는 정상이고 센서 2개 모두 UP, 카운터 초기화 및 재시작은 없었다.
+
+- Readiness 60회, Liveness 30회 성공. RabbitMQ 주 스레드의 UID 0·999 감사는 각각 90건이었다. 이들은 전체 UID 요청의 일부다.
+- stdout과 Loki는 각 809건으로 이벤트 차이 0건이었다. UID 변경 요청 629건, setns 요청 90건, capability 변경 요청 90건이 모두 NOTICE였고 각 규칙의 Prometheus 증가량과 일치했다.
+- 전체 WARNING 이상 0건. 두 Root 경고의 시계열은 생성되지 않았다. 0건 판정은 로그 대조에 근거한다. 기존 12월 15일 Root UID 경고는 90건이었다.
+
+#### 두 센서의 자원 및 처리량
+
+`690-20261215`의 [08:34:14.3501619, 08:49:14.3501619) 원본과 비교했다. 두 구간 모두 30초 간격 31시점이다. CPU는 2분 rate × 1,000, working set은 bytes ÷ 1,048,576이다. 합계 최대는 시점별 합산 후 최대값이다. Sidekick과 Relay는 제외했다. 표의 수치는 12월 15일 → 16일 순서다.
+
+| 센서 | CPU 평균 / 최대 (mCPU) | working set 평균 / 최대 (MiB) | 커널 이벤트 증가량 | 최종 초당 이벤트 |
+|---|---|---|---:|---:|
+| Worker1 | 30.02 / 31.45 → 27.87 / 28.88 | 72.57 / 73.46 → 61.80 / 62.40 | 13,766,436 → 13,288,376 | 14,764.86 |
+| Worker2 | 28.70 / 29.68 → 27.58 / 28.85 | 62.88 / 63.59 → 61.90 / 62.62 | 13,789,392 → 13,292,693 | 14,769.66 |
+| 합계 | 58.72 / 61.13 → 55.45 / 57.73 | 135.46 / 136.74 → 123.69 / 124.83 | 27,555,828 → 26,581,069 | 29,534.52 |
+
+두 측정에서 커널 드롭과 출력 큐 드롭 증가는 센서별로 모두 0건이었다. 이벤트 증가량은 평가 양끝의 카운터 차이이며 초당 값은 이를 900으로 나눴다. 최종 구간 내부의 커널 지표 scrape는 센서당 30개였다. 반올림 전 기준으로 평균 CPU는 3.27 mCPU, 평균 메모리는 11.76 MiB 감소했다. 커널 이벤트도 974,759건(3.54%) 적었고, 이전 측정에서는 HTTP와 전달 구성도 가동했다. 규칙 변경만의 효과를 분리할 수 없다.
+
+#### HTTP 활성 상태의 개별 전달
+
+`690-discord-po690-test-20d1f9367997`의 [07:47:29.4469410, 07:57:49.8375482) 구간이다. `discord.csv`의 고유 메시지 ID 6개에서 Snowflake 서버 생성 시각을 다시 계산했다. Falco JSON의 규칙명과 탐지 UTC로 각 1건에 대응했다. Relay 로그에는 개별 이벤트 ID가 없어 응답 순서만으로 연결하지 않았다.
+
+| 탐지 UTC | 실행 | 심각도 | Discord 생성 UTC | 지연(ms) |
+|---|---|---|---|---:|
+| 07:52:43.829310989 | mount-product-f | WARNING | 07:52:44.419 | 589.69 |
+| 07:52:43.925305604 | jq | WARNING | 07:52:45.199 | 1,273.69 |
+| 07:52:44.123845844 | cp | WARNING | 07:52:46.165 | 2,041.15 |
+| 07:55:02.636339069 | /runc | WARNING | 07:55:02.741 | 104.66 |
+| 07:55:03.124201565 | chmod | ERROR | 07:55:03.783 | 658.80 |
+| 07:55:03.125791945 | ls | WARNING | 07:55:04.669 | 1,543.21 |
+
+- 시험 Pod의 격리 디렉터리 `/etc/pam.d`에서 UID 65532의 chmod 성공으로 Mode Set ERROR, ls의 EACCES(-13)로 Access Denied WARNING이 발생했다. 나머지 네 건은 Root Process Execution이다. **6/6 서버 생성 30초 이내**, 평균 1,035.20ms였다. 클라이언트 최초 표시 시각은 기록되지 않았다.
+- 두 센서 stdout과 `loki-all.json`은 각각 585건으로 차이가 없었다. RabbitMQ 555건은 모두 NOTICE였고 두 Root 경고는 없었다. 구간 안의 600초 scrape 간 Readiness 40회, Liveness 20회 증가를 확인했다. 시험 Pod 30건 중 비TTY 셸 등 24건이 NOTICE였다.
+- `prom-rules.json`에서 Root 실행은 최초 관측 3 → 4, Mode Set·Access Denied·Non-TTY Shell은 각각 최초 1이었다. RabbitMQ 센서의 07:47:51.201~07:57:21.201 구간에서 UID 요청 396, setns 57, capability 57 증가가 같은 시각의 로그와 일치했다.
+- `prom-inputs.json`의 accepted는 07:47:35.269~07:57:35.269에 731 → 1,298로 567건 증가했다. 같은 구간의 stdout도 567건이다. 나머지 18건은 마지막 비교 scrape 이후 발생했다. `prom-outputs.json`의 webhook ok는 최초 3 → 6이었다. 처음 관측한 계열에 가상의 시작값 0을 넣지 않았다.
+- `falcosidekick.log`의 HTTP 204와 `discord-relay.log`의 Discord HTTP 200은 각 6건이며 모두 첫 시도에 성공했다. NOTICE 579건에 대응하는 추가 전달은 확인되지 않았다. 채널 전체 이력은 별도로 확보하지 않았다.
+
+#### 잔여 탐지 정확성 문제와 복구
+
+- **생성 훅 3건 확인.** 두 Local Worker의 containerd 2.3.4가 참조하는 `/etc/containerd/cri-base.json`에 `createContainer` 훅 `/kind/bin/mount-product-files.sh`가 있다. 스크립트는 jq로 OCI bundle 경로를 읽고 cp로 kind 노드의 product 정보를 rootfs로 복사한다. `falco-pxkkx.log`에서 runc PID 12596 → mount-product-f(`/usr/bin/bash`, 12603) → jq(12604)·cp(12605)의 계보와 순서가 일치한다. 이후 12596은 UID 65532로 sleep을 실행했다. [runc의 훅 실행 위치](https://github.com/opencontainers/runc/blob/bb14dabeb7185bb72c8c86735d090dcb20f36587/libcontainer/rootfs_linux.go#L211-L224)는 rootfs 전환 전이다.
+- **exec 초기화 1건 추정.** 수동 exec 직후 `/runc`(이름 `6`, PID 15754)와 runc CHILD(15757)의 부모 PID가 15736으로 같다. 이후 셸과 chmod·ls는 UID 65532였다. 14절의 runc 1.4.3 초기화와 부합하지만 FD 경로·인자·capability 전체는 없다. 시험 Pod는 RabbitMQ 전용 예외 밖이다. 네 건 모두 애플리케이션의 권한 상승을 입증하지 않는다.
+- **운영 범위.** 백엔드 6개·Frontend·RabbitMQ의 실제 Local OCI 설정에도 같은 생성 훅이 있다. 서비스 재생성·장애 복구 중 같은 경고가 발생할 수 있으나 빈도는 실측하지 않았다. Dev에서는 kind 훅 존재를 가정하지 않고 [런타임과 메시 검증 항목](README.md#dev-메시-편입-후-탐지-영향-확인)을 따른다. 추가 예외는 적용하지 않았다.
+- **복구 확인.** `restored.txt`와 복구 당시 Local 조회에서 시험 Pod 삭제, Falco 2/2 Ready, Sidekick 0/0, HTTP 비활성 및 최종 규칙 체크섬 `1aee1b93…` 유지를 확인했다. 정상 대기 및 개별 전달의 검증 범위에 장시간 부하와 Dev·Prod 실측은 포함되지 않는다.
