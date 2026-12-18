@@ -22,7 +22,7 @@
 |---|---|
 | 차트 저장소 | `https://blob.istio.io/istio-release/charts` |
 | 차트 | `base`·`cni`·`istiod` **1.31.5** |
-| 이미지 | `docker.io/istio/pilot:1.31.5`, `docker.io/istio/install-cni:1.31.5`, sidecar `docker.io/istio/proxyv2:1.31.5`(Kyverno 허용 목록과 같음, #576) |
+| 이미지 | `docker.io/istio/pilot:1.31.5`, `docker.io/istio/install-cni:1.31.5`, sidecar `docker.io/istio/proxyv2:1.31.5`(Kyverno 허용 목록에는 `peakorder`에서 쓰는 proxyv2만 있음, #576·#713) |
 
 ## 바꾼 설정
 
@@ -95,4 +95,4 @@ helm --kube-context "$CTX" uninstall istio-base -n istio-system
 
 ## 버전 올리기
 
-차트 버전과 이미지 태그를 바꿀 때는 Kyverno 이미지 허용 목록(`deploy/platform/base/kyverno-policies/restrict-image-registries.yaml`)을 같은 PR에서 바꾼다. Local에서 먼저 확인한다.
+차트 버전과 이미지 태그를 바꿀 때는 Kyverno 이미지 허용 목록(`deploy/platform/base/kyverno-policies/restrict-image-registries.yaml`)의 `proxyv2` 태그를 같은 PR에서 바꾼다. 허용 목록은 `peakorder`에만 적용되므로 sidecar 이미지(`proxyv2`)만 들어 있다(#713). Local에서 먼저 확인한다.
