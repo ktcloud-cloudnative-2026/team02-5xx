@@ -121,7 +121,7 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 | webhook 실패 정책 | Fail(`forceFailurePolicyIgnore` 끔). 1단계(#688)가 아니라 2단계(#703)에서 켠다 | Ignore면 Kyverno가 응답하지 못하는 동안 서명 없는 이미지도 검사 없이 통과한다 |
 | admission 배치 | 서로 다른 노드 강제(required anti-affinity), 롤아웃 1개씩(maxSurge 0, maxUnavailable 1) | 노드 분산을 선호만 하면(ScheduleAnyway) 노드 장애 뒤 2개가 한 노드에 모이고, 그 노드가 다시 멈추면 약 6분 동안 검사가 멈춘다 |
 
-- Fail은 공통 values라 prod에도 적용된다. prod 정책이 Audit·Warn이어도 Kyverno가 응답하지 못하면 peakorder Pod 생성이 거부된다. prod에 반영하기 전에 따로 확인한다.
+- Fail은 공통 values라 prod에도 적용된다. prod 정책이 Audit·Warn이어도 Kyverno가 응답하지 못하면 peakorder의 Pod와 Deployment·StatefulSet 생성·수정이 거부된다. prod에 반영하기 전에 따로 확인한다.
 
 ### 두 단계로 나누는 이유
 
@@ -240,7 +240,14 @@ dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 �
 
 ### 2단계: 실패 정책 Fail (#703)
 
-공통 values의 `features.forceFailurePolicyIgnore.enabled`를 `false`로 바꾼다. 그러면 Kyverno가 응답하지 못할 때 `peakorder` Pod 생성이 거부된다. 다른 namespace는 정책 대상이 아니라 영향이 없다.
+공통 values의 `features.forceFailurePolicyIgnore.enabled`를 `false`로 바꾼다. 그러면 Kyverno가 응답하지 못할 때 `peakorder`의 Pod와 Deployment·StatefulSet 생성·수정이 거부된다.
+
+- 새 Pod가 뜨지 못한다(배포, HPA 확장, 노드 장애 뒤 재생성). HPA가 개수를 바꾸는 것 자체(`deployments/scale`)는 webhook 대상이 아니라 막히지 않지만, 늘어날 Pod는 만들어지지 않는다.
+- Deployment·StatefulSet을 바꾸는 Argo CD Sync와 `kubectl rollout restart`도 거부된다.
+- 다른 namespace는 영향이 없다. 근거(dev, 12-18 확인)
+  - Kyverno 검사 webhook 2개(`vpol.validate.kyverno.svc-ignore`, `ivpol.validate.kyverno.svc-ignore-finegrained-verify-image-signatures`)의 namespaceSelector는 `peakorder`만 고른다. 정책 3개도 `peakorder`만 대상으로 한다.
+  - 나머지 1개 `protect-generation-labels.kyverno.svc`는 모든 namespace를 보지만 `generate.kyverno.io/policy-name` 라벨이 붙은 리소스에만 걸린다. generate 정책이 없어 dev에 이 라벨이 붙은 리소스는 없다(Pod·Deployment·StatefulSet·DaemonSet·ConfigMap·Secret·Service·ServiceAccount 조회).
+  - 그래서 monitoring(Alloy·Tempo 등), `kyverno`, `kube-system` Pod는 Kyverno가 응답하지 못해도 만들어진다. 비상 해제의 `kyverno` namespace scale도 막히지 않는다.
 
 병합 조건: 1단계 dev 반영 순서 4번이 정상이어야 한다. Deny 적용 뒤 dev 태그 배포가 거부 없이 끝나고, HPA 확장 때 서명 검사 시간이 webhook 제한 시간(15초)보다 충분히 짧아야 한다. Fail에서는 15초를 넘긴 요청이 거부되기 때문이다. 서명 검사 시간은 아래와 같이 확인했고, dev 태그 배포가 남았다.
 
@@ -273,6 +280,7 @@ dev 백엔드 6개 Deployment의 Pod 템플릿 그대로 Pod 생성 요청을 `-
   - 실제 HPA 확장과 새 Pod Ready까지의 시간
   - Fail 상태의 응답 시간과 부하 중 응답 시간
   - 동시 6건을 넘는 경우(여러 서비스 동시 배포와 HPA 확장이 겹치거나, 노드 장애로 Pod 여러 개가 한꺼번에 다시 만들어질 때)
+  - 외부 조회 장애. 서명 검증은 GHCR과 Rekor 등 외부 서비스를 조회한다. 이 조회가 느려지거나 실패해 15초를 넘으면 Fail에서는 Pod 생성이 거부된다(배포, HPA 확장, 노드 장애 뒤 재생성 모두). 시험하지 않았고, Kyverno의 검증 결과 캐시로 이 영향이 줄어드는지도 확인하지 않았다. 반영 뒤에는 중단 조건의 "dry-run 10초 초과 반복"과 `FailedCreate`로 알아챈다.
   - 메시 편입 뒤 Pod 템플릿(앱, `istio-validation`, `istio-proxy` 컨테이너). 12-17 백엔드 6개가 모두 편입됐다. `istio/proxyv2`는 서명 검증 대상이 아니어서 시간은 거의 늘지 않을 것으로 보지만 재지 않았다. dev 반영 순서 3번에서 잰다.
 - k6 부하로 실제 HPA 확장을 일으켜 새 Pod Ready까지의 전체 시간을 재는 것은 하지 않기로 했다(12-16). Kyverno 때문에 늘어나는 시간은 admission 단계뿐이고 위에서 쟀다. 부하 중 Kyverno가 느려질 가능성은 낮다고 판단했다(측정 아님). admission에 CPU 한도가 없고(요청 100m), 측정 때 worker CPU 사용률은 3~4%였다(12-08 k6 부하 중에도 9%). 반영 뒤 느려지면 아래 중단 조건(dry-run 10초 초과 반복)으로 잡는다.
 

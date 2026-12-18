@@ -547,7 +547,7 @@ cosign verify-attestation "$IMAGE" --type cyclonedx \
 - 서명을 건너뛰는 임시 경로는 두지 않는다. [Sigstore 상태](https://status.sigstore.dev)에서 장애가 풀린 것을 확인한 뒤, 실패한 main 실행을 다시 실행한다(Actions의 Re-run failed jobs).
   - 재실행은 이미지를 다시 빌드하므로 digest가 바뀔 수 있다. 서명은 새로 게시된 digest에 붙고, dev 태그 PR도 그 실행에서 만들어진다.
 - 급한 수정이 있어도 서명 없는 이미지를 dev에 올리지 않는다. dev Kyverno는 Deny라 서명 없는 이미지는 거부된다(prod는 서명 이미지 승격 전까지 Audit).
-- 클러스터 쪽 검증(Kyverno)도 Rekor 등 외부 서비스에 접근한다. webhook 실패 정책은 Fail(#703)이라 검증이 제한 시간(15초)을 넘기면 Pod 생성이 거부되고 Deployment가 다시 시도한다([kyverno.md](advanced/kyverno.md#enforcedeny-전환)).
+- 클러스터 쪽 검증(Kyverno)도 Rekor 등 외부 서비스에 접근한다. webhook 실패 정책은 Fail(#703)이라 검증이 제한 시간(15초)을 넘기면 Pod 생성이 거부되고 Deployment가 다시 시도한다. Argo CD Sync로 Deployment를 바꿀 때도 같은 검증을 거쳐 거부될 수 있다([kyverno.md](advanced/kyverno.md#enforcedeny-전환)).
 
 ## 최종 동작·검증·잔여 범위 (2026-12-01)
 

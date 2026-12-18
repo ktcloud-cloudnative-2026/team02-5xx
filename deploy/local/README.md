@@ -1077,7 +1077,7 @@ kubectl --context kind-peakorder-local auth can-i delete pods -n peakorder --as=
 
 ## 배포 정책 구성 — Kyverno (선택)
 
-이미지 허용 목록·`latest` 금지·팀 GHCR 서명 검증 정책을 Local에서 검증한다(#570). Dev와 같은 공통 values(`deploy/platform/kyverno/values.yaml`)와 정책 base(`deploy/platform/base/kyverno-policies`)를 쓴다. 정책은 Dev와 같이 Deny라 위반 이미지는 배포가 거부된다. Kyverno가 응답하지 못하면 `peakorder` Pod 생성도 거부된다(webhook 실패 정책 Fail, #703). 풀어야 할 때는 kyverno.md의 비상 해제를 따른다. admission controller 2개를 서로 다른 worker에 띄우므로 worker 2대가 필요하다(팀 `kind-config.yaml` 기준). 운영·전환 내용은 [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md)를 참고한다.
+이미지 허용 목록·`latest` 금지·팀 GHCR 서명 검증 정책을 Local에서 검증한다(#570). Dev와 같은 공통 values(`deploy/platform/kyverno/values.yaml`)와 정책 base(`deploy/platform/base/kyverno-policies`)를 쓴다. 정책은 Dev와 같이 Deny라 위반 이미지는 배포가 거부된다. Kyverno가 응답하지 못하면 `peakorder` Pod·Deployment·StatefulSet 생성·수정도 거부된다(webhook 실패 정책 Fail, #703). 풀어야 할 때는 kyverno.md의 비상 해제를 따른다. admission controller 2개를 서로 다른 worker에 띄우므로 worker 2대가 필요하다(팀 `kind-config.yaml` 기준). 운영·전환 내용은 [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md)를 참고한다.
 
 ```sh
 helm repo add kyverno https://kyverno.github.io/kyverno/
