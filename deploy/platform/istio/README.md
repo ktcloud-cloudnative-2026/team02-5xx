@@ -95,4 +95,4 @@ helm --kube-context "$CTX" uninstall istio-base -n istio-system
 
 ## 버전 올리기
 
-차트 버전과 이미지 태그를 바꿀 때는 Kyverno 이미지 허용 목록(`deploy/platform/base/kyverno-policies/restrict-image-registries.yaml`)의 `proxyv2` 태그를 같은 PR에서 바꾼다. 허용 목록은 `peakorder`에만 적용되므로 sidecar 이미지(`proxyv2`)만 들어 있다(#713). Local에서 먼저 확인한다.
+차트 버전과 이미지 태그를 바꿀 때는 Kyverno 이미지 허용 목록(`deploy/platform/base/kyverno-policies/restrict-image-registries.yaml`)의 `proxyv2` 태그를 같은 PR에서 바꾼다. 허용 목록은 `peakorder`에만 적용되므로 sidecar 이미지(`proxyv2`)만 들어 있다(#713). 롤링하는 동안 옛 태그와 새 태그의 `proxyv2`가 함께 뜨므로, 두 태그를 허용 목록에 잠깐 같이 두고 롤아웃이 끝난 뒤 옛 태그를 빼는 PR을 따로 올린다. Local에서 먼저 확인한다.
