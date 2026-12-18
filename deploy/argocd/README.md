@@ -151,6 +151,7 @@ AppProject를 먼저 갱신한 뒤 Application을 만든다. 순서가 바뀌어
 - `peakorder` Pod와 metrics-server Pod의 이름·UID·재시작 횟수가 등록 전과 같음
 - `kubectl top nodes`, HPA `TARGETS`가 값을 보임(metrics-server)
 - 서비스 API 정상, 앱 로그에 RabbitMQ 연결 오류 없음
+- 메시 지표 수집 유지(network-policies-dev Sync 뒤): dev는 mTLS STRICT라 Prometheus가 15020으로만 수집한다. `allow-monitoring-mesh-metrics`가 빠지면 서비스 지표가 0이 되고, 대상이 0개라 TargetDown도 울리지 않는다. dev Prometheus에서 `count by (job) (up{namespace="peakorder"} == 1)`이 서비스마다 Ready Pod 수와 같으면 정상이다.
 
 ### Local 검증 (2026-12-18, Local kind + Argo CD v3.6.1)
 
