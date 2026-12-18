@@ -1,0 +1,106 @@
+# Descheduler
+
+## 목적
+서비스 Pod를 노드 두 곳에 나눠 두면 노드 하나가 멈춰도 다른 노드의 Pod가 서비스를 계속한다(이중화).
+그런데 노드가 멈추면 그 노드의 Pod가 남은 노드에 다시 뜨고, 노드가 복구된 뒤에도 쿠버네티스는 이미 떠 있는 Pod를 옮기지 않는다. 그래서 Pod가 한쪽 노드에 몰린 채로 남고, 그 노드까지 멈추면 서비스 전체가 멈춘다.
+Descheduler는 노드 복구 뒤 몰린 Pod를 하나씩 내보내(Eviction) 스케줄러가 비어 있는 노드에 다시 띄우게 한다. 몰린 상태가 계속 남는 것을 막아 이중화를 유지한다.
+
+## 범위
+- dev 전용이다. dev는 서비스마다 Pod가 2개 이상이라 하나를 내보내도 남은 Pod가 서비스를 계속한다. prod는 서비스마다 Pod가 1개라, 내보내면 새 Pod가 뜰 때까지 서비스가 멈춘다.
+- prod에는 values만 두고 Argo CD Application은 만들지 않는다. prod에 실수로 반영될 여지를 없애기 위해서다. prod가 필요해지면 따로 PR로 올린다.
+- 대상은 `peakorder` 네임스페이스뿐이다. 시스템 구성 요소(kyverno, istio 등)는 건드리지 않는다.
+
+## 설정
+values: `deploy/platform/descheduler/values.yaml`
+
+| 항목 | 값 | 이유 |
+| --- | --- | --- |
+| 차트 | descheduler 0.37.0 (이미지 v0.37.0) | |
+| 실행 방식 | CronJob, 2분마다 | 한 번 돌고 끝나서 멈추기(suspend)가 쉽다 |
+| 대상 | `peakorder` 네임스페이스 | 시스템 구성 요소는 건드리지 않는다 |
+| 전략 | RemovePodsViolatingTopologySpreadConstraint | 노드 간 분산 규칙(Topology Spread)을 어긴 Pod만 내보낸다 |
+| nodeFit | true | 옮겨 갈 노드가 없으면 내보내지 않는다(노드 장애 중에는 동작하지 않음) |
+| 한 번에 내보내는 수 | 1개 | 같은 서비스 Pod 2개가 한꺼번에 빠지지 않게 천천히 나눈다 |
+
+주의
+- podProtections를 직접 쓰면 차트 기본값이 덮어써진다. 우리 서비스는 emptyDir을 써서 `PodsWithLocalStorage` 보호에 걸리므로, `defaultDisabled`에 꼭 넣는다(빠지면 하나도 내보내지 않는다).
+- `PodsWithoutPDB` 보호는 넣지 않는다. v0.37.0 Local 시험에서 PDB가 있는 Pod까지 "PDB 없음"으로 걸러 전부 막았다. PDB는 Eviction API가 따로 지킨다.
+
+## Local 검증 결과 (2026-12-16)
+환경: Local kind worker 2대, main 최신(#695, #696 반영). 개인 overlay로 이중화(ha) 설정을 얹고, Local에는 HPA가 없어 백엔드 6개는 replicas 2로 맞췄다. 서비스 7개 모두 worker·worker2에 1개씩인 상태에서 시작했다.
+
+| 시각 | 일 | 결과 |
+| --- | --- | --- |
+| 15:43 | worker2 정지(`docker stop`) | 15:44 NotReady, 약 15:49 Pod 7개가 worker에 새로 뜸(서비스마다 2개 모두 worker) |
+| 15:49~16:36 | 장애 중(약 53분) | 디스케줄러는 계속 돌았지만 내보낸 Pod 0개. 옮길 노드가 없어 nodeFit에 걸림 |
+| 16:36 | worker2 재시작(`docker start`) | 16:38 Ready |
+| 17:02~17:14 | 재분산 | 2분마다 1개씩 내보내고 새 Pod가 worker2에 뜸. 12분 만에 서비스 7개 모두 worker·worker2 1개씩으로 복구 |
+| 17:18 | 다 나뉜 뒤 | 내보낸 Pod 0개. 반복 Eviction 없음 |
+
+- rabbitmq는 PVC 보호로 매번 제외됐다.
+- 16:38 Ready 뒤 17:02까지 재분산이 늦어진 것은 위 "설정"의 주의 두 가지(podProtections) 때문이다. 고친 뒤 바로 시작됐다.
+- 멈추기 확인(12-16 17:25): `--set suspend=true`로 upgrade하면 CronJob SUSPEND가 True가 된다.
+
+아직 안 한 것
+- 재분산 중 k6 부하로 서비스 응답 확인
+- RBAC 최소 권한 확인(아래 "권한")
+
+## 멈추는 방법
+
+디스케줄러는 CronJob이라 지우지 않고 일시 정지(suspend)할 수 있다. 기본값은 `suspend: false`(켜짐)다.
+
+급할 때(바로 멈춤)
+​```sh
+kubectl -n kube-system patch cronjob descheduler -p '{"spec":{"suspend":true}}'
+​```
+- Argo CD로 관리하는 환경에서는 Sync 때 Git 값(켜짐)으로 되돌아간다. 오래 멈출 거면 아래처럼 Git에 올린다.
+
+평소(오래 멈춤)
+- values.yaml에 `suspend: true`를 넣어 PR로 반영한다.
+- Local(Helm 직접 설치)은 upgrade로 바꾼다.
+​```sh
+helm upgrade descheduler descheduler/descheduler -n kube-system -f deploy/platform/descheduler/values.yaml --set suspend=true
+​```
+
+다시 켜기
+- Git의 `suspend: true`를 되돌리거나, Local은 `--set suspend=true`를 빼고 같은 명령으로 upgrade한다.
+- `--reuse-values`를 붙이면 지난번 값(`suspend=true`)이 그대로 남아 켜지지 않는다.
+
+확인
+​```sh
+kubectl -n kube-system get cronjob descheduler
+​```
+SUSPEND가 True면 멈춘 상태, False면 켜진 상태다. 멈춰도 이미 실행 중인 Job은 끝까지 돈다(최대 한 번).
+
+## 멈춰야 하는 경우
+아래 상황에서는 시작 전에 멈추고(suspend), 끝나면 다시 켠다. 멈추고 켠 사람이 팀에 알린다.
+
+| 상황 | 이유 | 할 일 |
+| --- | --- | --- |
+| k6 부하 시험·장애 시험 중 | 시험 중에 Pod를 내보내면 시험 결과에 디스케줄러 영향이 섞인다 | 시험 전에 멈추고 끝난 뒤 켠다 |
+| Kyverno 또는 istiod webhook 이상 | 실패 정책이 Fail이라(Kyverno #704, istiod 사이드카 주입) 응답하지 못하면 새 Pod 생성이 거부된다. 디스케줄러가 Pod를 내보내면 새 Pod가 뜨지 못해 그 서비스는 Pod 1개로 버틴다 | 바로 멈춘다. `FailedCreate` 이벤트(`failed calling webhook`)가 보이면 멈춤 대상이다 |
+| 노드가 한꺼번에 재시작된 직후(예: dev VM 아침 재시작) | 복구 뒤 몇십 분 동안 2분마다 Pod를 1개씩 내보낸다. 정상 동작이지만 그동안 Pod 교체가 계속 일어난다 | 멈출 필요는 없다. 그 시간에 다른 dev 작업을 하면 재분산 중인지 먼저 확인한다 |
+## 한계
+
+| 한계 | 내용 | 대응 |
+| --- | --- | --- |
+| 같은 노드로 되돌아가 반복될 수 있음 | 내보낸 Pod가 다시 몰린 노드에 뜨면 다음 실행에서 또 내보낸다 | nodeFit true, 한 번에 1개로 줄였다. Local 시험에서는 다 나뉜 뒤 반복 Eviction이 없었다. dev에서 다시 확인한다 |
+| prod에는 쓸 수 없음 | prod는 서비스마다 Pod가 1개라 내보내면 새 Pod가 뜰 때까지 서비스가 멈춘다 | dev 전용으로 둔다(위 "범위") |
+| 내보낸 Pod가 Error로 끝남 | 종료되는 Pod가 Completed가 아니라 Error 상태로 남는 현상이 있다(디스케줄러가 아닌 일반 종료에서도 보임) | 원인 확인 전이다. 서비스 동작에는 영향이 없었다. 후속 과제로 본다 |
+| 노드 장애 중에는 동작하지 않음 | 옮길 노드가 없으면 내보내지 않는다(nodeFit). 장애 동안의 쏠림은 이중화와 PDB가 버틴다 | 의도한 동작이다 |
+| 분산만 맞춘다 | 노드 간 Pod 개수(Topology Spread)만 보고, CPU·메모리 사용량 차이는 보지 않는다 | 필요하면 다른 전략을 따로 검토한다 |
+| 검증 범위 | Local에서만 확인했다. 재분산 중 서비스 응답(k6)과 dev 동작은 아직 확인하지 않았다 | dev 설치 후 노드를 멈췄다 복구해 확인한다(#699) |
+## 권한
+
+
+Local에서 차트가 만든 ClusterRole `descheduler`를 확인했다(2026-12-18, 차트 0.37.0).
+
+| 리소스 | 동작 | 용도 |
+| --- | --- | --- |
+| pods, nodes, namespaces, persistentvolumeclaims, poddisruptionbudgets, priorityclasses | get, watch, list | 상태 조회(판단용) |
+| pods/eviction | create | Pod 내보내기 요청 |
+| events | create, update | 내보낸 기록 남기기 |
+
+- `pods`에 delete 권한이 없다. Pod를 직접 지우지 않고 Eviction API로만 내보낸다. Eviction API는 PDB(#696, maxUnavailable 1)를 지키므로, PDB가 막으면 내보내지 않는다.
+- Secret, ConfigMap, Deployment 등 다른 리소스 권한은 없다.
+- 한계: ClusterRole이라 권한상으로는 모든 네임스페이스의 Pod를 내보낼 수 있다. `peakorder`만 대상으로 하는 것은 values 설정(namespaces include)이고, 권한으로 막는 것은 아니다. 범위를 권한으로도 줄이려면 차트 기본 RBAC을 끄고 직접 만들어야 해서 이번에는 하지 않는다.
