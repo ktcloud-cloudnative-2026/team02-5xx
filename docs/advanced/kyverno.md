@@ -244,9 +244,22 @@ dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 �
 
 병합 조건: 1단계 dev 반영 순서 4번이 정상이어야 한다. Deny 적용 뒤 dev 태그 배포가 거부 없이 끝나고, HPA 확장 때 서명 검사 시간이 webhook 제한 시간(15초)보다 충분히 짧아야 한다. Fail에서는 15초를 넘긴 요청이 거부되기 때문이다. 서명 검사 시간은 아래와 같이 확인했고, dev 태그 배포가 남았다.
 
+#### 차트 렌더 비교 (2026-12-18)
+
+`kyverno-dev` Application과 같은 조건(차트 저장소 `https://kyverno.github.io/kyverno/`, 차트 3.10.0, release `kyverno`, namespace `kyverno`, CRD 포함)으로 main의 values와 이 PR의 values를 각각 `helm template`했다. helm은 Argo CD repo-server에 든 것(v4.3.1)을 Local kind에서 썼다.
+
+| 항목 | 결과 |
+| --- | --- |
+| 렌더 결과 | 두 쪽 모두 92,894줄 |
+| 차이 | 1줄. `kyverno-admission-controller` Deployment 인자 `--forceFailurePolicyIgnore=true` → `false` |
+| dev 현재 값 | admission 인자 `--forceFailurePolicyIgnore=true`(main 렌더와 같음) |
+
+- 다른 리소스(webhook 설정, RBAC, CRD, 다른 컨트롤러)는 바뀌지 않는다. Sync하면 admission Pod 템플릿만 바뀌어 1개씩 교체된다.
+- webhook 설정은 렌더 결과가 아니라 admission이 실행 중에 만든다. 그래서 Fail 적용 여부는 Sync 뒤 클러스터에서 확인한다(dev 반영 순서 2번).
+
 #### dev 서명 검사 시간 (2026-12-16 14:30)
 
-dev 백엔드 6개 Deployment의 Pod 템플릿 그대로 Pod 생성 요청을 `--dry-run=server`로 보냈다. Pod는 만들어지지 않고, Kyverno를 포함한 admission 전체 시간이 잡힌다. HPA 최대가 3개라 한 번에 늘어나는 Pod는 서비스마다 1개다. 그래서 6개 서비스가 함께 늘어나는 경우를 동시 6건으로 봤다.
+dev 백엔드 6개 Deployment의 Pod 템플릿 그대로 Pod 생성 요청을 `--dry-run=server`로 보냈다. Pod는 만들어지지 않고, Kyverno를 포함한 admission 전체 응답 시간이 잡힌다. 측정 때 dev는 정책 Deny, webhook 실패 정책 Ignore였고, 메시에 편입된 서비스는 order뿐이었다. HPA 최대가 3개라 한 번에 늘어나는 Pod는 서비스마다 1개다. 그래서 6개 서비스가 함께 늘어나는 경우를 동시 6건으로 봤다.
 
 | 요청 | 시간 | 결과 |
 | --- | --- | --- |
@@ -254,12 +267,18 @@ dev 백엔드 6개 Deployment의 Pod 템플릿 그대로 Pod 생성 요청을 `-
 | 6건 동시, 3회 | 4.9~8.3초 | 18건 모두 통과 |
 
 - 가장 느린 요청도 webhook 제한 시간(15초)보다 6.7초 짧았다. 끝난 뒤 `peakorder` Pod 수는 그대로(15개)였다.
-- 서명 검사는 Audit·Warn일 때(12-09 dev 반영)부터 Pod 생성 때마다 해 왔다. 그래서 Deny·Fail로 바꿔도 Pod 생성 시간은 늘지 않는다. Fail에서 달라지는 것은 15초를 넘긴 요청이 통과 대신 거부된다는 점이다.
-- k6 부하로 실제 HPA 확장을 일으켜 새 Pod Ready까지의 전체 시간을 재는 것은 하지 않기로 했다(12-16). Kyverno 때문에 늘어나는 시간은 admission 단계뿐이고 위에서 쟀다. 부하 중 Kyverno가 느려질 가능성도 낮다. admission에 CPU 한도가 없고(요청 100m), 측정 때 worker CPU 사용률은 3~4%였다(12-08 k6 부하 중에도 9%). 반영 뒤 느려지면 아래 중단 조건(dry-run 10초 초과 반복)으로 잡는다.
+- 30건이 webhook 오류로 검사 없이 통과(Ignore)한 것이 아님을 dev Prometheus의 API 서버 지표로 확인했다(12-18 조회). 측정 구간(14:25~14:35)에 Kyverno webhook 2개(`vpol.validate.kyverno.svc-ignore`, `ivpol.validate.kyverno.svc-ignore-finegrained-verify-image-signatures`)가 각각 약 30건에 HTTP 200으로 응답했고, 400·503 응답과 `apiserver_admission_webhook_fail_open_count` 증가는 0이었다.
+- 서명 검사는 Audit·Warn일 때(12-09 dev 반영)부터 Pod 생성 때마다 해 왔다. 그래서 Deny 전환으로 검사 단계가 새로 생기지는 않았다. Fail은 검사 내용이 같아 응답 시간도 같을 것으로 보지만, Fail 상태에서는 재지 않았다. Fail에서 달라지는 것은 15초를 넘기거나 webhook 호출이 실패한 요청이 통과 대신 거부된다는 점이다.
+- 확인하지 못한 것
+  - 실제 HPA 확장과 새 Pod Ready까지의 시간
+  - Fail 상태의 응답 시간과 부하 중 응답 시간
+  - 동시 6건을 넘는 경우(여러 서비스 동시 배포와 HPA 확장이 겹치거나, 노드 장애로 Pod 여러 개가 한꺼번에 다시 만들어질 때)
+  - 메시 편입 뒤 Pod 템플릿(앱, `istio-validation`, `istio-proxy` 컨테이너). 12-17 백엔드 6개가 모두 편입됐다. `istio/proxyv2`는 서명 검증 대상이 아니어서 시간은 거의 늘지 않을 것으로 보지만 재지 않았다. dev 반영 순서 3번에서 잰다.
+- k6 부하로 실제 HPA 확장을 일으켜 새 Pod Ready까지의 전체 시간을 재는 것은 하지 않기로 했다(12-16). Kyverno 때문에 늘어나는 시간은 admission 단계뿐이고 위에서 쟀다. 부하 중 Kyverno가 느려질 가능성은 낮다고 판단했다(측정 아님). admission에 CPU 한도가 없고(요청 100m), 측정 때 worker CPU 사용률은 3~4%였다(12-08 k6 부하 중에도 9%). 반영 뒤 느려지면 아래 중단 조건(dry-run 10초 초과 반복)으로 잡는다.
 
 #### Local 시험 (2026-12-16)
 
-Local kind(worker 2대)의 main 설정(Deny, admission 노드 분리)에서 admission 인자만 `--forceFailurePolicyIgnore=false`로 바꿨다. 시험용 namespace에 Deny 정책을 두고, 서명된 팀 GHCR 이미지와 서명 없는 이미지(#543 이전)를 `--dry-run=server`로 만들었다. 끝난 뒤 시험 정책과 namespace를 지우고 `kyverno-dev` Sync로 main 설정(Ignore)에 되돌렸다.
+Local kind(worker 2대)의 main 설정(Deny, admission 노드 분리)에서 admission 인자만 `--forceFailurePolicyIgnore=false`로 바꿨다. 시험용 namespace에 Deny 정책을 두고, 서명된 팀 GHCR 이미지와 서명 없는 이미지(#543 이전)를 `--dry-run=server`로 만들었다. 끝난 뒤 시험 정책과 namespace를 지우고 main 설정(Ignore)에 되돌렸다. 되돌리기는 개인 Local에 따로 등록해 둔 Argo CD Application(dev와 같은 이름 `kyverno-dev`, Helm 차트 3.10.0)의 Sync로 했다. Local README의 Helm 직접 설치와 다른 개인 시험 구성이다.
 
 | 상황 | 결과 |
 | --- | --- |
@@ -279,17 +298,26 @@ Local kind(worker 2대)의 main 설정(Deny, admission 노드 분리)에서 admi
 
 각 단계 전에 담당자 확인을 받는다. `kyverno-dev`는 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
 
-1. 팀에 공지하고, dev 부하·장애 시험이 없는 시간에 한다. Sync 전에 admission 2개가 w1·w2에서 Ready인지, Pending Pod가 없는지, worker별 메모리 requests를 확인해 기록한다.
+1. 팀에 공지하고, dev 부하·장애 시험이나 다른 dev 반영(메시 등)과 겹치지 않는 시간에 한다. 거부가 생겼을 때 원인을 구분하기 위해서다. Sync 전에 admission 2개가 w1·w2에서 Ready인지, Pending Pod가 없는지, worker별 메모리 requests를 확인해 기록한다.
 2. `kyverno-dev` Sync. admission 인자만 바뀌고 1개씩 교체된다. 끝나면 webhook 3개가 Fail이고 admission이 노드마다 1개 Ready인지 확인한다.
-3. 확인(`--dry-run=server`): nginx는 `restrict-image-registries`로 거부, dev 서비스 7개 이미지는 통과(각각 걸린 시간 기록), 서명 없는 이미지는 `verify-image-signatures`로 거부. 명령은 위 "dev 반영 순서"와 "비상 해제"의 복구 확인과 같다.
-4. Sync 후 30분 동안 `kubectl get events -A --field-selector reason=PolicyViolation`와 `peakorder` 배포 상태를 보고, "failed calling webhook"으로 거부된 정상 배포가 없는지 확인한다.
+3. 확인(`--dry-run=server`): nginx는 `restrict-image-registries`로 거부, dev 서비스 7개 이미지는 통과(각각 걸린 시간 기록), 서명 없는 이미지는 `verify-image-signatures`로 거부. 메시 편입 뒤 백엔드 6개 Pod 템플릿(sidecar 포함)으로 1건씩·동시 6건 시간도 Fail 상태에서 다시 잰다(위 "dev 서명 검사 시간"과 같은 방법). 명령은 위 "dev 반영 순서"와 "비상 해제"의 복구 확인과 같다.
+4. Sync 후 30분 동안 아래를 본다. PolicyViolation 이벤트는 정책 위반만 남기고 webhook 호출 실패는 남기지 않는다. 호출 실패로 Pod 생성이 거부되면 ReplicaSet에 `FailedCreate` 이벤트(`failed calling webhook`)가 남고 Deployment의 Ready 수가 모자란다.
+
+   ```sh
+   kubectl -n peakorder get events --field-selector reason=FailedCreate
+   kubectl -n peakorder get deploy
+   kubectl -n peakorder get rs | awk 'NR==1 || $2!=$3'
+   kubectl get events -A --field-selector reason=PolicyViolation
+   ```
+
+   `FailedCreate`가 없고, Deployment가 모두 원하는 수만큼 Ready이고, 원하는 수와 현재 수가 다른 ReplicaSet이 없으면 정상이다. `FailedCreate`가 있으면 아래 "비상 해제"의 webhook 구분부터 본다.
 
 #### 중단·되돌리기 조건
 
 | 상황 | 할 일 |
 | --- | --- |
 | 새 admission이 5분 넘게 Pending이거나 Ready가 되지 않음 | 다음 단계로 가지 않는다. 남은 admission 1개가 검사하는 동안 원인을 보고, 풀리지 않으면 되돌린다 |
-| 서비스 이미지(서명됨)가 webhook 호출 실패·시간 초과로 거부됨 | 되돌린다 |
+| 서비스 이미지(서명됨)가 Kyverno webhook 호출 실패·시간 초과로 거부됨(`FailedCreate`) | 되돌린다 |
 | 서비스 이미지 확인 dry-run이 10초를 넘는 일이 반복됨(제한 15초에 가까움) | 되돌리고 서명 검사 지연 원인(Rekor 등)을 본다 |
 | admission 2개 모두 응답하지 않음 | 비상 해제 B로 먼저 풀고, 그다음 되돌린다 |
 
@@ -306,6 +334,11 @@ required anti-affinity는 이미 떠 있는 admission에도 걸려 있다. 그�
 
 ### 비상 해제
 
+먼저 어느 webhook이 거부했는지 본다. `peakorder` Pod 생성은 Kyverno와 istiod(sidecar 주입) webhook을 모두 거치고, 둘 다 실패 정책이 Fail이다. 거부 메시지(`FailedCreate` 이벤트)의 `failed calling webhook "<이름>"`에서 이름을 확인한다.
+
+- `vpol.validate.kyverno.svc…`, `ivpol.validate.kyverno.svc…`: Kyverno다. 아래 A·B를 쓴다.
+- `*.sidecar-injector.istio.io`: istiod(메시)다. A·B로는 풀리지 않는다. 메시 담당에게 알리고 메시 문서(`deploy/components/mesh/README.md`의 되돌리기, `deploy/platform/istio/README.md`)를 따른다.
+
 | 상황 | 1단계(Ignore) | 2단계(Fail) |
 | --- | --- | --- |
 | Kyverno는 응답하는데 정책이 잘못 거부 | A. admission을 0개로 줄인다. 정상 종료하면서 webhook 설정을 지워 검사 없이 통과한다(Local 확인) | A와 같다 |
@@ -320,7 +353,7 @@ kubectl delete validatingwebhookconfiguration kyverno-resource-validating-webhoo
 kubectl delete mutatingwebhookconfiguration kyverno-resource-mutating-webhook-cfg
 ```
 
-Local 시험(2026-12-15, kind worker 2대): 실패 정책을 Fail로 바꾸고 admission 2개가 모두 있는 worker를 `docker pause`로 멈췄다. 시험용 namespace에 Deny 정책을 두고 서명 없는 이미지를 `--dry-run=server`로 만들었다. 끝난 뒤 시험 정책을 지우고 `kyverno-dev` Sync로 main 설정(Ignore)에 되돌렸다.
+Local 시험(2026-12-15, kind worker 2대): 실패 정책을 Fail로 바꾸고 admission 2개가 모두 있는 worker를 `docker pause`로 멈췄다. 시험용 namespace에 Deny 정책을 두고 서명 없는 이미지를 `--dry-run=server`로 만들었다. 끝난 뒤 시험 정책을 지우고 main 설정(Ignore)에 되돌렸다(개인 Local에 등록한 Argo CD Application `kyverno-dev`의 Sync, 아래 12-16 시험과 같음).
 
 | 단계 | 결과 |
 | --- | --- |
