@@ -1,7 +1,7 @@
-# dev 클러스터 공통 구성용 AppProject(#577). prod `platform-prod`와 같은 허용 범위를 둔다.
+# dev 클러스터 공통 구성용 AppProject(#577, #717).
 # - metrics-server(kube-system, #711), Istio(istio-system, #510), Falco(falco), Kyverno(kyverno, #590)를 Argo CD로 배포할 때 쓴다.
-# - 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick, #575)를 렌더해 나온 종류로 한정했다.
-#   Local kind의 Argo CD v3.6.1에서 시험용 Application을 Sync해 확인했다(docs: deploy/argocd/README.md).
+# - 허용 종류는 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick, #575)를 렌더한 결과와 Falco 수신 정책(#717)을 기준으로 한다.
+#   Local kind의 Argo CD v3.6.1에서 기존 차트의 시험용 Application을 Sync해 확인했다(docs: deploy/argocd/README.md).
 #   Istio·Falco Application과 values는 각 담당 작업 PR로 들어온다. 이 파일은 허용만 한다.
 # - 클러스터 범위 리소스 중 Namespace·CRD·admission webhook은 이름(name, Argo CD v3.6 지원)으로 Istio·Falco 것만 허용한다.
 # - 클러스터 권한(ClusterRole·ClusterRoleBinding·APIService·CRD·admission webhook)을 만들 수 있으므로,
@@ -73,6 +73,9 @@ spec:
       kind: ValidatingWebhookConfiguration
       name: "istio*"
   namespaceResourceWhitelist:
+    # Falco 센서와 Sidekick의 수신 정책(#717). 프로젝트의 모든 대상 namespace에 적용된다.
+    - group: networking.k8s.io
+      kind: NetworkPolicy
     - group: ""
       kind: ServiceAccount
     - group: ""

@@ -1386,8 +1386,8 @@ RabbitMQ 관련 stdout WARNING 12건도 확인했다. 로그와 카운터의 측
 **현재 Local은 적용 완료 상태다.** 센서 metrics 활성화, HTTP 출력 비활성화, Sidekick 0 Replica와 두 Monitor를 유지한다. 다음은 저장소 루트 PowerShell에서 향후 승인된 변경을 검토할 때의 절차다. #661 워크로드와 알림 활성화 overlay는 적용하지 않는다.
 
 1. 적용 전 사용하던 정상 센서 렌더와 기존 정책·Monitor의 유무를 기록한다. 이전 센서가 설치돼 있다면 해당 버전에서 `$previousSensor`에 보관할 파일 경로를 지정한 뒤 `kubectl kustomize deploy/platform/local/falco -o $previousSensor`로 저장소 밖에 보관하고 적용 전 diff 0을 확인한다. 현재 렌더를 과거 복구본으로 사용하지 않는다.
-2. `deploy/platform/local/falco`에는 센서와 `metrics-ingress.yaml`이 함께 있다. 신규 설치 시 8765 정책을 먼저 적용하고 그다음 센서를 적용한다. 이 정책은 별도 수집 진입점을 설치하지 않아도 센서와 함께 유지된다.
-3. `deploy/platform/local/falco-metrics`에는 두 Monitor와 `sidekick-ingress.yaml`이 있다. Sidekick이 존재하면 #661의 `falco-sidekick-ingress`가 센서 수신을 허용하는지 먼저 확인한다. 두 정책을 합치면 같은 falco Namespace의 Falco Pod와 monitoring의 Prometheus Pod가 TCP 2801에 접근할 수 있다. 수집 정책만 먼저 설치하면 기존 센서의 입력이 차단될 수 있다. 기존 센서 수신 정책을 대체하지 않는다.
+2. `deploy/platform/local/falco`는 공통 Base의 센서와 `deploy/platform/base/falco/metrics-ingress.yaml`을 함께 적용한다. 신규 설치 시 8765 정책을 먼저 적용하고 그다음 센서를 적용한다. 이 정책은 별도 수집 진입점을 설치하지 않아도 센서와 함께 유지된다.
+3. `deploy/platform/local/falco-metrics`는 `deploy/platform/base/falco-monitors`의 두 Monitor와 `deploy/platform/base/falco-sidekick-metrics/sidekick-ingress.yaml`을 함께 적용한다. Sidekick이 존재하면 #661의 `falco-sidekick-ingress`가 센서 수신을 허용하는지 먼저 확인한다. 두 정책을 합치면 같은 falco Namespace의 Falco Pod와 monitoring의 Prometheus Pod가 TCP 2801에 접근할 수 있다. 수집 정책만 먼저 설치하면 기존 센서의 입력이 차단될 수 있다. 기존 센서 수신 정책을 대체하지 않는다.
 
 ```powershell
 $ctx = 'kind-peakorder-local'
@@ -1404,7 +1404,7 @@ foreach ($entry in $sensor,$monitors) {
 diff 0은 변경 없음, 1은 차이 검토가 필요하다. Windows에서 외부 diff를 찾지 못하면 [Git for Windows 설정](../README.md)을 확인한다. 오류, 규칙 누락, 예상 밖 권한·HTTP 출력 변경이 있으면 중단한다. 아래 명령은 필요한 단계만 실행하며 실패 시 진행하지 않는다.
 
 ```powershell
-kubectl --context $ctx apply -f "$sensor/metrics-ingress.yaml"
+kubectl --context $ctx apply -f "deploy/platform/base/falco/metrics-ingress.yaml"
 if ($LASTEXITCODE) { throw '센서 접근 정책 적용 실패' }
 kubectl --context $ctx apply -k $sensor
 if ($LASTEXITCODE) { throw '센서 적용 실패' }
@@ -1430,7 +1430,7 @@ kubectl --context $ctx diff -f $previousSensor
 if ($LASTEXITCODE) { throw '복구본 불일치 또는 diff 오류' }
 ```
 
-이전 버전에 8765 정책이 없었고 지표 노출이 종료된 경우에만 `kubectl --context $ctx delete -f "$sensor/metrics-ingress.yaml"`로 신규 정책을 제거한다. 센서 2/2, 사용자 규칙 18개, HTTP 출력 비활성화, Sidekick 0 Replica와 기존 수집 상태를 다시 확인한다.
+이전 버전에 8765 정책이 없었고 지표 노출이 종료된 경우에만 `kubectl --context $ctx delete -f "deploy/platform/base/falco/metrics-ingress.yaml"`로 신규 정책을 제거한다. 센서 2/2, 사용자 규칙 18개, HTTP 출력 비활성화, Sidekick 0 Replica와 기존 수집 상태를 다시 확인한다.
 
 #### 후속 검토
 
