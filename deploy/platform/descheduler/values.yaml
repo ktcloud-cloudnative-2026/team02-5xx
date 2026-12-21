@@ -31,6 +31,7 @@ deschedulerPolicy:
             namespaces:
               include:
                 - "peakorder"
+                - "envoy-gateway-system"
             constraints:
               - DoNotSchedule
               - ScheduleAnyway
