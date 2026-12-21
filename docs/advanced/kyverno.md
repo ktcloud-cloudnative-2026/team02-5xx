@@ -134,7 +134,7 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
 | 단계 | 바꾸는 것 | 실패 정책 |
 | --- | --- | --- |
 | 1단계(#688, 12-16 dev 반영) | 정책 Deny, admission 노드 분리(required anti-affinity), 1개씩 교체 | Ignore 그대로 |
-| 2단계(#703) | 실패 정책 Fail | Fail |
+| 2단계(#703, 12-21 dev 반영) | 실패 정책 Fail | Fail |
 
 - 한 번의 `kyverno-dev` Sync로 둘을 같이 바꾸면, admission이 서로 다른 노드에 있는지 확인하기 전에 Fail이 켜진다. 노드 장애 시험(아래)에서 보듯 admission이 한 노드에 모인 채 Fail이면 복구 배포가 막힌다.
 - 나누면 문제가 생겼을 때 배치 때문인지 Fail 때문인지 구분할 수 있고, 되돌릴 때도 Fail을 먼저 끈 뒤 배치를 되돌리면 된다.
@@ -242,7 +242,7 @@ dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 �
 | 끝난 뒤 | `peakorder` Pod 이름·UID·재시작 횟수 Sync 전과 같음. Pending 0개. PolicyReport 67건 모두 pass |
 
 - 서명 검증까지 가는 요청은 dry-run 1건에 약 4.5~6.5초 걸렸다(서비스 이미지 7개 허용, 서명 없는 이미지 거부). 서명 검증 전에 거부되는 요청은 0.1~0.6초였다. Pod를 새로 만들 때마다 이만큼 늦어질 수 있어, 4번(HPA 확장 시간)에서 확인한다.
-- 4번 중 HPA 확장 때 서명 검사 시간은 12-16 14:30에 쟀다(아래 2단계 "dev 서명 검사 시간"). 다음 dev 태그 배포와 5번(2단계 #703 병합)은 남았다.
+- 4번 중 HPA 확장 때 서명 검사 시간은 12-16 14:30에 쟀다(아래 2단계 "dev 서명 검사 시간"). dev 태그 배포는 12-21 #719(Auth)가 거부 없이 끝났고, 5번(2단계 #704 병합)도 같은 날 했다(아래 2단계 "dev 반영 결과").
 
 ### 2단계: 실패 정책 Fail (#703)
 
@@ -255,7 +255,15 @@ dev 부하·장애 시험 일정과 조율하고, 각 단계 전에 담당자 �
   - 나머지 1개 `protect-generation-labels.kyverno.svc`는 모든 namespace를 보지만 `generate.kyverno.io/policy-name` 라벨이 붙은 리소스에만 걸린다. generate 정책이 없어 dev에 이 라벨이 붙은 리소스는 없다(Pod·Deployment·StatefulSet·DaemonSet·ConfigMap·Secret·Service·ServiceAccount 조회).
   - 그래서 monitoring(Alloy·Tempo 등), `kyverno`, `kube-system` Pod는 Kyverno가 응답하지 못해도 만들어진다. 비상 해제의 `kyverno` namespace scale도 막히지 않는다.
 
-병합 조건: 1단계 dev 반영 순서 4번이 정상이어야 한다. Deny 적용 뒤 dev 태그 배포가 거부 없이 끝나고, HPA 확장 때 서명 검사 시간이 webhook 제한 시간(15초)보다 충분히 짧아야 한다. Fail에서는 15초를 넘긴 요청이 거부되기 때문이다. 서명 검사 시간은 아래와 같이 확인했고, dev 태그 배포가 남았다.
+병합 조건: 1단계 dev 반영 순서 4번이 정상이어야 한다. Deny 적용 뒤 dev 태그 배포가 거부 없이 끝나고, HPA 확장 때 서명 검사 시간이 webhook 제한 시간(15초)보다 충분히 짧아야 한다. Fail에서는 15초를 넘긴 요청이 거부되기 때문이다. 서명 검사 시간은 아래와 같이 확인했고, dev 태그 배포는 아래 "병합 조건 확인"과 같이 끝났다.
+
+#### 병합 조건 확인: dev 태그 배포 (2026-12-21)
+
+Deny 적용(12-16) 뒤 처음으로 새 서명 이미지를 dev에 실제 배포했다. Auth README 변경(#716)으로 main CI가 Auth 이미지를 만들어 Trivy 검사·Cosign 서명 후 GHCR에 올렸고, 자동 태그 PR #719(작성자 외 1명 승인)를 병합해 Argo CD 자동 Sync로 배포됐다.
+
+- 14:56~14:57 Auth Pod 2개가 1개씩 교체돼 2/2 Ready, 재시작 0, w1·w2에 1개씩
+- 새 Pod 2개 PolicyReport: 정책 3개 모두 pass. `peakorder` FailedCreate·거부 이벤트 0
+- 그래서 #704를 병합했다(main `57f2d16`).
 
 #### 차트 렌더 비교 (2026-12-18)
 
@@ -312,6 +320,8 @@ Local kind(worker 2대)의 main 설정(Deny, admission 노드 분리)에서 admi
 
 각 단계 전에 담당자 확인을 받는다. `kyverno-dev`는 수동 Sync라 병합만으로는 dev가 바뀌지 않는다.
 
+Sync는 Argo CD 화면이나 `argocd app sync`로 한다. `kubectl patch`로 `operation`을 넣으면 Application의 syncOptions가 적용되지 않는다. 그러면 `ServerSideApply=true`가 빠져, 바뀐 것이 없는 큰 CRD 3개(`clusterpolicies`·`policies`·`mutatingpolicies`)가 annotation 크기 초과로 실패한다(12-21 확인). patch를 쓸 때는 `operation.sync.syncOptions`에 `CreateNamespace=true`, `ServerSideApply=true`를 함께 넣는다.
+
 1. 팀에 공지하고, dev 부하·장애 시험이나 다른 dev 반영(메시 등)과 겹치지 않는 시간에 한다. 거부가 생겼을 때 원인을 구분하기 위해서다. Sync 전에 admission 2개가 w1·w2에서 Ready인지, Pending Pod가 없는지, worker별 메모리 requests를 확인해 기록한다.
 2. `kyverno-dev` Sync. admission 인자만 바뀌고 1개씩 교체된다. 끝나면 webhook 3개가 Fail이고 admission이 노드마다 1개 Ready인지 확인한다.
 3. 확인(`--dry-run=server`): nginx는 `restrict-image-registries`로 거부, dev 서비스 7개 이미지는 통과(각각 걸린 시간 기록), 서명 없는 이미지는 `verify-image-signatures`로 거부. 메시 편입 뒤 백엔드 6개 Pod 템플릿(sidecar 포함)으로 1건씩·동시 6건 시간도 Fail 상태에서 다시 잰다(위 "dev 서명 검사 시간"과 같은 방법). 명령은 위 "dev 반영 순서"와 "비상 해제"의 복구 확인과 같다.
@@ -325,6 +335,20 @@ Local kind(worker 2대)의 main 설정(Deny, admission 노드 분리)에서 admi
    ```
 
    `FailedCreate`가 없고, Deployment가 모두 원하는 수만큼 Ready이고, 원하는 수와 현재 수가 다른 ReplicaSet이 없으면 정상이다. `FailedCreate`가 있으면 아래 "비상 해제"의 webhook 구분부터 본다.
+
+#### dev 반영 결과 (2026-12-21)
+
+#704 병합 후 팀에 공지하고 16:00~16:36에 위 순서 1~4를 했다. 서비스 Pod에는 변화가 없었다.
+
+| 단계 | 결과 |
+| --- | --- |
+| 1. 사전 상태 | admission 2개 w1·w2 Ready, Pending Pod 0, Deployment 7개 2/2·RabbitMQ 1/1, FailedCreate 0. 메모리 requests w1 5,496Mi(34%), w2 6,682Mi(85%) |
+| 2. Sync | 바뀐 리소스는 `kyverno-admission-controller` Deployment 1개. admission 1개씩 교체(약 1분), 새 Pod가 w1·w2에 1개씩 Ready. 검사 webhook 2개(`vpol.validate.kyverno.svc-fail`, `ivpol.validate.kyverno.svc-fail-finegrained-verify-image-signatures`) Fail |
+| 3. 거부·허용 | `nginx:1.27` 거부(`restrict-image-registries`), 서명 없는 이미지(prod 현재 Auth 태그) 거부(`verify-image-signatures`). 서비스 7개 Pod 템플릿(sidecar 포함) 모두 통과 |
+| 3. 시간(Fail) | 1건씩 5.3~8.4초, 백엔드 6개 동시 3회 5.0~9.1초. 제한 15초 안, 중단 기준(10초 반복) 없음 |
+| 4. 30분 관찰 | 5분마다 확인. FailedCreate 0, Deployment 모두 Ready, ReplicaSet 불일치 0, admission 재시작 0, PolicyReport fail 0. PolicyViolation 3건은 모두 3번의 시험용 dry-run |
+
+- 서명 검사 최대 9.1초는 중단 기준 10초에 가깝다. 12-16 Ignore 상태(4.6~8.3초)와 큰 차이는 없다. 느려지면 아래 중단 조건으로 판단한다.
 
 #### 중단·되돌리기 조건
 
@@ -406,7 +430,7 @@ Local 시험(2026-12-15, kind worker 2대): 실패 정책을 Fail로 바꾸고 a
 ### 남은 확인
 
 - 실제 VM이 꺼졌을 때 첫 요청 대기·거부 시간: 12-15 dev 시험은 kubelet 정지라 확인되지 않았다. VM 전원 끄기 시험 때 잰다.
-- 2단계(#703): 남은 병합 조건(다음 dev 태그 배포) 확인 후 dev 반영과 30분 관찰. Fail 환경 전체 복구는 Local에서 확인했다(12-16).
+- 2단계(#703): dev 반영과 30분 관찰을 마쳤다(12-21). Fail은 공통 values라 prod에도 적용되므로 prod 반영 전에 따로 확인한다(위 2단계).
 - prod: 서명 이미지 승격 → prod PolicyReport 위반 0건 → prod overlay patch 삭제.
 
 ## 허용 목록 변경·예외
