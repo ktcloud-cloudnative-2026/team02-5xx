@@ -73,11 +73,17 @@ $loadOrder = @'
     - /etc/falco/rules.d/stable-output-overrides.yaml
     - /etc/falco/rules.d/peakorder-rules.yaml
 '@
-$expected = 19
-if (!$WorkingTree -and !$before.Contains('- rule: PeakOrder Root Process Execution')) { $expected = 18 }
+# The current policy has 17 custom rules. Archived sensors may include
+# the UID warning (#686) and, later, the execution warning (#690).
+$custom = [IO.File]::ReadAllText((Join-Path $rulesDir 'peakorder-rules.yaml'))
+$hasRootUid = $custom -cmatch '(?m)^- rule: PeakOrder Root UID State After Change\r?$'
+$hasRootExec = $custom -cmatch '(?m)^- rule: PeakOrder Root Process Execution\r?$'
+if (($WorkingTree -and ($hasRootUid -or $hasRootExec)) -or ($hasRootExec -and !$hasRootUid)) {
+    throw 'Unexpected Root warning policy. Use -RulesRef for archived sensors.'
+}
+$expected = 17 + [int]$hasRootUid + [int]$hasRootExec
 foreach ($render in @($before, $after)) {
     $yaml = $render.Replace("`r`n", "`n")
-    if ($expected -eq 19 -and !$yaml.Contains('- rule: PeakOrder Root Process Execution')) { throw 'Missing Root execution rule.' }
     Assert-RuleFile $yaml 'peakorder-rules.yaml' $expected
     Assert-RuleFile $yaml 'stable-output-overrides.yaml' 25
     if (!$yaml.Contains('name: falco-rules') -or !$yaml.Contains('mountPath: /etc/falco/rules.d') -or

@@ -1185,7 +1185,9 @@ Dev에서 `peakorder` Pod의 `istio-proxy`와 `istio-validation`이 어떤 규�
 
 ## 15. #690 최종 Local 검수와 미검증 범위 (2026-12-16)
 
-12~14절은 각 시험 당시의 기록이다. 최종 기준은 `1d9a542`의 미커밋 작업 파일과 Local 규칙 체크섬 `1aee1b93…`이다. 이전 `485aa5fc…`(43개)와 `deadf2be…`(44개)를 구분한다. [현재 운영·복구 기준](README.md#root-uid-경고와-root-실행-탐지-690)을 따른다.
+> 아래 900초·Discord 결과는 당시 44개 구성의 기록이다. 변경 후 기준은 [#709 최종 탐지 정책](#709-최종-탐지-정책)을 따른다.
+
+12~14절은 각 시험 당시의 기록이다. 12월 16일 검수 기준은 `1d9a542`의 미커밋 작업 파일과 Local 규칙 체크섬 `1aee1b93…`이다. 이전 `485aa5fc…`(43개)와 `deadf2be…`(44개)를 구분한다. [현재 운영·복구 기준](README.md#root-uid-경고와-root-실행-탐지-690)을 따른다.
 
 ### 최신 90초 결과
 
@@ -1262,5 +1264,74 @@ Dev에서 `peakorder` Pod의 `istio-proxy`와 `istio-validation`이 어떤 규�
 
 - **생성 훅 3건 확인.** 두 Local Worker의 containerd 2.3.4가 참조하는 `/etc/containerd/cri-base.json`에 `createContainer` 훅 `/kind/bin/mount-product-files.sh`가 있다. 스크립트는 jq로 OCI bundle 경로를 읽고 cp로 kind 노드의 product 정보를 rootfs로 복사한다. `falco-pxkkx.log`에서 runc PID 12596 → mount-product-f(`/usr/bin/bash`, 12603) → jq(12604)·cp(12605)의 계보와 순서가 일치한다. 이후 12596은 UID 65532로 sleep을 실행했다. [runc의 훅 실행 위치](https://github.com/opencontainers/runc/blob/bb14dabeb7185bb72c8c86735d090dcb20f36587/libcontainer/rootfs_linux.go#L211-L224)는 rootfs 전환 전이다.
 - **exec 초기화 1건 추정.** 수동 exec 직후 `/runc`(이름 `6`, PID 15754)와 runc CHILD(15757)의 부모 PID가 15736으로 같다. 이후 셸과 chmod·ls는 UID 65532였다. 14절의 runc 1.4.3 초기화와 부합하지만 FD 경로·인자·capability 전체는 없다. 시험 Pod는 RabbitMQ 전용 예외 밖이다. 네 건 모두 애플리케이션의 권한 상승을 입증하지 않는다.
-- **운영 범위.** 백엔드 6개·Frontend·RabbitMQ의 실제 Local OCI 설정에도 같은 생성 훅이 있다. 서비스 재생성·장애 복구 중 같은 경고가 발생할 수 있으나 빈도는 실측하지 않았다. Dev에서는 kind 훅 존재를 가정하지 않고 [런타임과 메시 검증 항목](README.md#dev-메시-편입-후-탐지-영향-확인)을 따른다. 추가 예외는 적용하지 않았다.
+- **운영 범위.** 백엔드 6개·Frontend·RabbitMQ의 실제 Local OCI 설정에도 같은 생성 훅이 있다. 12월 16일에는 서비스 재생성·장애 복구 중 빈도를 측정하지 않았다. 이후 관측은 아래 #709에 기록했다. Dev에서는 kind 훅 존재를 가정하지 않고 [런타임과 메시 검증 항목](README.md#dev-메시-편입-후-탐지-영향-확인)을 따른다. 추가 예외는 적용하지 않았다.
 - **복구 확인.** `restored.txt`와 복구 당시 Local 조회에서 시험 Pod 삭제, Falco 2/2 Ready, Sidekick 0/0, HTTP 비활성 및 최종 규칙 체크섬 `1aee1b93…` 유지를 확인했다. 정상 대기 및 개별 전달의 검증 범위에 장시간 부하와 Dev·Prod 실측은 포함되지 않는다.
+
+### #709 재발 검증
+
+2026-12-21 재검토 기준은 `e01f028`이다. 아래 시각은 KST다. 기존 900초 및 Discord 6건의 결과는 각각의 시험 구간에만 적용한다.
+
+- **RabbitMQ** — `709-uid-recurrence/post-restart-uid.jsonl`의 성공한 UID 0 요청 중 조부모 실행 경로가 null인 174건에는 Root UID 경고가 없었고 빈 문자열인 845건에는 모두 경고가 있었다. 빈 문자열은 필드가 존재하므로 `not proc.aexepath[2] exists`가 실패한다. 다른 조건의 동시 실패 여부는 미확인이다.
+- **일반 exec** — `709-20261220T235235Z/A-exec`의 08:54:02.4869354~08:54:23.6620553에 Menu의 `/runc` 실행과 CHILD의 setuid(0)가 각각 WARNING이었다. 두 PID의 PPID는 26981로 같다. CHILD의 주 스레드 26994가 setuid(100)에 성공한 뒤 같은 PID로 셸이 실행됐고 명령 출력은 100이었다. RabbitMQ의 별도 Root UID 경고도 2건 있었다. stdout과 Loki는 33건씩 일치했다. Worker1의 08:53:57.635~08:54:27.635 scrape 사이에는 직전 Probe 10건을 포함해 관련 6개 규칙의 증가량과 로그가 43건씩 일치했다.
+- **자동 재기동** — `709-menu-ready-20261221`의 08:14~08:40 장애·복구 로그에서 백엔드 6개에 귀속된 서로 다른 컨테이너 ID 47개에 대해 각각 CHILD의 Root UID 경고와 그 자식 mount-product-f 및 하위 jq·cp 실행 경고를 PID·PPID로 연결했다. 초기 센서 UP 공백이 있어 전체 기동 횟수의 분모로 쓰지 않는다. 08:37:39 Payment·Cooking의 Killing과 같은 초에 기존 컨테이너에서 각각 /runc → CHILD → UID 100 셸 순서도 관측했다. preStop과 부합하지만 호출 성공이나 정상 롤링 교체를 입증하지 않는다.
+- **격리 검토** — Falco 0.45.2의 합성 SCAP에서 runc 초기화 유형과 FD 요청 경로를 조건으로 검사할 수 있었다. 같은 표식으로 호출 전 UID만 바꾼 경우 UID 이벤트에서 구분되지 않았다. 후속 프로그램의 환경 인자가 비어 있는 합성 exec에서 이전 초기화 유형이 남았다. [libs 0.26.1 파서](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/parsers.cpp)는 환경 인자가 비어 있지 않을 때 갱신한다. 실제 서비스의 표식 잔존 또는 공격 성공을 입증한 결과는 아니다. 이 값을 신뢰해 경고를 제외하지 않았다.
+
+이 시점의 44개 구성은 정상 운영 경고 제거 목표를 충족하지 못했다. HTTP가 꺼진 A 시험에서는 Discord 전달을 평가하지 않았다.
+
+### #709 최종 탐지 정책
+
+**결정과 범위.** #690에서 별도로 경고하던 성공 후 UID 0 상태와 UID 0 프로그램 실행을 제거했다. `PeakOrder Root UID State After Change`, `PeakOrder Root Process Execution`, `po_rabbitmq_runc_setuid_init`, `po_rabbitmq_runc_init_exec`만 규칙 원본에서 삭제했다. Stable 출력 재정의, 공통 매크로와 나머지 규칙은 보존했다. 개별 전달과 수집 경로도 변경하지 않았다. 집약 시험은 과거 기록이다.
+
+**원인과 선택 근거.** [runc 1.4.3의 초기화](https://github.com/opencontainers/runc/blob/v1.4.3/libcontainer/nsenter/nsexec.c#L1111-L1128) 중 UID 0 설정, [실행 준비](https://github.com/opencontainers/runc/blob/v1.4.3/libcontainer/container_linux.go#L480-L560) 및 kind 생성 훅까지 애플리케이션 컨테이너에 귀속됐다. [libs 0.26.1의 setuid 수집](https://github.com/falcosecurity/libs/blob/0.26.1/driver/modern_bpf/programs/tail_called/events/syscall_dispatched_events/setuid.bpf.c)은 결과와 요청 UID를 제공한다. 성공 후 추적 UID는 호출 전 UID를 알려 주지 않는다. 조상 부재 조건은 센서 상태에 따라 달라졌고 경로·FD·계보를 맞춘 합성 위험 사례도 예외와 일치했다. 워크로드별 예외를 늘리면 기동 환경마다 관리해야 하며 위험 사례까지 제외할 수 있다. 정상 복구 때마다 경고를 발송하면 실제 대응 대상의 식별과 개별 전달 대기열에 부담을 준다.
+
+#### 공식 자료와 적용 범위
+
+적용 버전은 Falco 0.45.2, libs 0.26.1, [Stable rules 5.2.0](https://github.com/falcosecurity/rules/blob/falco-rules-5.2.0/rules/falco_rules.yaml)이다. 아래 두 규칙은 **같은 5.2.0 태그의 다른 성숙도 파일에서 원문만 참조**했다. 둘 다 배포에 추가하지 않았다.
+
+| 공식 규칙 | 조건·심각도와 정상 동작 처리 |
+|---|---|
+| [Non sudo setuid](https://github.com/falcosecurity/rules/blob/falco-rules-5.2.0/rules/falco-incubating_rules.yaml#L747-L798) | Incubating, NOTICE. 호스트 또는 사용자명이 식별되는 컨테이너에서 `setuid` 호출을 검사한다. 성공 여부나 대상 UID 0을 필수로 요구하지 않는다. 관측 사용자가 root/UID 0이면 제외하며 일부 계정의 자기 UID 설정, sudo·su 등 알려진 실행 파일, `runc:` 접두어와 기타 정상 조건을 제외한다. `setreuid`·`setresuid` 전반이나 성공한 권한 상승을 보장하지 않는다. |
+| [Container Run as Root User](https://github.com/falcosecurity/rules/blob/falco-rules-5.2.0/rules/falco-sandbox_rules.yaml#L1592-L1615) | Sandbox, INFO, 기본 비활성. 컨테이너의 실행 이벤트 중 가상 PID 1이고 UID 0인 경우에 한정한다. 알려진 Root 실행 이미지 목록은 기본값이 비어 있다. 비특권 정책 환경에서 활성화를 고려하도록 안내하며 사용자 namespace 사용 시 한계를 명시한다. 일반 자식 실행과 실행 도중 UID 변경은 범위 밖이다. |
+
+공식 규칙은 탐지 목적에 따라 범위와 심각도를 달리한 사례다. Falco가 이 프로젝트의 두 WARNING 삭제를 권고한 것은 아니다.
+
+**예방 통제.** [Namespace](../platform/namespaces.yaml)의 `peakorder`는 Pod Security Admission Restricted v1.37을 enforce·warn·audit에 지정한다. [공식 PSA 설명](https://kubernetes.io/docs/concepts/security/pod-security-admission/)과 [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)는 일반 참조다. v1.37.0 구현의 [non-root 검사](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/pod-security-admission/policy/check_runAsNonRoot.go), [명시적 UID 0 제한](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/pod-security-admission/policy/check_runAsUser.go), [권한 상승 제한](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/pod-security-admission/policy/check_allowPrivilegeEscalation.go), [capability 제한](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/pod-security-admission/policy/check_capabilities_restricted.go)을 구분해 참조했다. 적용되는 Linux Pod의 위반 사양은 생성 단계에서 거부된다. 사용자 namespace 등 버전별 예외를 고려해야 한다.
+
+[백엔드](../apps/menu-service/base/deployment.yaml) 6개는 UID 100, [Frontend](../apps/web-frontend/base/deployment.yaml)는 101, [RabbitMQ](../platform/base/rabbitmq/rabbitmq.yaml)는 999로 선언했다. 모두 `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, capabilities ALL 제거, RuntimeDefault seccomp, 읽기 전용 루트 파일시스템과 API 토큰 자동 마운트 해제를 사용한다. [Security Context 설명](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)의 `no_new_privs`는 exec를 통한 추가 권한 획득을 제한한다. 읽기 전용 루트와 토큰 설정은 프로젝트의 별도 통제다. 이 구성이 모든 UID 변경·커널 침해를 차단하거나 실제 Dev·Prod 적용을 보증하지 않는다.
+
+**수용한 위험.** 실행 중 성공한 UID 0 변경은 UID 요청 NOTICE에 남지만 그 자체로 Discord 경고를 보내지 않는다. 별도 UID 호출도 다른 규칙 일치도 없는 Root 실행은 기록과 경고가 모두 없을 수 있다. EPERM·EACCES 거부 WARNING, capset 요청 NOTICE 및 성공 후 지정된 고위험 effective capability ERROR, 중요 파일 침해·의심 실행 탐지는 유지된다. 이들은 단독 권한 획득의 즉시 탐지를 완전히 대체하지 않는다. 제거된 두 규칙의 신규 매칭 지표도 사라지며 기존 Loki·Prometheus 이력은 그대로 둔다.
+
+#### 변경 범위 정적 검사 및 격리 검증
+
+- **정적 검사 통과.** Helm 4.3.1로 chart 9.2.2를 재생성하고 `render.ps1 -Check` 및 Falco 0.45.2 `-V`·`-L`로 확인했다. 활성 이름은 이전 44개에서 두 이름만 빠진 42개다. 원본의 삭제 범위 밖 내용은 동일하다. `prepare.ps1`로 작업본 17개와 과거 사용자 규칙 19개(`e01f028`)·18개(`1d9a542`)를 구분하고 HTTP 인자만 다른 센서 쌍, 로드 순서, ConfigMap 본문 및 개별 전달 Sidekick을 대조했다. [번들 식별과 원복](README.md#재현과-규칙-보존)을 따른다.
+- **기존 합성 SCAP 9건 재생 통과.** 13~14절과 동일하게 Kubernetes 범위를 시험 PID로 대체했다. 기존 출력에서 두 규칙을 제외한 뒤 규칙명·심각도·출력 필드를 비교했다. `after-exec`, `dual-root`, `reuid`, `resuid`는 UID 감사만, `normal-lifecycle`은 감사 3건, `eper`·`eaccess`는 각각 감사와 거부 WARNING이 남았다. `exec-root`·`execveat-root`는 이벤트 0건으로 탐지 손실을 확인했다. capability 관련 코드는 동일하며 해당 동작 시험을 반복하지 않았다.
+- **전달 검증 범위.** 기존 6건 중 Root 실행 4건은 새 정책의 기대 알림에서 제외한다. 나머지 민감 파일 WARNING·ERROR의 과거 개별 전달 기록은 변경 없는 경로의 근거다. 새 번들로 Discord 시험을 수행하지 않았으며 30초 내 전달을 새로 확인했다고 기록하지 않는다.
+
+### #709 Local 42개 규칙 최종 검증
+
+**2026-12-21 PASS.** 증적은 저장소 밖 `evidence/709-final42-20261221T003957Z/`에 보관했다. 15절의 44개 구성 900초 시험과 Discord 6건, A-exec 및 장애·복구 기록은 모두 변경 전 결과다.
+
+#### 적용과 측정 범위
+
+- `kind-peakorder-local`의 기존 설치본과 `e01f028`의 `restore44.yaml` 비교 결과는 diff 0이었다. `sensor42.yaml` 적용 시 규칙 ConfigMap과 DaemonSet의 규칙 체크섬이 변경됐다. 롤아웃은 09:41:13 KST에 완료됐고 적용 후 diff도 0이었다. 두 센서의 `checksum/rules`는 `02ca77e308b84396e094f577333ef215e33974701bd3f44f344cb083baf8e449`로 일치했다.
+- 두 센서의 Falco 0.45.2 기동 로그에서 Stable → 출력 재정의 → 사용자 규칙 순서와 스키마 검사 성공을 확인했다. 적용 ConfigMap과 원본 일치, 오프라인 활성 목록 비교로 Stable 25개와 사용자 정의 17개를 확인했다. 실행 중인 Pod 안에서 규칙을 다시 열거하지 않았다.
+- `window.json` 기준 UTC `[2026-12-21T00:41:53.149693200Z, 2026-12-21T00:43:23.149693200Z)`의 90초다. HTTP 비활성, Sidekick 0/0을 유지했다. 서비스 재배포, 장애 시험, Discord 재전송은 수행하지 않았다.
+
+#### 감사 로그와 지표
+
+| 규칙 (PeakOrder 접두어 생략) | 90초 stdout | 90초 Loki | Worker1 scrape 경계 카운터 | 같은 경계의 로그 |
+|---|---:|---:|---:|---:|
+| UID Change Request | 64 | 64 | 36 → 121 (+85) | 85 |
+| Capability Change Request | 9 | 9 | 5 → 17 (+12) | 12 |
+| User Or Mount Namespace Setns Request | 9 | 9 | 5 → 17 (+12) | 12 |
+| 합계 | 82 | 82 | +109 | 109 |
+
+- 82건 모두 NOTICE이며 전체 WARNING 이상 0건이다. `event-counts.json`에서 양쪽에만 있는 이벤트는 각각 0건이다. Kubelet 직접 조회의 RabbitMQ Readiness 성공은 347 → 353, Liveness 성공은 172 → 175였다. Prometheus의 전후 원시 샘플과 양립했으며 주 스레드 UID 0·999 설정 성공과 capset 감사도 각각 9건이었다.
+- Worker1 `falco-wcmbq`의 실제 scrape 비교 범위는 09:41:31.216~09:43:31.216 KST다. 90초 밖의 27건을 포함해 109건이었다. `scrape-pairs.json`의 세 규칙 × 네 구간에서 각 증가량과 로그 수가 모두 일치했다. Worker2 `falco-rbfcs`의 09:41:41.167~09:43:41.167 KST에는 매칭 이벤트와 해당 시계열이 모두 없었다. 부재를 측정값 0으로 대입하지 않았다.
+- 두 센서 모두 경계 포함 30초 간격 5개 샘플에서 UP 1, 커널·출력 큐 드롭 증가 0건이었다. 두 센서 Ready 2/2, 재시작 0건이며 백엔드 6개·Frontend·RabbitMQ의 Ready와 컨테이너 신원이 유지되고 재시작 증가가 없었다.
+
+#### 집계 오류와 판정 한계
+
+첫 집계에서 선행 조회에 포함된 이전 센서 `falco-kqwx4`의 09:40:52 KST 종료 요약 12줄을 JSON 이벤트로 처리하려다 `unparsed log record`로 중단됐다. `loki-all.json` 원본을 보존하고 이전 Pod 신원과 모든 해당 행의 측정 시작 전 시각을 확인해 `excluded-old.json`으로 분리했다. 신규 센서의 로그와 동일 시간대의 과거 Prometheus 샘플로 재집계했다. 재측정 없이 `assessment.json`의 판정은 PASS, 증거 누락과 목표 미충족은 모두 0건이었다.
+
+이 결과는 정상 대기 90초에 한정한다. 생성·종료·exec를 다시 시험하지 않았으며, 이전 구성에서 실측한 개별 전달 지연을 신규 구성의 측정값으로 사용하지 않는다. 위에서 승인한 단독 Root 실행과 UID 0 설정의 독립 경고 공백은 남는다.
