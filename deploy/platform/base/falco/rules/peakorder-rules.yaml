@@ -185,14 +185,6 @@
   priority: WARNING
   tags: [peakorder, users, mitre_privilege_escalation, T1548]
 
-- rule: PeakOrder Root UID State After Change
-  desc: Successful UID call with sensor-tracked UID 0 outside identified runtime init. Not proof of a prior non-root state or detection of all root-valued ruid/suid requests.
-  condition: po_scope and po_uid_request and evt.rawres=0 and user.uid=0 and not po_runc_init_identity
-  output: >
-    PeakOrder sensor-reported UID 0 after successful UID call | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
-  priority: WARNING
-  tags: [peakorder, users, mitre_privilege_escalation, T1548]
-
 - rule: PeakOrder Capability Change Request
   desc: Audit capset and result only; reductions/repeated sets are not classified as actual elevation.
   condition: po_scope and evt.type=capset
