@@ -24,6 +24,8 @@ spec:
     - https://falcosecurity.github.io/charts
     # Kyverno 공식 Helm 차트(#570, #590)
     - https://kyverno.github.io/kyverno/
+    # 디스케줄러 공식 Helm 차트(#699)
+    - https://kubernetes-sigs.github.io/descheduler/
   destinations:
     - server: https://kubernetes.default.svc
       namespace: kube-system
@@ -77,6 +79,9 @@ spec:
       kind: ServiceAccount
     - group: ""
       kind: Service
+    # 디스케줄러 CronJob(#699)
+    - group: batch
+      kind: CronJob
     - group: ""
       kind: ConfigMap
     # Falcosidekick 설정. 알림 webhook 등 비밀값은 Git에 두지 않고 수동 생성 Secret(existingSecret)으로 넣는다.
