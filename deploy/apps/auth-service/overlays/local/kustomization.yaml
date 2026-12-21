@@ -8,4 +8,4 @@ components:
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth
     # Dev와 같은 이미지 태그를 CI 자동 갱신 PR에서 관리한다.
-    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
+    newTag: sha-205f336a366b866adc0beba2e2f9bfc76a7b21bb

@@ -10,4 +10,4 @@ components:
   - ../../components/mesh         # auth 전용(HTTPRoute URLRewrite·HPA ContainerResource)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth
-    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
+    newTag: sha-205f336a366b866adc0beba2e2f9bfc76a7b21bb
