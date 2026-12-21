@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: falco-sidekick-dev
+  namespace: argocd
+  labels:
+    app: falco-sidekick
+    team: team02
+spec:
+  project: platform-dev
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/dev/falco-sidekick
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: falco
