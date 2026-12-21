@@ -8,7 +8,7 @@ Descheduler는 노드 복구 뒤 몰린 Pod를 하나씩 내보내(Eviction) 스
 ## 범위
 - dev 전용이다. dev는 서비스마다 Pod가 2개 이상이라 하나를 내보내도 남은 Pod가 서비스를 계속한다. prod는 서비스마다 Pod가 1개라, 내보내면 새 Pod가 뜰 때까지 서비스가 멈춘다.
 - prod에는 values만 두고 Argo CD Application은 만들지 않는다. prod에 실수로 반영될 여지를 없애기 위해서다. prod가 필요해지면 따로 PR로 올린다.
-- 대상은 `peakorder` 네임스페이스뿐이다. 시스템 구성 요소(kyverno, istio 등)는 건드리지 않는다.
+- 대상은 `peakorder`와 `envoy-gateway-system`(Gateway Envoy Pod 2개, #695 분산 규칙) 네임스페이스다. Envoy는 모든 요청의 입구라 한 노드에 몰려 있으면 그 노드가 멈출 때 전체가 멈추므로 넣었다. Envoy는 `deploy/platform/gateway.yaml`의 `envoyPDB`(`minAvailable: 1`)로 1개 이상 유지된다. 그 밖의 시스템 구성 요소(kyverno, istio 등)는 건드리지 않는다.
 
 ## 설정
 values: `deploy/platform/descheduler/values.yaml`
@@ -43,33 +43,32 @@ values: `deploy/platform/descheduler/values.yaml`
 
 아직 안 한 것
 - 재분산 중 k6 부하로 서비스 응답 확인
-- RBAC 최소 권한 확인(아래 "권한")
 
 ## 멈추는 방법
 
 디스케줄러는 CronJob이라 지우지 않고 일시 정지(suspend)할 수 있다. 기본값은 `suspend: false`(켜짐)다.
 
 급할 때(바로 멈춤)
-​```sh
+```sh
 kubectl -n kube-system patch cronjob descheduler -p '{"spec":{"suspend":true}}'
-​```
+```
 - Argo CD로 관리하는 환경에서는 Sync 때 Git 값(켜짐)으로 되돌아간다. 오래 멈출 거면 아래처럼 Git에 올린다.
 
 평소(오래 멈춤)
 - values.yaml에 `suspend: true`를 넣어 PR로 반영한다.
 - Local(Helm 직접 설치)은 upgrade로 바꾼다.
-​```sh
+```sh
 helm upgrade descheduler descheduler/descheduler -n kube-system -f deploy/platform/descheduler/values.yaml --set suspend=true
-​```
+```
 
 다시 켜기
 - Git의 `suspend: true`를 되돌리거나, Local은 `--set suspend=true`를 빼고 같은 명령으로 upgrade한다.
 - `--reuse-values`를 붙이면 지난번 값(`suspend=true`)이 그대로 남아 켜지지 않는다.
 
 확인
-​```sh
+```sh
 kubectl -n kube-system get cronjob descheduler
-​```
+```
 SUSPEND가 True면 멈춘 상태, False면 켜진 상태다. 멈춰도 이미 실행 중인 Job은 끝까지 돈다(최대 한 번).
 
 ## 멈춰야 하는 경우
@@ -80,6 +79,7 @@ SUSPEND가 True면 멈춘 상태, False면 켜진 상태다. 멈춰도 이미 �
 | k6 부하 시험·장애 시험 중 | 시험 중에 Pod를 내보내면 시험 결과에 디스케줄러 영향이 섞인다 | 시험 전에 멈추고 끝난 뒤 켠다 |
 | Kyverno 또는 istiod webhook 이상 | 실패 정책이 Fail이라(Kyverno #704, istiod 사이드카 주입) 응답하지 못하면 새 Pod 생성이 거부된다. 디스케줄러가 Pod를 내보내면 새 Pod가 뜨지 못해 그 서비스는 Pod 1개로 버틴다 | 바로 멈춘다. `FailedCreate` 이벤트(`failed calling webhook`)가 보이면 멈춤 대상이다 |
 | 노드가 한꺼번에 재시작된 직후(예: dev VM 아침 재시작) | 복구 뒤 몇십 분 동안 2분마다 Pod를 1개씩 내보낸다. 정상 동작이지만 그동안 Pod 교체가 계속 일어난다 | 멈출 필요는 없다. 그 시간에 다른 dev 작업을 하면 재분산 중인지 먼저 확인한다 |
+| 메시 정책 반영·확인 중(`mesh-policies-dev` Sync 전후) | 메시 인가 확인은 sidecar 카운터(rbac.denied 등)의 Pod별 전후 차이로 보는데, Pod가 바뀌면 카운터가 0부터 다시 쌓여 비교가 안 된다 | 시작 전에 멈추고, 확인이 끝나면 켠다 |
 ## 한계
 
 | 한계 | 내용 | 대응 |
@@ -90,6 +90,7 @@ SUSPEND가 True면 멈춘 상태, False면 켜진 상태다. 멈춰도 이미 �
 | 노드 장애 중에는 동작하지 않음 | 옮길 노드가 없으면 내보내지 않는다(nodeFit). 장애 동안의 쏠림은 이중화와 PDB가 버틴다 | 의도한 동작이다 |
 | 분산만 맞춘다 | 노드 간 Pod 개수(Topology Spread)만 보고, CPU·메모리 사용량 차이는 보지 않는다 | 필요하면 다른 전략을 따로 검토한다 |
 | 검증 범위 | Local에서만 확인했다. 재분산 중 서비스 응답(k6)과 dev 동작은 아직 확인하지 않았다 | dev 설치 후 노드를 멈췄다 복구해 확인한다(#699) |
+| dev 반복 Eviction 가능성 | dev는 w1·w2 크기가 달라(#708), 분산 규칙이 권고(ScheduleAnyway)인 Pod는 내보낸 뒤 다시 w1에 떠서 2분마다 또 내보내질 수 있다. Local은 노드 크기가 같아 시험하지 못했다 | dev 확인 때 재분산 뒤 디스케줄러 로그의 eviction 수가 0으로 멈추는지 본다. 멈추지 않으면 suspend로 멈추고 원인을 확인한다 |
 ## 권한
 
 
