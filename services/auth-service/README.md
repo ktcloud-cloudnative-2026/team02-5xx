@@ -91,6 +91,13 @@ main 대상 PR에서 공통 준비 검사가 실행된 뒤 Java 21 환경에서 
 `spotlessCheck`, `test`, `build`를 실행합니다.
 검사 결과는 `CI Final`에 반영됩니다. [공통 CI 사용법](../../docs/ci.md)을 참고합니다.
 
+## 배포와 이미지 보안
+
+main에 병합되면 CI가 Auth 이미지를 만들어 Trivy로 취약점을 검사하고 Cosign으로 서명한 뒤 GHCR에 올립니다.
+이어서 dev 이미지 태그를 바꾸는 PR이 자동으로 만들어지고, 그 PR을 병합하면 Argo CD가 dev에 배포합니다.
+배포할 때 Kyverno가 이미지 출처·태그·서명을 확인하고, 통과하지 못하면 Pod 생성을 막습니다.
+자세한 내용은 [공통 CI 사용법](../../docs/ci.md)과 [Kyverno 정책](../../docs/advanced/kyverno.md)을 참고합니다.
+
 ## Gradle Wrapper 검증
 
 공식 Gradle 8.14.3 배포본의 SHA-256을 `distributionSha256Sum`에 고정했습니다.

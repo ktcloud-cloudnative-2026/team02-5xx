@@ -1,0 +1,22 @@
+# dev RabbitMQ Application(#711). prod `rabbitmq-prod`와 같은 구조다.
+# - 다른 dev 플랫폼 Application처럼 자동 동기화를 두지 않는다(수동 Sync).
+# - dev에는 같은 내용이 kubectl로 직접 적용돼 있다(#711 확인 때 차이 0). 첫 Sync는 기존 리소스를 넘겨받기만 하고 RabbitMQ를 재시작하지 않는다(README "dev 플랫폼 Application").
+# - rabbitmq-secret(username·password)은 Git에 두지 않고 수동으로 만든 것을 그대로 쓴다. 이 Application은 Secret을 관리하지 않는다.
+# - 매니페스트(deploy/platform/dev/rabbitmq → base)는 Gateway·플랫폼 담당이 관리한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rabbitmq-dev
+  namespace: argocd
+  labels:
+    app: rabbitmq
+    team: team02
+spec:
+  project: peakorder-dev
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/dev/rabbitmq
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: peakorder

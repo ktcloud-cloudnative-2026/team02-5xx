@@ -4,6 +4,8 @@ resources:
   - ../../base
 components:
   - ../../../../components/jwt-local
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # inventory 전용(HTTPRoute URLRewrite)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
     # Dev와 같은 이미지 태그를 CI 자동 갱신 PR에서 관리한다.
