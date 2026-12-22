@@ -27,13 +27,16 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy --type=merge --
 kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy --type=merge --patch-file "$F"
 ```
 
-- 두 번째 줄은 적용 전 값을 남긴다(되돌릴 때 비교용).
+- 세 번째 줄은 적용 전 `telemetry` 값을 `/tmp/telemetry-before.json`에 남긴다(되돌릴 때 비교용).
 - `--dry-run=server`가 `patched (no change)`를 출력하면 이미 선언과 같다는 뜻이다. 그러면 마지막 줄은 필요 없다.
 - 이 패치는 `spec.telemetry`만 바꾼다. 같은 값을 다시 적용해도 다른 필드는 건드리지 않는다.
 
 ## 점검
 
+새 터미널이면 `F`를 먼저 정한다(저장소 루트에서).
+
 ```sh
+F=deploy/platform/dev/gateway-tracing/envoyproxy-tracing.yaml
 kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy --type=merge --patch-file "$F" --dry-run=server
 kubectl -n envoy-gateway-system get envoyproxy peakorder-proxy \
   -o jsonpath='{.spec.telemetry}{"\n"}'
@@ -117,4 +120,15 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy \
 
 ## dev 전환 결과 (병합 패치 방식)
 
-수정 PR 병합 뒤 dev에 적용하고 결과를 여기에 적는다. 값이 이미 같으므로 `--dry-run=server`가 `patched (no change)`이면 재적용은 필요 없다.
+2026-12-22, 병합 커밋 `85f513a`(#728) 기준. `t2-dev-cp`에서 병합본 파일로 확인했고 클러스터는 바꾸지 않았다(dry-run만, 재적용 없음).
+
+| 확인 | 결과 |
+|---|---|
+| `patch --dry-run=server` | `patched (no change)`. dev가 선언과 같다. |
+| 설정 유지 | `provider` Kubernetes, `routingType` Service, 라벨 `team: team02`, `samplingRate` 100 |
+| Gateway·Envoy | `PROGRAMMED True`, Envoy Pod 2개 `3/3`(재시작 0) |
+| Gateway Trace | 요청을 만든 뒤 15분 구간에서 20건 이상 조회(조회 한도 20) |
+
+- 이 파일은 `kind`가 없어 `kubectl apply -f`로 올릴 수 없다(Local에서 `kind not set` 오류로 막힘을 확인).
+- Local은 검증용으로 넣은 `telemetry`를 제거했다. prod에는 EnvoyProxy가 없어 tracing이 적용되지 않았다(12/22 확인).
+- prod의 샘플링 비율·Gateway span 속성(클라이언트 주소·User-Agent)은 통합 배포 계획에서 정한다(#517).
