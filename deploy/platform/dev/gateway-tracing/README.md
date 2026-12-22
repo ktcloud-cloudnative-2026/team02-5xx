@@ -2,17 +2,17 @@
 
 Envoy Proxy → `monitoring`의 `alloy-otlp`(OTLP gRPC 4317) → Tempo.
 
-`deploy/platform/gateway.yaml`은 Local·dev·prod가 같이 쓰므로 바꾸지 않는다. dev의 `EnvoyProxy`에 `spec.telemetry`만 server-side apply로 더한다. **Local·prod에는 적용하지 않는다.**
+`deploy/platform/gateway.yaml`은 Local·dev·prod가 같이 쓰므로 바꾸지 않는다. dev의 `EnvoyProxy`에 `spec.telemetry`만 병합 패치로 더한다. **Local·prod에는 적용하지 않는다.**
 
-- 선언 파일: `envoyproxy-tracing.yaml` (`apiVersion`·`kind`·`metadata` 포함, `spec.telemetry`만 담음)
-- field manager: `peakorder-gateway-tracing`. 클러스터에서 누가 넣은 설정인지 보인다.
+- 선언 파일: `envoyproxy-tracing.yaml`. `EnvoyProxy` 전체가 아니라 `spec.telemetry`만 담은 병합 패치 파일이다(`apiVersion`·`kind`가 없다).
+- **`kubectl apply -f`와 `kubectl apply --server-side`로 올리지 않는다.** 아래 "사고 기록"처럼 `telemetry` 밖의 설정(`provider`, `routingType`, 라벨)이 지워져 Gateway가 503이 된다. 이 파일에는 `kind`가 없어 `apply -f`는 오류로 멈춘다.
 - `gateway.yaml`과 같이 Argo CD 관리가 아니라 손으로 적용한다(Gateway를 Argo CD로 옮기는 것은 이 범위 밖, #700 선택지 3).
 
 ## 적용 순서
 
 `gateway.yaml` → tracing 순서로 적용한다.
 
-- `gateway.yaml`은 client-side apply(`last-applied` 기준)라, `last-applied`에 없는 `telemetry`는 다시 apply해도 지우지 않는다(#695·#680 반영 때 확인).
+- `gateway.yaml`은 client-side apply(`last-applied` 기준)라, `last-applied`에 없는 `telemetry`는 다시 apply해도 지우지 않는다(#695·#680 반영 때 확인, 2026-12-22 복구 때도 `telemetry`가 그대로 남았다).
 - `EnvoyProxy`를 지우고 다시 만들거나(Envoy Gateway 재설치 포함) `kubectl replace`하면 `telemetry`가 빠진다. 그때는 `gateway.yaml` 적용 → 아래 "적용" → "점검" 순서로 다시 한다.
 
 ## 적용 (`t2-dev-cp`, 저장소 루트)
@@ -21,28 +21,29 @@ Envoy Proxy → `monitoring`의 `alloy-otlp`(OTLP gRPC 4317) → Tempo.
 
 ```sh
 F=deploy/platform/dev/gateway-tracing/envoyproxy-tracing.yaml
-M=peakorder-gateway-tracing
 kubectl -n monitoring get svc alloy-otlp
-kubectl diff --server-side --field-manager="$M" -f "$F"
-kubectl apply --server-side --field-manager="$M" -f "$F"
+kubectl -n envoy-gateway-system get envoyproxy peakorder-proxy -o jsonpath='{.spec.telemetry}' > /tmp/telemetry-before.json
+kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy --type=merge --patch-file "$F" --dry-run=server
+kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy --type=merge --patch-file "$F"
 ```
 
-- `diff`는 바뀌는 부분만 보여 준다. `telemetry` 밖의 필드가 `-`로 나오면 적용하지 않고 멈춘다.
-- 다른 manager가 소유한 필드를 다른 값으로 바꾸면 apply가 충돌(conflict)로 멈춘다. 예: 예전 `kubectl patch`로 넣은 값과 다른 `samplingRate`를 적용할 때. 충돌 메시지의 필드가 `spec.telemetry` 아래뿐인지 확인한 뒤에만 `--force-conflicts`를 붙여 한 번 다시 적용한다.
+- 두 번째 줄은 적용 전 값을 남긴다(되돌릴 때 비교용).
+- `--dry-run=server`가 `patched (no change)`를 출력하면 이미 선언과 같다는 뜻이다. 그러면 마지막 줄은 필요 없다.
+- 이 패치는 `spec.telemetry`만 바꾼다. 같은 값을 다시 적용해도 다른 필드는 건드리지 않는다.
 
 ## 점검
 
 ```sh
-kubectl diff --server-side --field-manager="$M" -f "$F"
+kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy --type=merge --patch-file "$F" --dry-run=server
 kubectl -n envoy-gateway-system get envoyproxy peakorder-proxy \
   -o jsonpath='{.spec.telemetry}{"\n"}'
 kubectl -n envoy-gateway-system get envoyproxy peakorder-proxy \
-  --show-managed-fields -o yaml | grep -n 'manager:'
+  -o jsonpath='{.spec.provider.type}{" "}{.spec.routingType}{"\n"}'
 ```
 
-- 첫 명령의 출력이 없으면 클러스터가 선언과 같다.
-- `telemetry` 값이 선언 파일과 같고, `manager:` 목록에 `peakorder-gateway-tracing`이 있어야 한다.
-- 예전 `kubectl patch`로 넣은 값과 같으면 그 manager와 소유를 나눠 가질 수 있다. 동작에는 차이가 없다.
+- 첫 명령이 `patched (no change)`를 출력하면 클러스터가 선언과 같다.
+- `telemetry` 값이 선언 파일과 같아야 한다(서버가 `group`, `kind`, `weight` 기본값을 붙여 보일 수 있다).
+- 세 번째 명령에 `Kubernetes Service`가 나와야 한다. 비어 있으면 `provider`가 지워진 것이므로 바로 "복구"를 따른다.
 
 ## 확인 (적용·재적용 뒤)
 
@@ -51,9 +52,22 @@ kubectl -n envoy-gateway-system get gateway peakorder-gateway
 kubectl -n envoy-gateway-system get pods -o wide
 ```
 
-- Gateway가 `PROGRAMMED True`이고 Envoy Pod 2개가 Ready다. 적용 전후의 Pod 이름을 비교해 재시작 여부를 기록한다.
-- Envoy Pod가 교체됐다면 2개가 서로 다른 노드에 있는지 본다.
+- Gateway가 `PROGRAMMED True`이고 Envoy Pod 2개가 모두 `3/3`(istio-proxy 포함)이다. `2/2`나 Pod 1개면 `provider` 설정이 빠진 것이다.
+- 적용 전후의 Pod 이름을 비교해 재시작 여부를 기록한다. Envoy Pod가 교체됐다면 2개가 서로 다른 노드에 있는지 본다.
+- 외부 주소로 메뉴 조회가 200인지 본다.
 - 주문 1건 뒤 Grafana(Tempo)에서 `peakorder-gateway` span부터 Cooking까지 하나의 Trace로 조회한다.
+
+## 복구 (`provider`·`routingType`이 지워졌을 때)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/main/deploy/platform/gateway.yaml -o /tmp/gateway.yaml
+kubectl diff -f /tmp/gateway.yaml
+kubectl apply -f /tmp/gateway.yaml
+kubectl -n envoy-gateway-system get pods
+```
+
+- `diff`에서 `provider`·`routingType`·`team` 라벨이 `+`로 나오면 복구되는 것이다. 일반 `kubectl apply -f`(client-side)로 올린다.
+- 복구 뒤 "점검"과 "확인"을 다시 한다. `telemetry`는 그대로 남아 있다.
 
 ## 빠지면 Trace가 끊기는 경우
 
@@ -75,7 +89,7 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy \
   --type json -p '[{"op":"remove","path":"/spec/telemetry"}]'
 ```
 
-소유한 manager와 관계없이 `telemetry`를 지운다. 이 파일에서 `telemetry`를 빼고 apply하는 방식은, 다른 manager가 같이 소유하고 있으면 지워지지 않으므로 쓰지 않는다.
+`telemetry`만 지운다. 이 파일에서 값을 빼고 다시 적용하는 방식은 병합 패치가 키를 지우지 않으므로 쓰지 않는다.
 
 ## dev 적용 결과 (2026-12-15, `kubectl patch` 방식)
 
@@ -87,6 +101,20 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy \
 - 메모리(적용 직전 → 5분 뒤): Envoy 19·20Mi → 19·23Mi, Alloy 80·87Mi → 90·90Mi, Tempo 153Mi → 272Mi. Tempo는 감시 `curl`과 조회가 만든 Trace가 섞여 있어 추적 비용으로 보지 않는다.
 - 이후 확인(#691, #700 댓글): #695(12-16)·#680(12-17) 병합 뒤 `gateway.yaml`을 다시 apply해도 `telemetry`가 남고 Gateway Trace가 이어졌다. Alloy·Tempo 중단 시험(12-16) 결과는 #691에 있다.
 
-## dev 전환 결과 (server-side apply)
+## 사고 기록: server-side apply 적용 (2026-12-22, #724)
 
-병합 뒤 dev에 적용하고 결과를 여기에 적는다.
+#724에서 이 폴더를 `kubectl apply --server-side --force-conflicts --field-manager=peakorder-gateway-tracing`로 dev에 적용했다. 그 결과 `EnvoyProxy`의 `spec.provider`와 `routingType`이 지워졌다.
+
+- 증상: Envoy Pod가 1개 `2/2`(istio-proxy 없음)로 다시 만들어졌고, STRICT mTLS(#683) 때문에 서비스가 평문을 거부해 dev 외부 요청이 503이었다. 약 14:42~14:56, 약 13분.
+- 원인(증상과 일치하는 추정): `gateway.yaml`을 일반 `kubectl apply`(client-side)로 올린 객체에 server-side apply를 하면, client-side가 소유하던 필드가 새 field manager로 넘어간다. 그 manager가 `telemetry`만 담은 설정을 올렸으므로 나머지 필드가 지워졌다.
+- 적용 전 `kubectl diff --server-side`는 이 삭제를 보여 주지 못했다(diff 0). 충돌 오류(`kubectl-patch`와 `backendRefs`)도 위 순서에서는 `--force-conflicts`로 넘어가므로 안전 장치가 되지 못한다.
+- 같은 이유로 파일이 `EnvoyProxy` 전체 형태이던 이전 버전은 일반 `kubectl apply -f`로도 같은 삭제가 날 수 있었다.
+- 복구: main의 `gateway.yaml`을 `kubectl diff -f`로 확인(`provider`·`routingType`·`team` 라벨이 `+`)한 뒤 `kubectl apply -f`. Envoy Pod 2개 `3/3`, 메뉴 조회 200, `telemetry`는 적용 전 값과 같았고 Gateway Trace가 5분 안에 다시 들어왔다.
+- Local 재현(2026-12-22, kind): 같은 순서(`gateway.yaml`을 일반 apply → 이전 파일을 server-side apply)로 `provider`·`routingType`·`team` 라벨이 지워지고 Envoy Pod가 2개에서 1개로 줄어드는 것을 재현했다. 적용 전 `kubectl diff --server-side`는 `telemetry` 추가만 보여 줬다. 복구 때 `last-applied-configuration` 어노테이션이 없다는 경고가 나와, server-side apply가 client-side의 `last-applied` 정보까지 지운다는 것도 확인했다.
+- Local 검증(새 방식): `kubectl patch --type=merge --patch-file`로 적용해도 `provider`·`routingType`·라벨과 Envoy Pod가 유지됐다. 같은 값의 `--dry-run=server`는 `patched (no change)`였고, 이 파일을 `apply -f`·`apply --server-side`로 올리면 `kind not set` 오류로 멈췄다. `gateway.yaml`을 다시 일반 apply해도 `telemetry`가 남았다.
+- 조치: 이 폴더를 병합 패치 방식으로 바꿨다(이 문서의 "적용"). 이 방식은 `spec.telemetry`만 바꾸므로 `gateway.yaml`을 어떤 방식으로 적용했는지와 관계없다.
+- 배운 점: 공통 인프라 변경은 Local에서 같은 순서로 먼저 재현한다. 이 사고는 Local 확인 없이 dev에 바로 적용해서 났다.
+
+## dev 전환 결과 (병합 패치 방식)
+
+수정 PR 병합 뒤 dev에 적용하고 결과를 여기에 적는다. 값이 이미 같으므로 `--dry-run=server`가 `patched (no change)`이면 재적용은 필요 없다.
