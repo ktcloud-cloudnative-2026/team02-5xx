@@ -17,7 +17,7 @@ values: `deploy/platform/descheduler/values.yaml`
 | --- | --- | --- |
 | 차트 | descheduler 0.37.0 (이미지 v0.37.0) | |
 | 실행 방식 | CronJob, 2분마다 | 한 번 돌고 끝나서 멈추기(suspend)가 쉽다 |
-| 대상 | `peakorder` 네임스페이스 | 시스템 구성 요소는 건드리지 않는다 |
+| 대상 | `peakorder`, `envoy-gateway-system` 네임스페이스 | 그 밖의 시스템 구성 요소는 건드리지 않는다 |
 | 전략 | RemovePodsViolatingTopologySpreadConstraint | 노드 간 분산 규칙(Topology Spread)을 어긴 Pod만 내보낸다 |
 | nodeFit | true | 옮겨 갈 노드가 없으면 내보내지 않는다(노드 장애 중에는 동작하지 않음) |
 | 한 번에 내보내는 수 | 1개 | 같은 서비스 Pod 2개가 한꺼번에 빠지지 않게 천천히 나눈다 |
@@ -104,4 +104,4 @@ Local에서 차트가 만든 ClusterRole `descheduler`를 확인했다(2026-12-1
 
 - `pods`에 delete 권한이 없다. Pod를 직접 지우지 않고 Eviction API로만 내보낸다. Eviction API는 PDB(#696, maxUnavailable 1)를 지키므로, PDB가 막으면 내보내지 않는다.
 - Secret, ConfigMap, Deployment 등 다른 리소스 권한은 없다.
-- 한계: ClusterRole이라 권한상으로는 모든 네임스페이스의 Pod를 내보낼 수 있다. `peakorder`만 대상으로 하는 것은 values 설정(namespaces include)이고, 권한으로 막는 것은 아니다. 범위를 권한으로도 줄이려면 차트 기본 RBAC을 끄고 직접 만들어야 해서 이번에는 하지 않는다.
+- 한계: ClusterRole이라 권한상으로는 모든 네임스페이스의 Pod를 내보낼 수 있다. `peakorder`와 `envoy-gateway-system`만 대상으로 하는 것은 values 설정(namespaces include)이고, 권한으로 막는 것은 아니다. 범위를 권한으로도 줄이려면 차트 기본 RBAC을 끄고 직접 만들어야 해서 이번에는 하지 않는다.
