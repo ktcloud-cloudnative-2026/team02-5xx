@@ -78,13 +78,14 @@ CSV에는 요청별 시각이 남아 구간별로 나눠 볼 수 있다. 결과 
 1. **시계 확인**: dev CP와 k6 실행 PC에서 동시에 `date`를 찍어 차이를 기록한다. 차이가 있으면 결과를 비교할 때 그만큼 보정한다.
 2. `restock.sh`로 재고를 확인·보충한다.
 3. **조리 대기열이 비었는지** 확인한다. 이전 시험의 주문이 남아 있으면 빌 때까지 기다린다(10분 시험 기준 약 30분).
-4. `kubectl get hpa -n peakorder`로 모든 HPA의 REPLICAS가 1로 돌아왔는지 확인한다.
+4. `kubectl get hpa -n peakorder`로 모든 HPA의 REPLICAS가 MINPODS(dev는 이중화 후 2)로 돌아왔는지 확인한다.
 5. 직전 기록 (dev CP):
    - `kubectl get pods -n peakorder -o wide`
    - `kubectl get pods -n envoy-gateway-system -o wide`
    - `kubectl get pods -A -o wide | grep -E "rabbitmq|prometheus|loki|tempo"` (local-path 볼륨이라 다른 노드로 옮겨지지 않는 것들)
    - `kubectl get servicel2status -n metallb-system -o wide` (MetalLB IP를 광고하는 노드)
    - `kubectl top pods -n peakorder`, `kubectl top nodes`
+   - `kubectl get pdb -A` (PodDisruptionBudget, 이중화 후 추가)
 6. k6를 실행한다 (PC). 발생량은 기준선과 같게 두고(주문 분당 6건), 시간만 늘린다.
    - Pod·Envoy·CoreDNS: `DURATION=10m k6 run --out csv=fault-<종류>.csv tests/k6/normal.js`
    - 노드 장애: `DURATION=12m` (노드 이동이 약 5분 뒤에 일어나서)
@@ -95,7 +96,7 @@ CSV에는 요청별 시각이 남아 구간별로 나눠 볼 수 있다. 결과 
 #### 장애 종류
 | 종류 | 대상 | 넣는 방법 (dev CP) | 되돌리기 |
 |---|---|---|---|
-| Pod 삭제 | order 또는 payment (부하 중에도 1개로 남는 서비스) | `kubectl delete pod -n peakorder <Pod 이름>` | 자동 재생성 |
+| Pod 삭제 | order 또는 payment (부하 중에도 HPA 최소 개수로 남는 서비스, 이중화 후 2개 중 1개) | `kubectl delete pod -n peakorder <Pod 이름>` | 자동 재생성 |
 | 노드 장애 | Envoy Proxy·MetalLB 광고 노드 (개선 전 측정: w1). 개선 후에도 같은 노드로 한다 | 해당 노드에서 `sudo systemctl stop kubelet` | `sudo systemctl start kubelet` |
 | Envoy Proxy | envoy-gateway-system의 proxy Pod | `kubectl delete pod -n envoy-gateway-system <Pod 이름>` | 자동 재생성 |
 | CoreDNS | kube-system의 coredns Pod 1개 | `kubectl delete pod -n kube-system <Pod 이름>` | 자동 재생성 |
