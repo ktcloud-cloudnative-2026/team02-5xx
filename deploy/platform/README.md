@@ -2,6 +2,8 @@
 
 RabbitMQ, Gateway, Namespace 등 서비스들이 함께 쓰는 인프라 매니페스트입니다.
 
+[Dev Falco 통합 검증 결과 및 GitOps 복구 절차 (#717)](dev/verification.md)
+
 ## 1. Argo CD 설치 (v3.6.1 고정)
 ```bash
 kubectl create namespace argocd
