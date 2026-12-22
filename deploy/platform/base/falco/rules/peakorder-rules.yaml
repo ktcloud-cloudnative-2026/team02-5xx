@@ -26,6 +26,7 @@
 - macro: po_sensitive_failed_open
   condition: >
     (po_sensitive_fd or evt.arg.name in (sensitive_file_names) or
+     evt.arg.name in (/etc/sudoers.d, /etc/pam.d) or
      evt.arg.name startswith /etc/sudoers.d/ or evt.arg.name startswith /etc/pam.d/)
 
 - macro: po_sensitive_rename_source
@@ -66,11 +67,6 @@
      fd.num>=0 and fd.type=directory and
      fd.name in (/etc/sudoers.d, /etc/pam.d))
 
-- macro: po_runtime_sensitive_directory_read
-  condition: >
-    (po_runc_init_identity and fd.type=directory and
-     fd.name in (/etc/sudoers.d, /etc/pam.d))
-
 - macro: po_high_risk_effective_caps
   condition: >
     (thread.cap_effective contains CAP_SYS_ADMIN or
@@ -100,7 +96,7 @@
 
 - rule: PeakOrder Sensitive File Opened For Reading
   desc: Sensitive file opened with read access, including readers excluded by Stable rules; does not prove bytes were read.
-  condition: po_scope and open_read and po_sensitive_path and not po_runtime_sensitive_directory_read
+  condition: po_scope and open_read and po_sensitive_path
   output: >
     PeakOrder sensitive file opened for reading | file=%fd.name fd_type=%fd.type path=%fs.path.name evt_type=%evt.type result=%evt.res process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
   priority: WARNING
@@ -123,10 +119,10 @@
   tags: [peakorder, filesystem, runtime_init]
 
 - rule: PeakOrder Sensitive File Access Denied
-  desc: EACCES or EPERM from a sensitive-file open attempt; unresolved relative paths may not match.
+  desc: EACCES or EPERM opening a sensitive file or exact protected directory root; unresolved relative paths may not match.
   condition: po_scope and evt.type in (open, openat, openat2) and evt.rawres in (-13, -1) and po_sensitive_failed_open
   output: >
-    PeakOrder sensitive file open denied | file=%fd.name requested_path=%evt.arg.name evt_type=%evt.type result=%evt.res raw_result=%evt.rawres process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+    PeakOrder sensitive path open denied | file=%fd.name requested_path=%evt.arg.name evt_type=%evt.type result=%evt.res raw_result=%evt.rawres process=%proc.name pid=%proc.pid uid=%user.uid container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
   priority: WARNING
   tags: [peakorder, filesystem, mitre_credential_access, T1555]
 
@@ -170,11 +166,14 @@
   priority: ERROR
   tags: [peakorder, filesystem, mitre_defense_evasion, T1222]
 
+# observed_uid is libsinsp state, not a before/after kernel measurement.
+# For setreuid/setresuid, raw_euid=4294967295 means leave EUID unchanged.
+# libs 0.26.1 may also store that sentinel in user.uid after success.
 - rule: PeakOrder UID Change Request
-  desc: Record setuid/setreuid/setresuid request and outcome, including no-op/drop requests; not proof of elevation.
+  desc: Record setuid/setreuid/setresuid request and outcome, including no-op/drop requests. EUID unchanged (-1) may appear as 4294967295 in both raw_euid and tracked UID.
   condition: po_scope and po_uid_request
   output: >
-    PeakOrder UID change request | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres requested_uid=%evt.arg.uid requested_ruid=%evt.arg.ruid requested_euid=%evt.arg.euid requested_suid=%evt.arg.suid raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+    PeakOrder UID change request | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres requested_uid=%evt.arg.uid requested_ruid=%evt.arg.ruid requested_euid=%evt.arg.euid requested_suid=%evt.arg.suid raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
   priority: NOTICE
   tags: [peakorder, users, mitre_privilege_escalation, T1548]
 
@@ -182,15 +181,7 @@
   desc: EACCES/EPERM on setuid/setreuid/setresuid, including but not limited to root requests. Raw UID literals cannot be compared by this pinned engine. No runtime exemption for denial.
   condition: po_scope and po_uid_request and evt.rawres in (-13, -1)
   output: >
-    PeakOrder UID change denied (target not restricted to root) | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
-  priority: WARNING
-  tags: [peakorder, users, mitre_privilege_escalation, T1548]
-
-- rule: PeakOrder Root UID State After Change
-  desc: Successful UID call with observed effective UID 0 outside identified runtime init. Not proof of a prior non-root state or detection of all root-valued ruid/suid requests.
-  condition: po_scope and po_uid_request and evt.rawres=0 and user.uid=0 and not po_runc_init_identity
-  output: >
-    PeakOrder root UID state after successful UID call | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid vpid=%proc.vpid executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
+    PeakOrder UID change denied (target not restricted to root) | evt_type=%evt.type result=%evt.res raw_result=%evt.rawres raw_uid=%evt.rawarg.uid raw_ruid=%evt.rawarg.ruid raw_euid=%evt.rawarg.euid raw_suid=%evt.rawarg.suid observed_uid=%user.uid process=%proc.name pid=%proc.pid tid=%thread.tid vpid=%proc.vpid ppid=%proc.ppid start=%proc.pid.ts parent_path=%proc.aexepath[1] grandparent_path=%proc.aexepath[2] executable=%proc.exepath parent=%proc.pname ancestor_executables=%proc.aexepath container_id=%container.id container=%container.name namespace=%k8s.ns.name pod=%k8s.pod.name
   priority: WARNING
   tags: [peakorder, users, mitre_privilege_escalation, T1548]
 

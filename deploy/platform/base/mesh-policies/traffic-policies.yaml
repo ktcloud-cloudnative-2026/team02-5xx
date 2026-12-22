@@ -1,0 +1,167 @@
+# #510 작업 5(#653): 서비스 간 내부 호출의 메시 timeout·재시도.
+# - timeout = 앱 read timeout + 1s(잠정, 12/08 #510 합의 "앱 read보다 길게"). 앱이 먼저 끊고 메시는 안전망.
+# - 재시도: Istio 기본 재시도를 명시적으로 끈다(attempts: 0). 멱등 GET만 연결 실패(요청 미도달) 때 재시도.
+#   retryOn에 5xx·retriable-status-codes를 넣지 않는다(결제·주문 중복 위험).
+# - host당 VirtualService 1개(sidecar는 같은 host의 VS 병합을 보장하지 않음). 호출자는 sourceLabels로 나눈다.
+# - 마지막 route(default, match 없음)를 지우면 나머지 요청이 404가 된다.
+# - gateways를 적지 않아 sidecar(mesh)에만 적용된다. Envoy Gateway의 외부 요청은 그대로.
+# - 호출자에 sidecar가 있어야 동작한다. 앱 timeout·호출 경로가 바뀌면 같이 고친다.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: menu-service
+  namespace: peakorder
+  labels:
+    team: team02
+spec:
+  hosts:
+    - menu-service.peakorder.svc.cluster.local
+  http:
+    - name: from-order            # POST validate-purchase, 앱 2s/3s
+      match:
+        - sourceLabels:
+            app: order-service
+          uri:
+            prefix: /internal/
+      route:
+        - destination:
+            host: menu-service.peakorder.svc.cluster.local
+      timeout: 4s
+      retries:
+        attempts: 0
+    - name: from-cooking          # POST validate-purchase, 앱 1s/2s
+      match:
+        - sourceLabels:
+            app: cooking-service
+          uri:
+            prefix: /internal/
+      route:
+        - destination:
+            host: menu-service.peakorder.svc.cluster.local
+      timeout: 3s
+      retries:
+        attempts: 0
+    - name: from-inventory-get    # GET existence, 앱 2s/3s
+      match:
+        - sourceLabels:
+            app: inventory-service
+          method:
+            exact: GET
+          uri:
+            prefix: /internal/
+      route:
+        - destination:
+            host: menu-service.peakorder.svc.cluster.local
+      timeout: 4s
+      retries:
+        attempts: 2
+        retryOn: connect-failure,refused-stream
+    - name: default
+      route:
+        - destination:
+            host: menu-service.peakorder.svc.cluster.local
+      retries:
+        attempts: 0
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: inventory-service
+  namespace: peakorder
+  labels:
+    team: team02
+spec:
+  hosts:
+    - inventory-service.peakorder.svc.cluster.local
+  http:
+    - name: from-order            # POST holds·confirm·restorations, DELETE holds/{id}, 앱 2s/3s
+      match:
+        - sourceLabels:
+            app: order-service
+          uri:
+            prefix: /internal/
+      route:
+        - destination:
+            host: inventory-service.peakorder.svc.cluster.local
+      timeout: 4s
+      retries:
+        attempts: 0
+    - name: default
+      route:
+        - destination:
+            host: inventory-service.peakorder.svc.cluster.local
+      retries:
+        attempts: 0
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: payment-service
+  namespace: peakorder
+  labels:
+    team: team02
+spec:
+  hosts:
+    - payment-service.peakorder.svc.cluster.local
+  http:
+    - name: from-order            # POST payments·refund, 앱 2s/3s
+      match:
+        - sourceLabels:
+            app: order-service
+          uri:
+            prefix: /internal/
+      route:
+        - destination:
+            host: payment-service.peakorder.svc.cluster.local
+      timeout: 4s
+      retries:
+        attempts: 0
+    - name: default
+      route:
+        - destination:
+            host: payment-service.peakorder.svc.cluster.local
+      retries:
+        attempts: 0
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: cooking-service
+  namespace: peakorder
+  labels:
+    team: team02
+spec:
+  hosts:
+    - cooking-service.peakorder.svc.cluster.local
+  http:
+    - name: from-order-get        # GET 조회 + /actuator/health(Cooking 장애 판단), 앱 1s/2s
+      match:
+        - sourceLabels:
+            app: order-service
+          method:
+            exact: GET
+      route:
+        - destination:
+            host: cooking-service.peakorder.svc.cluster.local
+      timeout: 3s
+      retries:
+        attempts: 2
+        retryOn: connect-failure,refused-stream
+    - name: from-order            # POST cancel, 앱 2s/3s
+      match:
+        - sourceLabels:
+            app: order-service
+          uri:
+            prefix: /internal/
+      route:
+        - destination:
+            host: cooking-service.peakorder.svc.cluster.local
+      timeout: 4s
+      retries:
+        attempts: 0
+    - name: default
+      route:
+        - destination:
+            host: cooking-service.peakorder.svc.cluster.local
+      retries:
+        attempts: 0

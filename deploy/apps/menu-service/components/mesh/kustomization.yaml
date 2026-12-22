@@ -1,0 +1,40 @@
+# #510(#644): menu 편입 시 서비스별 설정(order와 같은 규칙, deploy/components/mesh/README.md).
+# - HTTPRoute URLRewrite hostname = 서비스 FQDN. 기본 route는 기존 filters(신원 헤더 제거) 뒤에 추가, -admin은 filters 새로.
+# - dev HPA를 앱 컨테이너 CPU 기준(ContainerResource)으로. HPA가 없는 overlay(local·prod)에서는 건너뛴다.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: HTTPRoute
+      name: menu-service
+    patch: |-
+      - op: add
+        path: /spec/rules/0/filters/-
+        value:
+          type: URLRewrite
+          urlRewrite:
+            hostname: menu-service.peakorder.svc.cluster.local
+  - target:
+      kind: HTTPRoute
+      name: menu-service-admin
+    patch: |-
+      - op: add
+        path: /spec/rules/0/filters
+        value:
+          - type: URLRewrite
+            urlRewrite:
+              hostname: menu-service.peakorder.svc.cluster.local
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: menu-service
+    patch: |-
+      - op: replace
+        path: /spec/metrics/0
+        value:
+          type: ContainerResource
+          containerResource:
+            name: cpu
+            container: menu-service   # 앱 컨테이너(istio-proxy 제외)
+            target:
+              type: Utilization
+              averageUtilization: 70   # 기존 값 유지

@@ -2,7 +2,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+components:
+  - ../../../../components/mesh   # #510 메시 편입(공통: 주입 라벨·우회 포트)
+  - ../../components/mesh         # auth 전용(HTTPRoute URLRewrite)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth
     # Dev와 같은 이미지 태그를 CI 자동 갱신 PR에서 관리한다.
-    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
+    newTag: sha-864424de78ab16f56d7cced8662124d8b15cb2e3

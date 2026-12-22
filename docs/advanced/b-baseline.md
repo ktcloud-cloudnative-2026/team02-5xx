@@ -205,6 +205,8 @@ Argo CD AppProject:
   - PolicyReport(2026-12-10, `peakorder` Deployment 7·StatefulSet 2 기준): 허용 목록 위반 0, latest 위반 0, 서명 검증 pass 5·fail 2(auth·web-frontend, 2-1 참고).
   - 배포 차단 정책이 있는 환경: Dev·Prod 0 → Dev 1(보고 단계). prod는 아직이다.
 - **admission controller 이중화(#613, Local)**: 1개 → 2개. admission Pod 하나를 지우는 동안 검사 없이 통과한 요청이 60회 중 24회 → 0회가 됐다([kyverno.md](kyverno.md#admission-controller-이중화-613)).
+- **Deny 전환 dev 반영(2026-12-16, #688)**: dev 정책 3개를 Deny로 바꾸고 admission 2개를 노드마다 1개로 고정했다. 외부 저장소·`latest`·서명 없는 이미지는 거부되고 dev 서비스 이미지 7개는 통과한다. 서비스 Pod 변화 없음([kyverno.md](kyverno.md#dev-반영-결과-2026-12-16)).
+  - 배포 차단 정책이 있는 환경: Dev 1(보고 단계) → Dev 1(차단). prod는 서명 이미지 승격 전까지 Audit·Warn이다.
 
 ### 4-3. 사용자 RBAC 역할 Local 검증 (#579)
 
@@ -261,7 +263,8 @@ Argo CD AppProject:
 | 생성되는 Application | — | 이름·spec이 기존 파일과 같음 (Local 검증, [Argo CD README](../../deploy/argocd/README.md#local-검증-2026-12-10-local-kind--argo-cd-v361)) |
 
 - Local kind에서 dev·prod 각각 기존 Application 7개를 ApplicationSet이 넘겨받게 했다. UID·spec·Sync 이력·Pod·재시작 횟수가 모두 그대로였다.
-- dev 등록은 병합 후 한다. prod 등록은 prod 반영 일정에 맞춰 한다. prod까지 등록해야 이 항목의 일원화가 끝난다.
+- dev는 2026-12-16에 등록했다. 기존 Application 7개를 그대로 넘겨받았고 UID·spec·Sync 이력·Pod·재시작 횟수는 바뀌지 않았다([Argo CD README](../../deploy/argocd/README.md#dev-등록-2026-12-16)).
+- prod 등록은 prod 반영 일정에 맞춰 한다. prod까지 등록해야 이 항목의 일원화가 끝난다.
 
 ## 6. 승격 절차
 

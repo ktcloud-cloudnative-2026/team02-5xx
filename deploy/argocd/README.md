@@ -9,16 +9,37 @@
 | 경로 | 내용 |
 | --- | --- |
 | `services/base/applicationset.yaml` | 공통 템플릿. 서비스 7개 목록과 서비스별 HPA 여부. base만 적용하면 환경 목록이 비어 Application을 만들지 않는다 |
-| `services/overlays/dev` | `peakorder-services-dev`. env `dev`, project `peakorder-dev`, 자동 Sync(prune·selfHeal 끔) |
+| `services/overlays/dev` | `peakorder-services-dev`. env `dev`, project `peakorder-dev`, 자동 Sync(prune·selfHeal 끔). 서비스별 자동 Sync 일시 중지 허용([아래](#서비스-하나의-자동-sync-잠시-끄기-dev)) |
 | `services/overlays/prod` | `peakorder-services-prod`. env `prod`, project `peakorder-prod`, 수동 Sync |
 
 - 만들어지는 Application은 `<서비스>-<환경>`이다. 이름·설정은 기존 파일과 같다(아래 Local 검증).
 - HPA가 있는 백엔드 6개만 Deployment `/spec/replicas` 비교 제외와 `RespectIgnoreDifferences=true`를 둔다. web-frontend는 HPA가 없어 두지 않는다.
-- dev와 prod의 차이는 overlay에 적은 env·project·autoSync뿐이다. 공통 설정은 base 한 곳에서만 바꾼다.
+- dev와 prod의 차이는 overlay에 적은 env·project·autoSync와, dev의 자동 Sync 일시 중지 예외(`ignoreApplicationDifferences`)뿐이다. 공통 설정은 base 한 곳에서만 바꾼다.
 - ApplicationSet은 Argo CD가 관리하지 않는다. 바꾸면 병합 SHA로 다시 적용해야 반영된다.
-- 생성된 Application을 Argo CD UI·CLI·`kubectl`로 직접 고치지 않는다. applicationset-controller가 템플릿 값으로 되돌린다.
+- 생성된 Application을 Argo CD UI·CLI·`kubectl`로 직접 고치지 않는다. applicationset-controller가 템플릿 값으로 되돌린다. 예외는 dev의 자동 Sync 켜고 끄기 하나다.
 - 목록에서 서비스를 빼면 그 Application이 지워진다. Application에 finalizer가 없어 Deployment 등은 남지만 Argo CD 관리에서 빠진다. 서비스 추가·제거는 영향을 검토한 PR로 한다.
-- dev 자동 태그 PR(#281)의 "자동 Sync / 수동 Sync 필요" 표시는 이 목록과 dev overlay의 `autoSync`로 판단한다(`.github/ci/dev-image-tags.mjs`).
+- dev 자동 태그 PR(#281)의 "자동 Sync / 수동 Sync 필요" 표시는 이 목록과 dev overlay의 `autoSync`로 판단한다(`.github/ci/dev-image-tags.mjs`). 아래 방법으로 잠시 끈 서비스도 "자동 Sync"로 표시된다.
+- 여러 서비스의 Deployment를 바꾸는 작업(예: 메시 편입)을 한 서비스씩 반영하려면 서비스별 PR로 나누는 것이 기본이다. 한 PR로 묶어야 하면 아래 방법으로 아직 반영하지 않을 서비스의 자동 Sync를 잠시 끈다.
+
+### 서비스 하나의 자동 Sync 잠시 끄기 (dev)
+
+부하·장애 시험처럼 dev에서 서비스 하나만 Git 반영을 잠시 멈춰야 할 때 쓴다(#627 리뷰). dev ApplicationSet은 Application의 `spec.syncPolicy.automated`만 되돌리지 않는다. prod는 이 예외가 없고 원래 수동 Sync다.
+
+- 끄기: Argo CD UI에서 해당 `<서비스>-dev` → App Details → Sync Policy → Disable Auto-Sync. 또는:
+
+  ```bash
+  kubectl -n argocd patch application order-service-dev --type merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
+  ```
+
+- 다시 켜기: UI에서 Enable Auto-Sync(Prune·Self Heal은 끈 채로). 또는 위 명령에서 `false`를 `true`로 바꾼다.
+- **Git이 되돌리지 않는다.** 끈 사람이 시험이 끝나면 직접 켜고 팀에 알린다. 꺼져 있는 동안 병합된 그 서비스의 변경은 반영되지 않는다.
+- 꺼진 서비스 확인(ApplicationSet이 만든 dev Application 중 `true`가 아닌 것만 나온다. 빈 결과면 모두 켜짐):
+
+  ```bash
+  kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].name,AUTO:.spec.syncPolicy.automated.enabled | awk '$2 == "peakorder-services-dev" && $3 != "true"'
+  ```
+
+- syncOptions·ignoreDifferences·경로 같은 다른 설정은 계속 템플릿 값으로 유지된다.
 
 ### 등록·변경 (dev)
 
@@ -29,15 +50,23 @@ hostname
 kubectl config current-context
 GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
 GITOPS_SERVICES="https://github.com/ktcloud-cloudnative-2026/team02-5xx//deploy/argocd/services/overlays/dev?ref=${GITOPS_REVISION}"
-# 적용 전 상태 기록
-kubectl -n argocd get applications -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[0].name,SYNC:.status.sync.status,REV:.status.sync.revision
-kubectl -n peakorder get pods -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount
+# 사전 확인 1: applicationset-controller가 Running인지
+kubectl -n argocd get deploy argocd-applicationset-controller
+# 사전 확인 2(최초 등록만): 기존 Application에 손으로 바꾼 설정이 없는지. #627 병합 직전 main의 파일과 비교해 차이가 없어야 한다.
+# 차이가 있으면 등록 때 템플릿 값으로 덮어쓰므로, 먼저 그 서비스 담당과 확인한다.
+OLD_REVISION='2de9e092eb7a5cbecec6309351c2fabca03069ac'
+for app in auth-service cooking-service inventory-service menu-service order-service payment-service web-frontend; do
+  kubectl diff -f "https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${OLD_REVISION}/deploy/argocd/dev/${app}.yaml"
+done
+# 적용 전 상태 기록(UID·OWNER·spec 전체, syncPolicy 포함)
+kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.uid} {.metadata.ownerReferences[0].name} {.spec}{"\n"}{end}' > apps-before.txt
+kubectl -n peakorder get pods -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount > pods-before.txt
 kubectl apply --dry-run=server -k "${GITOPS_SERVICES}"
 kubectl apply -k "${GITOPS_SERVICES}"
 kubectl -n argocd get applicationset peakorder-services-dev -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
 ```
 
-적용 후 같은 두 명령으로 다시 기록해 비교한다. 서비스 Application 7개의 UID가 그대로이고 OWNER가 `peakorder-services-dev`이며, Pod 이름·UID·재시작 횟수가 같아야 한다.
+적용 후 같은 두 명령으로 `apps-after.txt`·`pods-after.txt`에 기록하고 `diff`로 비교한다. 서비스 Application 7개는 UID와 spec(syncPolicy 포함)이 그대로이고 OWNER만 `peakorder-services-dev`로 바뀌어야 한다. 최초 등록 뒤에는 spec에 `ignoreApplicationDifferences`가 생기지 않는다(ApplicationSet 쪽 설정이다). Pod 이름·UID·재시작 횟수는 같아야 한다.
 
 prod는 `overlays/prod`로 같은 절차를 따른다. prod 등록은 prod 반영 일정에 맞춰 prod 접근 권한이 있는 담당이 한다. 등록만으로는 Sync가 일어나지 않으며(수동 Sync), 서비스 반영은 기존처럼 Application을 하나씩 수동 Sync한다.
 
@@ -60,6 +89,107 @@ dev·prod overlay 각각 같은 순서로 시험했다. Local에는 dev·prod �
 2. ApplicationSet을 적용했다. controller 로그는 "updated Application"(새로 만들지 않음)이었다.
 3. 결과: 7개 모두 UID 같음, spec 정확히 같음(web-frontend의 syncPolicy 없음 포함), OWNER는 ApplicationSet, finalizer 없음, Sync 이력·operation 변화 없음. Pod·ReplicaSet·Deployment·재시작 횟수 변화 없음. prod는 자동 Sync 없이 그대로였다.
 4. `--cascade=orphan` 삭제 후 Application 7개가 남는 것, 다시 적용하면 다시 넘겨받는 것, 일반 삭제 시 Application은 지워지고 서비스 리소스 25개와 Pod는 남는 것을 확인했다.
+
+자동 Sync 일시 중지(2026-12-14, 같은 방식으로 dev overlay만 경로를 local로 바꿔 시험):
+
+| 시험 | 결과 |
+| --- | --- |
+| `order-service-dev`를 `automated.enabled: false`로 바꿈 | ApplicationSet이 다시 처리한 뒤에도 false 유지 |
+| `payment-service-dev`의 `automated`를 통째로 지움 | 지운 상태 유지 |
+| 그 상태에서 템플릿의 `targetRevision`을 바꿨다가 되돌림 | 두 Application 모두 새 값이 반영됨(일시 중지 상태는 유지) |
+| 다시 켜기(`true`, `automated` 다시 넣기) | 켠 상태 유지 |
+| 대조: 예외 설정을 빼고 false로 바꿈 | 바로 `true`로 되돌려짐 |
+
+### dev 등록 (2026-12-16)
+
+2026-12-16 09:24 KST에 [등록·변경 (dev)](#등록변경-dev) 절차로 `peakorder-services-dev`를 dev에 등록했다. 기준 커밋은 main `4252a8cbdaf1a4e48d04e5e4a7b54fe262ff9136`(#674 병합)이다. prod(`peakorder-services-prod`)는 아직 등록하지 않았다.
+
+| 확인 | 결과 |
+| --- | --- |
+| 사전 확인 | applicationset-controller 1/1. 기존 Application 7개는 #627 이전 파일(`2de9e09`)과 `kubectl diff` 차이 없음(손으로 바꾼 설정 없음) |
+| 적용 | 서버 dry-run 후 생성. 상태 조건은 `ErrorOccurred=False`, `ResourcesUpToDate=True` |
+| controller 로그 | 7개 모두 "updated Application"(새로 만들지 않음) |
+| Application | argocd의 Application 17개 모두 UID·spec(syncPolicy 포함)이 적용 전과 같음. 서비스 7개만 OWNER가 `peakorder-services-dev`로 바뀜. finalizer 없음 |
+| Sync | 이력·operation 변화 없음. 7개 모두 Synced·Healthy, 자동 Sync 켜짐 |
+| Pod | `peakorder`의 Pod 15개 이름·UID·재시작 횟수 같음. 서비스마다 w1·w2에 1개씩 |
+
+## dev 플랫폼 Application (#711)
+
+dev의 RabbitMQ·NetworkPolicy·metrics-server를 prod처럼 Argo CD Application으로 관리한다. 전에는 `kubectl apply -k deploy/platform/dev/<구성>`으로 직접 적용했다.
+
+| Application | 프로젝트 | 경로 | 대상 namespace |
+| --- | --- | --- | --- |
+| `rabbitmq-dev` | `peakorder-dev` | `deploy/platform/dev/rabbitmq` | `peakorder` |
+| `network-policies-dev` | `peakorder-dev` | `deploy/platform/dev/network-policies` | `peakorder` |
+| `metrics-server-dev` | `platform-dev` | `deploy/platform/dev/metrics-server` | `kube-system` |
+
+- prod 파일과 같은 구조다. 다른 dev 플랫폼 Application(`kyverno-dev` 등)처럼 수동 Sync이고, 자동 Sync·prune을 두지 않는다.
+- AppProject 허용 범위를 prod와 같게 맞췄다. `peakorder-dev`에 StatefulSet·NetworkPolicy, `platform-dev`에 `kube-system` 대상과 APIService를 더했다.
+- `rabbitmq-secret`은 Git에 없고 Application이 관리하지 않는다. StatefulSet이 만든 PVC도 관리 대상이 아니다.
+- 등록 전 확인(2026-12-18, 읽기 전용): dev 현재 리소스와 Git 렌더 결과를 `kubectl diff`로 비교해 3개 모두 차이가 없었다. 그래서 첫 Sync는 기존 리소스에 Argo CD 추적 표시만 더하고, Pod 템플릿은 바뀌지 않아 RabbitMQ·metrics-server가 재시작하지 않는다.
+
+### 등록 (dev, 병합 후)
+
+담당자 확인을 받고, dev 부하·장애 시험이나 다른 dev 반영과 겹치지 않는 시간에 한다. `<SHA>`는 병합 커밋이다.
+
+```sh
+R=https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/<SHA>/deploy/argocd/dev
+# 1. 등록 전 상태 기록과 차이 확인(차이가 있으면 멈추고 담당자와 확인한다)
+kubectl -n peakorder get pods -o custom-columns=N:.metadata.name,UID:.metadata.uid,R:.status.containerStatuses[*].restartCount
+kubectl -n kube-system get pods -l k8s-app=metrics-server -o custom-columns=N:.metadata.name,UID:.metadata.uid
+# (저장소 체크아웃에서) kubectl kustomize deploy/platform/dev/<구성> | kubectl diff -f -
+# 2. AppProject 갱신 후 Application 생성
+for f in project platform-project; do kubectl apply --dry-run=server -f $R/$f.yaml && kubectl apply -f $R/$f.yaml; done
+for f in rabbitmq network-policies metrics-server; do kubectl apply --dry-run=server -f $R/$f.yaml && kubectl apply -f $R/$f.yaml; done
+# 3. Argo CD에서 하나씩 Sync: rabbitmq-dev → metrics-server-dev → network-policies-dev
+```
+
+AppProject를 먼저 갱신한 뒤 Application을 만든다. 순서가 바뀌어 Application이 갱신 전 프로젝트로 판정되면 `not permitted`·destination 오류가 남는다. 이때는 프로젝트 갱신 후 Application을 hard refresh(`argocd.argoproj.io/refresh=hard` annotation)하고 Sync한다(Local 시험에서 확인).
+
+확인
+- 3개 모두 Synced·Healthy
+- `peakorder` Pod와 metrics-server Pod의 이름·UID·재시작 횟수가 등록 전과 같음
+- `kubectl top nodes`, HPA `TARGETS`가 값을 보임(metrics-server)
+- 서비스 API 정상, 앱 로그에 RabbitMQ 연결 오류 없음
+- 메시 지표 수집 유지(network-policies-dev Sync 뒤): dev는 mTLS STRICT라 Prometheus가 15020으로만 수집한다. `allow-monitoring-mesh-metrics`가 빠지면 서비스 지표가 0이 되고, 대상이 0개라 TargetDown도 울리지 않는다. dev Prometheus에서 `count by (job) (up{namespace="peakorder"} == 1)`이 서비스마다 Ready Pod 수와 같으면 정상이다.
+
+### Local 검증 (2026-12-18, Local kind + Argo CD v3.6.1)
+
+Local에는 dev 이미지·Secret이 없어 Application 경로만 Local 것으로 바꿨다(`deploy/platform/local/rabbitmq`, `deploy/platform/local/metrics-server`, `deploy/platform/base/network-policies`). 기준은 이 브랜치다. 먼저 Local 리소스를 `kubectl apply -k`로 Git과 같게 맞춰 dev와 같은 "직접 적용, 차이 0" 상태를 만들었다.
+
+| 시험 | 결과 |
+| --- | --- |
+| 대조: 갱신 전 AppProject(main)로 Sync | `network-policies-dev` `NetworkPolicy is not permitted in project peakorder-dev`, `metrics-server-dev` `kube-system` destination 불일치로 거부 |
+| 갱신한 AppProject로 하나씩 Sync | 3개 모두 Succeeded, Synced·Healthy. StatefulSet에 Argo CD 추적 annotation이 붙음 |
+| Pod·리소스 | RabbitMQ·metrics-server Pod 이름·UID·재시작 횟수 같음, StatefulSet revision 같음, NetworkPolicy 10개 UID·generation 같음. metrics-server Deployment generation만 1 → 2(Deployment는 annotation이 바뀌어도 올라간다). ReplicaSet은 revision 1 그대로라 Pod 템플릿 변화 없음 |
+| metrics-server 동작 | `kubectl top nodes` 정상 |
+| 되돌리기(Application 삭제) | 3개 삭제 뒤 StatefulSet·NetworkPolicy 10개·metrics-server가 남고 Pod UID 같음 |
+
+시험 뒤 Application을 지우고 Local AppProject를 main 내용으로 되돌렸다.
+
+### 되돌리기
+
+Application에 finalizer가 없어 Application만 지우면 리소스는 남고 전처럼 직접 적용 상태가 된다. 되돌린 뒤 AppProject는 그대로 두어도 된다(허용만 한다).
+
+```sh
+kubectl -n argocd delete application rabbitmq-dev network-policies-dev metrics-server-dev
+```
+
+## dev Falco 수동 Sync (#717)
+
+공통 [namespaces.yaml](../platform/namespaces.yaml)의 `falco`와 기존 `monitoring` namespace, Prometheus Operator의 두 Monitor CRD가 필요하다. 각 Application은 Namespace를 생성하거나 소유하지 않는다. 먼저 [platform-dev](dev/platform-project.yaml)를 갱신한다. NetworkPolicy 허용은 이 프로젝트의 모든 대상 namespace에 적용된다. `monitoring-dev` 권한은 그대로 사용한다.
+
+먼저 기존 [logging-dev](dev/logging.yaml)의 Argo CD Diff를 확인한다. [Alloy 설정](../platform/logging/alloy-values.yaml)의 Falco 로그 수집이 이미 반영됐다면 다시 Sync하지 않는다. 미반영 상태라면 예상한 변경만 있는지 확인하고 `logging-dev`를 수동 Sync한다. Loki 등 다른 변경이 섞여 있으면 중단하고 담당자와 확인한다. 반영 전후 같은 서비스의 로그가 Loki에, Trace가 Tempo에 계속 유입되는지 확인한다. 수집 공백이나 Alloy 오류가 있으면 다음 단계로 진행하지 않는다.
+
+아래 순서로 하나씩 수동 Sync한다. 자동 Sync와 자동 prune은 설정하지 않는다. 센서와 Sidekick의 NetworkPolicy는 각 Application 안에서 wave `-1`로 먼저 적용한다.
+
+| 순서 | Application | 프로젝트 / 대상 | 관리 항목과 확인 사항 |
+| --- | --- | --- | --- |
+| 1 | [falco-dev](dev/falco.yaml) | platform-dev / falco | 공통 Base의 센서와 8765 수신 정책. DaemonSet Ready, 42개 규칙 로드, HTTP 비활성 상태와 센서 stdout 이벤트의 Loki 유입을 확인한다. |
+| 2 | [falco-observability-dev](dev/falco-observability.yaml) | monitoring-dev / monitoring | 대시보드, PodMonitor, ServiceMonitor. Prometheus 센서 대상 UP과 Grafana 대시보드의 데이터 표시를 확인한다. Sidekick 배포 전에는 해당 ServiceMonitor 대상이 없다. |
+| 3 | [falco-sidekick-dev](dev/falco-sidekick.yaml) | platform-dev / falco | 1·2단계의 센서 및 관측성 검증이 완료되고 기존 Secret `falco-discord`의 `webhook-url` 키가 준비된 후에만 Sync한다. Sidekick과 Relay(`ALERT_ENVIRONMENT=Dev`), Service, Relay ConfigMap과 두 수신 정책을 관리한다. |
+
+센서 HTTP 출력은 별도 활성화 전까지 비활성 상태로 유지한다. Sidekick 배포만으로 Discord 전달이 시작되지 않는다.
 
 ## 최초 확인한 환경 (2026-11-18)
 
@@ -188,14 +318,14 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
 - `prod/platform-project.yaml`, `prod/metrics-server.yaml`: AppProject `platform-prod`(대상 `kube-system`·`istio-system`·`falco`)와 Application `metrics-server-prod`(#508). 매니페스트는 `deploy/platform/prod/metrics-server` → `base/metrics-server`(v0.9.1, dev와 같은 설정). prod HPA보다 먼저 수동 Sync한다.
 - `platform-prod`·`dev/platform-project.yaml`(`platform-dev`)은 Istio(#510)·Falco(#575) 설치를 미리 허용한다(#577). Kyverno 허용과 Application `kyverno-<환경>`·`kyverno-policies-<환경>`은 #590에서 추가했다(구성·반영 순서: [docs/advanced/kyverno.md](../../docs/advanced/kyverno.md#devprod-배포-구성-590)). Application과 values는 각 담당 PR로 들어온다.
   - 저장소: `https://blob.istio.io/istio-release/charts`(`istio-release.r2.istio.io`로 redirect되지만 repoURL은 이 주소 그대로 쓴다), `https://falcosecurity.github.io/charts`
-  - 허용 종류: 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick) 렌더 결과로 한정했다. ConfigMap, Secret, Service, ServiceAccount, Deployment, DaemonSet, Role·RoleBinding, HPA, PDB(istiod 2개 이상일 때), ClusterRole·ClusterRoleBinding이다.
+  - 허용 종류: 공식 차트(Istio base·istiod·cni 1.31.5, Falco 9.2.2와 Falcosidekick) 렌더 결과를 기준으로 하며 dev에는 Falco NetworkPolicy도 허용한다(#717). ConfigMap, Secret, Service, ServiceAccount, Deployment, DaemonSet, Role·RoleBinding, HPA, PDB(istiod 2개 이상일 때), ClusterRole·ClusterRoleBinding이다.
   - 클러스터 범위는 이름으로 좁혔다. Namespace는 `istio-system`·`falco`·`kyverno`만(Application의 `CreateNamespace=true`용), CRD는 `*.istio.io`·`*.kyverno.io`·`*.wgpolicyk8s.io`, admission webhook은 `istio*`만 허용한다(Kyverno webhook은 Kyverno가 실행 중에 만든다). Kyverno 등 다른 구성요소를 이 프로젝트로 배포할 때는 해당 이름을 추가한다.
   - ClusterRole·ClusterRoleBinding은 이름 제한이 없고, prod의 namespace 범위 허용은 기존 `kube-system`에도 적용된다. 그래서 이 프로젝트의 Application은 PR로만 추가·변경하고(필수 리뷰 대상), Argo CD UI·CLI에서 직접 만들거나 고치지 않는다.
   - Secret 허용은 Falcosidekick 차트가 설정 Secret을 만들기 때문이다. 알림 webhook 주소는 Git(values)에 넣지 않고 수동으로 만든 Secret을 `existingSecret`으로 참조한다.
   - Local 검증(2026-12-09, Local kind + Argo CD v3.6.1 임시 설치): `platform-dev`로 Istio 3개·Falco Application을 Sync해 4개 모두 Synced·Healthy. 허용 전에는 `resource :Namespace is not permitted`로 거부됐다. DaemonSet 허용을 빼면 `resource apps:DaemonSet is not permitted`로 거부되는 것도 확인했다. Falcosidekick의 helm test Pod는 Argo CD가 만들지 않는다.
   - Istio dev Application(#616): `dev/istio-base.yaml`(`istio-base-dev`) → `dev/istio-cni.yaml`(`istio-cni-dev`) → `dev/istiod.yaml`(`istiod-dev`) 순서로 수동 Sync한다. values는 `deploy/platform/istio/`(#586)를 main에서 읽는다.
   - Istio Application을 만들 때: istiod가 webhook의 `caBundle`·`failurePolicy`를 실행 중에 바꾸므로 `istio-base`·`istiod` Application 모두에 `ignoreDifferences`(`MutatingWebhookConfiguration`·`ValidatingWebhookConfiguration`에 `jqPathExpressions: [".webhooks[]?.clientConfig.caBundle", ".webhooks[]?.failurePolicy"]`)를 두어야 OutOfSync가 반복되지 않는다. `istio-base`에도 필요한 이유는 base 차트의 `istiod-default-validator`를 istiod가 바꾸기 때문이다(차트 값 `failurePolicy: Ignore`·caBundle 없음 → 실행 중 `Fail`·caBundle 있음, ekimje Local 확인). CRD는 `base` 차트를 `istiod`보다 먼저 Sync한다. Local에서 istiod의 `ignoreDifferences`를 빼면 `istio-validator-istio-system`이 OutOfSync가 되는 것을 확인했다. `istio-base` Application을 지워도 CRD 15개는 차트의 `helm.sh/resource-policy: keep` 때문에 남는다.
-  - `istio-system`·`falco` namespace에는 PSA를 걸지 않는다(`peakorder`·`argocd`만 restricted, #529).
+  - `istio-system`·`falco`에는 restricted를 강제하지 않는다. 공통 `falco` Namespace는 enforce privileged, audit·warn restricted다.
     - Istio: `istio-cni-node`가 root 실행, `SYS_ADMIN`·`NET_ADMIN` 추가, hostPath(`/opt/cni/bin`, `/etc/cni/net.d` 등)를 써서 `privileged: false`여도 restricted·baseline 모두 위반이다.
     - Falco: 노드 커널 이벤트를 수집하려고 host 접근(eBPF, hostPath)이 필요한 DaemonSet이다. #575는 modern eBPF와 `leastPrivileged` 구성을 우선 검증한다(전체 privileged 실행이 아님). 그래도 hostPath·추가 capability가 남아 restricted·baseline을 만족하지 않는다.
 - 서비스 prod Application 6개(백엔드)는 dev처럼 `/spec/replicas` ignoreDifferences와 `RespectIgnoreDifferences=true`를 둔다(#508). HPA가 정한 Pod 수를 Sync가 되돌리지 않게 하기 위함이다.

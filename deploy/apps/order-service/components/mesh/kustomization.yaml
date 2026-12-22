@@ -1,0 +1,41 @@
+# #510(#639): order 편입 시 서비스별 설정.
+# - HTTPRoute 2개에 URLRewrite(hostname = 서비스 FQDN)를 넣는다. 기존 filters가 없어 op: add.
+# - dev HPA를 앱 컨테이너 CPU 기준(ContainerResource)으로 바꾼다. sidecar requests가 사용률에 섞이지 않게 한다.
+#   HPA가 없는 overlay(local·prod)에서는 대상이 없어 이 patch를 건너뛴다.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: HTTPRoute
+      name: order-service
+    patch: |-
+      - op: add
+        path: /spec/rules/0/filters
+        value:
+          - type: URLRewrite
+            urlRewrite:
+              hostname: order-service.peakorder.svc.cluster.local
+  - target:
+      kind: HTTPRoute
+      name: order-service-admin
+    patch: |-
+      - op: add
+        path: /spec/rules/0/filters
+        value:
+          - type: URLRewrite
+            urlRewrite:
+              hostname: order-service.peakorder.svc.cluster.local
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: order-service
+    patch: |-
+      - op: replace
+        path: /spec/metrics/0
+        value:
+          type: ContainerResource
+          containerResource:
+            name: cpu
+            container: order-service   # 앱 컨테이너(istio-proxy 제외)
+            target:
+              type: Utilization
+              averageUtilization: 70   # 기존 값 유지(#225·#186)

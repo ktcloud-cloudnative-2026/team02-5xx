@@ -1,6 +1,22 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# 메시 정책, dev 진입점: base만 포함
-# STRICT 전환, dry-run 해제 patch는 전 서비스, envoygateway 편입 후 별도 issue에서 추가.
+# 메시 정책, dev 진입점: base(PERMISSIVE·dry-run) + Outlier Detection(#664)에 차단 단계를 patch로 켠다.
+# STRICT(#681)와 dry-run 해제(#682)는 따로 반영한다(base/mesh-policies/README.md "차단 켜기").
 resources:
   - ../../base/mesh-policies
+  - traffic-outlier.yaml   # #664, dev만(Local replica 1)
+patches:
+  # #681 ⑦-1: mTLS STRICT(조건: 백엔드 6개·web-frontend·Envoy Gateway(#679) 편입 완료)
+  - target:
+      kind: PeerAuthentication
+      name: default
+    patch: |-
+      - op: replace
+        path: /spec/mtls/mode
+        value: STRICT
+  # #682 ⑦-2: 인가 차단(dry-run 해제, 6개 한 번에. 조건: STRICT 확인·shadow denied 0)
+  - target:
+      kind: AuthorizationPolicy
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/istio.io~1dry-run
