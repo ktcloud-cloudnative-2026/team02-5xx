@@ -1,10 +1,17 @@
-# dev 전용: Envoy Proxy가 span을 Alloy로 보낸다(#691).
+# dev 전용: Envoy Proxy가 span을 Alloy로 보낸다(#691, #700).
 # - gateway.yaml은 Local·dev·prod가 같이 쓰고 Local·prod에는 alloy-otlp가 없을 수 있어 여기에만 둔다.
-# - 적용·확인·되돌리기는 이 폴더의 README.md를 따른다.
+# - server-side apply(field manager: peakorder-gateway-tracing)로 spec.telemetry만 더한다.
+#   다른 필드(labels, provider 등)를 넣지 않는다. 넣으면 그 필드도 이 manager가 같이 소유한다.
+# - 적용·점검·되돌리기는 이 폴더의 README.md를 따른다.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: peakorder-proxy
+  namespace: envoy-gateway-system
 spec:
   telemetry:
     tracing:
-      samplingRate: 100   # 백엔드는 parent-based라 이 결정을 따른다
+      samplingRate: 100   # dev 검증값. 백엔드는 parent-based라 이 결정을 따른다. prod 값은 #517 항목 9에서 정한다
       provider:
         type: OpenTelemetry
         serviceName: peakorder-gateway
