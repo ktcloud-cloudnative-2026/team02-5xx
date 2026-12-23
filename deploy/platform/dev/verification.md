@@ -3,7 +3,7 @@
 2026-12-22 기준 Dev에서 Block A~E를 완료했다. 시각은 KST 기준이다.
 정상 운영 900초, 별도 주문 처리, Menu Service Pod 교체에서 WARNING 이상은 없었다.
 HTTP 활성화 후 격리 시험에서는 WARNING·ERROR 8건이 모두 30초 이내 Discord에 개별 전달됐다.
-RabbitMQ 초기화 중 UID·Capability 감사 불일치는 Prod 배포 전 재평가한다.
+RabbitMQ exec 초기화 중 UID·Capability 감사 누락은 #726에서 Dev W1의 정규 Probe로 수정 효과를 확인했다.
 
 ## A·B — 배포 구성과 관측성
 
@@ -116,9 +116,87 @@ Worker 2의 메모리 사용률은 75%, node_exporter의 `MemAvailable`은 약 2
 재부팅, 측정 시점 및 다른 워크로드의 영향이 섞인 노드 사용량 차이를 Falco의 효과로 귀속하지 않았다.
 장기 최대 부하와 장애 시 전달 안정성은 이번 검증 범위에 포함하지 않았다.
 
+## RabbitMQ exec 감사 추적 (#726)
+
+2026-12-22 09:07:32~09:09:02 W1에서 RabbitMQ cgroup의 성공한 `setuid` 46건과 `capset` 8건에 대응하는 Falco 감사 이벤트는 0건이었다.
+15:53:40~15:55:06 독립 관측에서는 cgroup 10959에 속한 9개 PID에서 `setuid` 54건과 `capset` 9건이 성공했다.
+이 63건은 RabbitMQ cgroup(10959) 안에서만 집계했다. 같은 9개 PID의 Falco 진단 기록에는 이동 전 호출 9건이 더 포함됐다.
+진단 기록 72건은 모두 `container.id=host`, `k8s.ns.name=null`이었다.
+예를 들어 PID 301335는 cgroup 4528에서 처음 `setuid`를 호출한 뒤 10959에서 `setuid` 6회와 `capset` 1회를 호출했다.
+따라서 syscall은 수집됐지만 [기존 규칙](../base/falco/rules/peakorder-rules.yaml)의 `po_scope` 조건을 통과하지 못했다.
+
+[Falco 0.45.2](https://github.com/falcosecurity/falco/blob/0.45.2/cmake/modules/falcosecurity-libs.cmake)가 사용하는
+[libs 0.26.1](https://github.com/falcosecurity/libs/blob/0.26.1/userspace/libsinsp/parsers.cpp)은 프로세스 생성·exec 이벤트에서 스레드의 cgroup 정보를 기록한다.
+[Container Plugin 0.7.6](https://github.com/falcosecurity/plugins/blob/plugins/container/v0.7.6/plugins/container/src/caps/parse/parse.cpp#L260-L325)은 생성·exec·chroot 등에서 귀속을 계산한다.
+`setuid`·`capset`에서는 [저장된 ID를 읽기](https://github.com/falcosecurity/plugins/blob/plugins/container/v0.7.6/plugins/container/src/caps/extract/extract.cpp#L560-L585) 때문에 외부에서 cgroup만 옮겨도 즉시 갱신되지는 않는다.
+이 구간을 직접 보완하는 Falco 설정이나 공식 패치는 확인하지 못했다.
+
+[runc 1.3.4](https://github.com/opencontainers/runc/blob/v1.3.4/libcontainer/process_linux.go#L281-L306)는 exec 자식을 만든 후 대상 cgroup으로 이동시킨다.
+[1.4 계열의 변경](https://github.com/opencontainers/runc/blob/v1.4.3/CHANGELOG.md#L193-L195)은 cgroup v2에서 `clone3(CLONE_INTO_CGROUP)`로 처음부터 대상에 생성한다.
+[실패 시 기존 경로로 재시도](https://github.com/opencontainers/runc/blob/v1.4.3/libcontainer/process_linux.go#L430-L455)할 수 있어 버전만으로 성공을 판정하지 않는다.
+
+### 기존 감사 규칙으로 검증
+
+동일 환경 안에서 실행 중인 `peakorder/rabbitmq-0`에 UID/GID 999로 `/bin/true`를 한 번씩 실행했다.
+숫자는 Falco가 기록한 성공 요청 수다. 스레드 수에 따라 달라지며 실제 권한 상승 횟수를 뜻하지 않는다.
+
+|환경과 runc|Falco PID|setuid|capset|주 스레드 관측|
+|---|---:|---:|---:|---|
+|Local 1.3.4|24742|5|0|주 스레드 누락|
+|Local 1.4.3|24822|6|1|UID·Capability 모두 탐지|
+|Local 1.4.5|27666|7|1|UID·Capability 모두 탐지|
+|Dev W1 1.4.3 단발 실행 16:13:41|316574|7|1|UID 0과 999 요청 및 capset 탐지|
+
+Dev 단발 실행에서 대상 cgroup에 대한 `CLONE_INTO_CGROUP` 사용 로그를 확인했다.
+기존 `PeakOrder UID Change Request`와 `PeakOrder Capability Change Request`의 8건 모두 `evt.rawres=0`, `container.id=34aac12c253e`, `peakorder/rabbitmq-0`였다.
+임시 바이너리를 제거한 뒤 기본 1.3.4에서 정규 Probe의 누락은 계속됐다.
+Falco 규칙·차트·감사 범위와 RabbitMQ 설정은 변경하지 않았다.
+
+### Dev W1 적용 및 정규 Probe 결과
+
+16:16:49에 W1의 기존 containerd shim이 패키지 경로보다 먼저 검색하는 `/usr/local/sbin/runc`에
+[공식 1.4.5 linux/amd64](https://github.com/opencontainers/runc/releases/tag/v1.4.5)를 설치했다.
+1.4.3의 조기 cgroup 진입을 유지하면서 [1.4.4](https://github.com/opencontainers/runc/releases/tag/v1.4.4)와 1.4.5의 보안 수정을 포함한다.
+릴리스 SHA-256과 해당 태그의 `runc.keyring`으로 분리 서명을 검증했다.
+설치 파일은 root 소유, 모드 0755이며 SHA-256은 `22e59962a5735051866690cbc71ccfd529dbbd35d912078b4f3bc313435f1b41`이다.
+패키지 파일을 교체하거나 containerd·Pod를 재시작하지 않았다.
+
+- 62초간 W1에서 cgroup 10959의 syscall 종료를 bpftrace로 독립 관측했다. 16:17:03~16:18:03의 정규 Probe 6개 PID에서 `setuid` 42건, `capset` 6건이 모두 성공했다.
+- 기존 규칙의 동일 PID 기록과 비교해 **48/48건 일치**했다. UID는 PID·TID·유형·결과별, TID가 출력되지 않는 capset은 PID·유형·결과별 건수를 대조했다. 전부 `/usr/local/sbin/runc`와 `34aac12c253e`, `peakorder/rabbitmq-0`에 귀속됐다.
+- 적용 전후 W1 Pod 27개의 준비 상태·재시작 횟수·단계가 같았다. RabbitMQ는 Ready, 재시작 6회를 유지했다. 적용 직후 확인 구간에 W1 containerd 오류 로그와 Falco WARNING 이상은 0건이었다. 신규 Pod 생성·삭제와 장기 안정성은 검증하지 않았다.
+
+### Dev W2 적용 및 통합 검증 준비
+
+2026-12-22 16:25:33 KST에 W2에도 W1에서 검증한 동일한 linux/amd64 파일을 설치했다.
+두 노드의 `/usr/local/sbin/runc`는 1.4.5 (커밋 `553be1d2`)이며 위 SHA-256과 일치했다.
+W2의 기존 패키지 1.3.4는 그대로 두었다. 적용 전후 `/usr/bin/runc`와 `/usr/sbin/runc`의 해시가 같고 `dpkg -V runc`에서 차이가 없었다.
+
+- W2의 기본 런타임은 runc이고 `BinaryName`은 비어 있었다. 기존 shim의 PATH에서 `/opt/containerd/bin`은 비어 있고 `/usr/local/sbin`이 패키지 경로보다 앞섰다.
+- W2의 기존 web-frontend Pod에서 `kubectl exec`로 `/bin/true` 실행에 성공했다. 같은 구간의 `sched_process_exec`에서 부모가 `containerd-shim`인 PID 112135와 112154가 실제로 `/usr/local/sbin/runc`를 실행했다.
+- W2 Pod 36개가 모두 Running·Ready였고 적용 전후 이름·준비 상태·재시작 횟수·단계가 같았다. containerd와 kubelet은 active였고 적용 직후 확인 구간에 containerd 오류 로그는 0건이었다. 서비스 재시작과 Pod 교체는 하지 않았다.
+- Dev 노드 3대 모두 Ready, Falco 2/2, Sidekick 1/1, Menu와 웹 각각 2/2였다. 관련 Argo CD 애플리케이션 5개는 모두 Synced·Healthy였다. Dev CP에서 Gateway를 통한 `GET /`와 `GET /api/v1/menus`는 각각 HTTP 200이었다.
+- RabbitMQ는 W1에서 1/1 Ready를 유지했다. W1 감사 검증은 앞선 결과를 사용했다. W2 재배치 후 두 감사 규칙의 탐지 확인은 통합 Dev 검증에 남겨 두었다.
+
+### Dev 런타임 관리 및 원복
+
+W1·W2에서 이 경로를 사용하는 모든 컨테이너의 이후 생성·exec·종료에 영향을 준다.
+노드 로컬 파일은 Argo CD 동기화 대상에서 제외되며 Ubuntu 패키지 업데이트보다 우선한다.
+Dev 별도 설치본의 보안 업데이트는 [#726](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/726) 담당자 이은제(@MyaNiss)가 관리한다.
+runc 보안 공지 발표 시, Ubuntu runc 패키지 갱신 시, 통합 Dev 검증 전에 공식 공지와 패키지 수정 내역을 설치 버전과 대조해 갱신 필요성을 판단한다.
+노드 재구축·교체 후에도 아래 절차로 실제 경로를 확인한다.
+
+현재 W1·W2의 원복 기준은 위에서 검증한 1.4.5의 SHA-256이다. 바이너리를 갱신할 때는 이 문서의 원복 기준도 해당 워커에서 검증한 버전과 SHA-256으로 함께 갱신한다. 이전 설치 시점의 검증 기록은 보존한다.
+
+1. 변경 전 대상 Dev 워커, 기존 바이너리와 패키지 버전·해시, shim PATH, containerd의 `BinaryName`, 노드와 Pod 상태를 기록한다. 기존 파일이나 심볼릭 링크가 예상과 다르면 덮어쓰지 않는다.
+2. 승인된 릴리스의 아키텍처·SHA-256과 공식 키링을 통한 분리 서명을 확인한다. Local 검증 후 워커 한 대씩 적용한다. 이번에는 root 전용 임시 파일에 복사해 해시와 버전을 확인한 뒤 소유자 root:root, 모드 0755로 같은 디렉터리의 빈 대상 경로에 하드 링크를 만들고 임시 이름을 제거했다.
+3. 각 워커에서 `/usr/local/sbin/runc --version`과 `sha256sum /usr/local/sbin/runc`를 대조한다. 기존 Pod의 무해한 exec와 해당 시점의 shim 자식 실행 경로를 확인하고 Pod 준비 상태·재시작 횟수·containerd 오류를 비교한다. 이상이 있으면 다음 노드 적용을 중단한다.
+4. 원복 전에 대상 워커의 패키지 runc 무결성과 대체 경로를 확인한다. `/usr/local/sbin/runc`가 심볼릭 링크가 아닌 일반 파일이며 해당 워커의 원복 기준 SHA-256과 일치할 때만 해당 노드에서 `sudo rm -- /usr/local/sbin/runc`를 실행한다. 불일치하면 작업을 멈추고 변경 이력을 확인한다.
+5. 새 셸에서 패키지 경로와 버전을 확인하고 3단계의 실제 실행 경로 및 워크로드 검사를 반복한다. 기존 1.3.4 경로로 복귀하면 감사 누락이 재발할 수 있으므로 해당 노드의 통합 검증 준비 상태를 재평가한다.
+
 ## 잔여 위험과 유지보수
 
-- **RabbitMQ 감사 불일치** — 12월 22일 09:07:32~09:09:02 독립 관측에서 RabbitMQ cgroup의 `setuid` 성공 46건과 `capset` 성공 8건에 대응하는 Falco 이벤트는 0건이었다. cgroup 소속만으로 규칙 평가 시점의 컨테이너 귀속을 확정할 수 없다. 다른 앱에서 정상 탐지됐어도 이 초기화 구간의 감사 누락 위험은 남는다. 근본 원인은 미확정이며 Prod 배포 전에 감사 범위와 영향을 재평가한다.
+- **통합 Dev 검증** — 시험 전에 노드별로 실제 실행되는 runc의 경로·버전·SHA-256을 기준 기록에 남긴다. 노드 장애·복구·Pod 재분산 각 구간에서 노드별 containerd 오류와 Pod 시작 실패 건수(0건 포함)를 기록한다. 발생 시 시각·대상 Pod·오류 메시지를 함께 남긴다. RabbitMQ가 W2로 재배치되면 UID·Capability 감사 규칙의 탐지 결과도 대조한다.
+- **Prod 배포 전 확인** — Prod는 변경·검증하지 않았다. Dev의 노드 로컬 파일은 Argo CD로 Prod에 배포되지 않아 같은 감사 누락이 재현될 수 있다. Prod에 Falco를 배포하기 전에 노드별 runc 버전과 실제 실행 경로를 확인하고 Dev와 동일한 조치가 필요한지 결정한다.
 - **실행 인자 교체** — Dev의 Strategic Merge 패치는 이름으로 Falco 컨테이너를 선택한 뒤 `args` 목록 전체를 교체한다. 향후 [Base](../base/falco/kustomization.yaml)에 인자가 추가되면 Dev에서 빠질 수 있다. Base 또는 차트 버전을 바꿀 때 두 렌더링의 전체 실행 인자를 비교하고, 필요한 인자와 순서를 Dev 패치에도 반영한다.
 
 ## GitOps 복구 절차
