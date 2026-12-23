@@ -44,13 +44,20 @@ values: `deploy/platform/descheduler/values.yaml`
 아직 안 한 것
 - 재분산 중 k6 부하로 서비스 응답 확인
 
+## dev 설치 결과 (2026-12-23)
+- 10:18 Argo CD `descheduler-dev` 수동 Sync, Synced·Healthy.
+- 10:20·10:22·10:24 3회 실행 모두 Complete, eviction 0. 설치 전부터 서비스 7개와 Envoy가 w1·w2에 1개씩 나뉘어 있어 내보낼 Pod가 없었다.
+- 설치 전(10:08)과 후(10:25) `peakorder`·`envoy-gateway-system` Pod 이름과 재시작 횟수가 같다.
+- 노드 장애·복구 뒤 재분산은 통합 검증에서 확인한다(#699).
+
 ## 멈추는 방법
 
 디스케줄러는 CronJob이라 지우지 않고 일시 정지(suspend)할 수 있다. 기본값은 `suspend: false`(켜짐)다.
+CronJob 이름은 dev가 `descheduler-dev`(Argo CD Application 이름을 따름), Local은 `descheduler`다. 아래 명령은 dev 기준이고, Local은 이름만 바꾼다.
 
 급할 때(바로 멈춤)
 ```sh
-kubectl -n kube-system patch cronjob descheduler -p '{"spec":{"suspend":true}}'
+kubectl -n kube-system patch cronjob descheduler-dev -p '{"spec":{"suspend":true}}'
 ```
 - Argo CD로 관리하는 환경에서는 Sync 때 Git 값(켜짐)으로 되돌아간다. 오래 멈출 거면 아래처럼 Git에 올린다.
 
@@ -67,7 +74,7 @@ helm upgrade descheduler descheduler/descheduler -n kube-system -f deploy/platfo
 
 확인
 ```sh
-kubectl -n kube-system get cronjob descheduler
+kubectl -n kube-system get cronjob descheduler-dev
 ```
 SUSPEND가 True면 멈춘 상태, False면 켜진 상태다. 멈춰도 이미 실행 중인 Job은 끝까지 돈다(최대 한 번).
 
@@ -91,7 +98,7 @@ SUSPEND가 True면 멈춘 상태, False면 켜진 상태다. 멈춰도 이미 �
 | 내보낸 Pod가 Error로 끝남 | 종료되는 Pod가 Completed가 아니라 Error 상태로 남는 현상이 있다(디스케줄러가 아닌 일반 종료에서도 보임) | 원인 확인 전이다. 서비스 동작에는 영향이 없었다. 후속 과제로 본다 |
 | 노드 장애 중에는 동작하지 않음 | 옮길 노드가 없으면 내보내지 않는다(nodeFit). 장애 동안의 쏠림은 이중화와 PDB가 버틴다 | 의도한 동작이다 |
 | 분산만 맞춘다 | 노드 간 Pod 개수(Topology Spread)만 보고, CPU·메모리 사용량 차이는 보지 않는다 | 필요하면 다른 전략을 따로 검토한다 |
-| 검증 범위 | Local에서만 확인했다. Local 시험에는 Envoy가 없었고, Envoy 포함 동작은 dev 설치 후 확인한다. 재분산 중 서비스 응답(k6)과 dev 동작은 아직 확인하지 않았다 | dev 설치 후 노드를 멈췄다 복구해 확인한다(#699) |
+| 검증 범위 | 재분산은 Local에서만 확인했다. Local 시험에는 Envoy가 없었다. dev는 설치와 정상 실행까지 확인했고, 재분산(Envoy 포함)과 재분산 중 서비스 응답(k6)은 아직 확인하지 않았다 | 통합 검증에서 노드를 멈췄다 복구해 확인한다(#699) |
 | dev 반복 Eviction 가능성 | dev는 w1·w2 크기가 달라(#708), 분산 규칙이 권고(ScheduleAnyway)인 Pod는 내보낸 뒤 다시 w1에 떠서 2분마다 또 내보내질 수 있다. Local은 노드 크기가 같아 시험하지 못했다 | dev 확인 때 재분산 뒤 디스케줄러 로그의 eviction 수가 0으로 멈추는지 본다. 멈추지 않으면 suspend로 멈추고 원인을 확인한다 |
 
 ## 권한
