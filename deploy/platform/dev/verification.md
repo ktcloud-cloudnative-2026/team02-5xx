@@ -120,7 +120,8 @@ Worker 2의 메모리 사용률은 75%, node_exporter의 `MemAvailable`은 약 2
 
 2026-12-22 09:07:32~09:09:02 W1에서 RabbitMQ cgroup의 성공한 `setuid` 46건과 `capset` 8건에 대응하는 Falco 감사 이벤트는 0건이었다.
 15:53:40~15:55:06 독립 관측에서는 cgroup 10959에 속한 9개 PID에서 `setuid` 54건과 `capset` 9건이 성공했다.
-같은 PID의 Falco 진단 기록은 이동 전 호출까지 포함해 72건 모두 `container.id=host`, `k8s.ns.name=null`이었다.
+이 63건은 RabbitMQ cgroup(10959) 안에서만 집계했다. 같은 9개 PID의 Falco 진단 기록에는 이동 전 호출 9건이 더 포함됐다.
+진단 기록 72건은 모두 `container.id=host`, `k8s.ns.name=null`이었다.
 예를 들어 PID 301335는 cgroup 4528에서 처음 `setuid`를 호출한 뒤 10959에서 `setuid` 6회와 `capset` 1회를 호출했다.
 따라서 syscall은 수집됐지만 [기존 규칙](../base/falco/rules/peakorder-rules.yaml)의 `po_scope` 조건을 통과하지 못했다.
 
@@ -180,17 +181,22 @@ W2의 기존 패키지 1.3.4는 그대로 두었다. 적용 전후 `/usr/bin/run
 
 W1·W2에서 이 경로를 사용하는 모든 컨테이너의 이후 생성·exec·종료에 영향을 준다.
 노드 로컬 파일은 Argo CD 동기화 대상에서 제외되며 Ubuntu 패키지 업데이트보다 우선한다.
-따라서 runc 공식 보안 공지와 패키지 수정 내역을 함께 추적한다. 노드 재구축·교체 후에도 아래 절차로 실제 경로를 확인한다.
+Dev 별도 설치본의 보안 업데이트는 [#726](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/726) 담당자 이은제(@MyaNiss)가 관리한다.
+runc 보안 공지 발표 시, Ubuntu runc 패키지 갱신 시, 통합 Dev 검증 전에 공식 공지와 패키지 수정 내역을 설치 버전과 대조해 갱신 필요성을 판단한다.
+노드 재구축·교체 후에도 아래 절차로 실제 경로를 확인한다.
+
+현재 W1·W2의 원복 기준은 위에서 검증한 1.4.5의 SHA-256이다. 바이너리를 갱신할 때는 이 문서의 원복 기준도 해당 워커에서 검증한 버전과 SHA-256으로 함께 갱신한다. 이전 설치 시점의 검증 기록은 보존한다.
 
 1. 변경 전 대상 Dev 워커, 기존 바이너리와 패키지 버전·해시, shim PATH, containerd의 `BinaryName`, 노드와 Pod 상태를 기록한다. 기존 파일이나 심볼릭 링크가 예상과 다르면 덮어쓰지 않는다.
 2. 승인된 릴리스의 아키텍처·SHA-256과 공식 키링을 통한 분리 서명을 확인한다. Local 검증 후 워커 한 대씩 적용한다. 이번에는 root 전용 임시 파일에 복사해 해시와 버전을 확인한 뒤 소유자 root:root, 모드 0755로 같은 디렉터리의 빈 대상 경로에 하드 링크를 만들고 임시 이름을 제거했다.
 3. 각 워커에서 `/usr/local/sbin/runc --version`과 `sha256sum /usr/local/sbin/runc`를 대조한다. 기존 Pod의 무해한 exec와 해당 시점의 shim 자식 실행 경로를 확인하고 Pod 준비 상태·재시작 횟수·containerd 오류를 비교한다. 이상이 있으면 다음 노드 적용을 중단한다.
-4. 원복 전에 대상 워커의 패키지 runc 무결성과 대체 경로를 확인한다. `/usr/local/sbin/runc`가 심볼릭 링크가 아닌 일반 파일이며 위 설치 해시와 일치할 때만 해당 노드에서 `sudo rm -- /usr/local/sbin/runc`를 실행한다. 불일치하면 작업을 멈추고 변경 이력을 확인한다.
+4. 원복 전에 대상 워커의 패키지 runc 무결성과 대체 경로를 확인한다. `/usr/local/sbin/runc`가 심볼릭 링크가 아닌 일반 파일이며 해당 워커의 원복 기준 SHA-256과 일치할 때만 해당 노드에서 `sudo rm -- /usr/local/sbin/runc`를 실행한다. 불일치하면 작업을 멈추고 변경 이력을 확인한다.
 5. 새 셸에서 패키지 경로와 버전을 확인하고 3단계의 실제 실행 경로 및 워크로드 검사를 반복한다. 기존 1.3.4 경로로 복귀하면 감사 누락이 재발할 수 있으므로 해당 노드의 통합 검증 준비 상태를 재평가한다.
 
 ## 잔여 위험과 유지보수
 
-- **RabbitMQ 감사** — W2의 RabbitMQ 재배치 검증은 통합 Dev 검증에서 수행한다. Prod는 변경·검증하지 않았다.
+- **통합 Dev 검증** — 시험 전에 노드별로 실제 실행되는 runc의 경로·버전·SHA-256을 기준 기록에 남긴다. 노드 장애·복구·Pod 재분산 각 구간에서 노드별 containerd 오류와 Pod 시작 실패 건수(0건 포함)를 기록한다. 발생 시 시각·대상 Pod·오류 메시지를 함께 남긴다. RabbitMQ가 W2로 재배치되면 UID·Capability 감사 규칙의 탐지 결과도 대조한다.
+- **Prod 배포 전 확인** — Prod는 변경·검증하지 않았다. Dev의 노드 로컬 파일은 Argo CD로 Prod에 배포되지 않아 같은 감사 누락이 재현될 수 있다. Prod에 Falco를 배포하기 전에 노드별 runc 버전과 실제 실행 경로를 확인하고 Dev와 동일한 조치가 필요한지 결정한다.
 - **실행 인자 교체** — Dev의 Strategic Merge 패치는 이름으로 Falco 컨테이너를 선택한 뒤 `args` 목록 전체를 교체한다. 향후 [Base](../base/falco/kustomization.yaml)에 인자가 추가되면 Dev에서 빠질 수 있다. Base 또는 차트 버전을 바꿀 때 두 렌더링의 전체 실행 인자를 비교하고, 필요한 인자와 순서를 Dev 패치에도 반영한다.
 
 ## GitOps 복구 절차
