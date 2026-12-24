@@ -166,7 +166,7 @@ dev 동작 확인(2026-12-24, [#734 댓글](https://github.com/ktcloud-cloudnati
 | 요청 영향 | 0.2초 간격 800건 중 500은 15건(제외 직전 5건씩 3번), 연결 실패 0 |
 | 복귀 | 고친 Pod가 제외 시간이 끝난 뒤 다시 200 응답 |
 
-- 한계: 실제 서비스 sidecar는 Istio 기본 통계 설정상 서비스별 cluster 통계(제외·timeout 횟수)를 내보내지 않는다(`xds-grpc`만). 보려면 `proxy.istio.io/config`의 `proxyStatsMatcher`가 필요하고 Pod 재시작이 따른다. 지금은 `istio_requests_total`의 `response_code`·`response_flags`(`UO`·`UH`·`UT` 등)로 판단한다.
+- 한계: 실제 서비스 sidecar는 Istio 기본 통계 설정상 서비스별 cluster 통계(제외·timeout 횟수)를 내보내지 않는다(`xds-grpc`만). 보려면 `proxy.istio.io/config`의 `proxyStatsMatcher`가 필요하고 Pod 재시작이 따른다. 지금은 서비스 사이 호출만 `istio_requests_total`의 `response_code`·`response_flags`(`UO`·`UH`·`UT` 등)로 판단한다. Gateway sidecar가 만든 503·504는 이 지표에 나오지 않으므로(dev Prometheus에 Gateway의 `source` 지표 없음) Gateway 구간은 아래 "롤백·복원 순서 > 단계별 확인"의 기준대로 Gateway 경유 응답(k6·curl 결과)으로 판단한다.
 - 메시 timeout(4s)이 앱 read timeout(3s)보다 길어, 실제 경로의 메시 504는 앱 timeout이 동작하지 않을 때만 나온다(설계대로).
 
 되돌리기: dev `kustomization.yaml`에서 `traffic-outlier.yaml` 한 줄을 빼고 Sync한다. DestinationRule이 지워지면 제외 없이 모든 Pod로 보낸다.
