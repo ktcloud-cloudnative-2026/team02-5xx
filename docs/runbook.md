@@ -340,22 +340,25 @@ sudo tail -n 12 /var/backups/postgresql/peakorder/backup.log
 
 # 시험용 DB에 되살려 보기 (진짜 DB는 건드리지 않음)
 cd /tmp
+sudo -u postgres psql -Atc "select datname from pg_database where datname='restore_test'"   # 아무것도 안 나와야 함. 나오면 멈추고 확인
 sudo -u postgres createdb restore_test
-sudo -u postgres pg_restore --no-owner -d restore_test /var/backups/postgresql/peakorder/<DB>_<날짜>.dump
+sudo -u postgres pg_restore --no-owner --exit-on-error -d restore_test /var/backups/postgresql/peakorder/<DB>_<날짜>.dump; echo "종료 코드 $?"
 sudo -u postgres psql -d restore_test -c "\dt"
 sudo -u postgres dropdb restore_test
 ```
 
+- 복원 시험이 데이터까지 읽을 수 있는지 보는 확인이다. `pg_restore --list`는 덤프 목차만 읽으므로 파일이 잘리지 않았는지 보는 빠른 확인일 뿐, 데이터 전체 검증은 아니다.
+
 - 스크립트: `/usr/local/bin/pg-backup-peakorder.sh`
 - 예약: `/etc/cron.d/pg-backup-peakorder` (매일 18:30 KST, postgres 계정). 1회에 DB 12개 약 1초(12/24 실측)
 - **VM이 꺼져 있으면 실행되지 않습니다.** t2-db는 매일 19:00~09:02에 꺼지므로 03:00 예약은 12/03 이후 한 번도 돌지 않았습니다(#739에서 발견, #765에서 변경). 예약 시간을 바꿀 때는 VM 가동 시간 안인지 `last -x reboot shutdown`으로 확인합니다.
-- 보존: 스크립트 마지막 줄 `find ... -mtime +7 -delete`가 수정한 지 7일 지난 덤프를 지웁니다. 개수가 아니라 날짜 기준이라, 오래 쉬고 처음 실행되면 그날 덤프만 남습니다. 지우면 안 되는 덤프는 실행 전에 다른 폴더로 복사합니다(12/24 이전 덤프 104개는 `/var/backups/postgresql/peakorder-keep-20261224`에 보존).
-- 수동 백업은 스크립트를 실행하지 말고 `pg_dump`를 직접 씁니다(스크립트를 돌리면 위 삭제도 함께 실행됨). 이름은 자동 백업과 겹치지 않게 `<DB>_manual-<날짜-시각>.dump`로 합니다.
+- 보존: 스크립트 마지막 줄 `find "$DIR" -name '*.dump' -mtime +7 -delete`가 지웁니다. GNU find는 수정 후 경과 시간을 24시간 단위로 내림해 7보다 큰 것을 고르므로 **실제로는 8일(192시간) 이상 지난 덤프**가 지워집니다. 이름 조건이 `*.dump`뿐이라 **수동 백업(`*_manual-*.dump`)도 같은 기준으로 지워집니다.** 개수가 아니라 날짜 기준이라, 오래 쉬고 처음 실행되면 그날 덤프만 남습니다. 지우면 안 되는 덤프는 실행 전에 다른 폴더로 복사합니다(12/24 이전 덤프 104개는 `/var/backups/postgresql/peakorder-keep-20261224`에 보존, 같은 폴더의 `SHA256SUMS`로 `sha256sum -c` 확인).
+- 수동 백업은 스크립트를 실행하지 말고 `pg_dump`를 직접 씁니다(스크립트를 돌리면 위 삭제도 함께 실행됨). 이름은 자동 백업과 겹치지 않게 `<DB>_manual-<날짜-시각>.dump`로 합니다. 오래 남겨야 하는 수동 백업은 8일이 지나기 전에 보존 폴더로 옮깁니다.
 
 ```bash
 D=/var/backups/postgresql/peakorder; TS=$(date +%Y%m%d-%H%M)
 sudo -u postgres pg_dump -Fc -d order_prod -f $D/order_prod_manual-$TS.dump
-sudo -u postgres pg_restore --list $D/order_prod_manual-$TS.dump > /dev/null && echo OK   # 무결성(목차 읽기)
+sudo -u postgres pg_restore --list $D/order_prod_manual-$TS.dump > /dev/null && echo OK   # 목차 읽기(빠른 확인). 데이터 확인은 위 복원 시험
 ```
 
 - 백업 파일은 t2-db에만 있으므로 VM 자체가 고장 나면 함께 사라집니다.
@@ -367,7 +370,8 @@ sudo -u postgres pg_restore --list $D/order_prod_manual-$TS.dump > /dev/null && 
 | 2026-11-17       | 백업 파일 12개 생성만 확인                                                                                                              |
 | 2026-11-23 09:28 | `order_dev_2026-11-23.dump`(03:00 백업)를 `restore_test`에 `pg_restore --no-owner` → 오류 없이 표 9개 복원 확인 → `dropdb restore_test` |
 | 2026-12-24 15:46 | prod 6개 수동 백업, `order_prod`·`cooking_prod`를 `restore_test`에 복원 → 종료 코드 0, 표 9·6(원본과 같음), Flyway V6·V3 → 삭제 (#739) |
-| 2026-12-24 16:42 | 예약 변경 시험(임시로 16:42 예약): cron 실행 기록, OK 12줄, 덤프 12개 `pg_restore --list` 통과, `order_prod` 복원 표 9개, 7일 지난 덤프 삭제 확인(보존 사본 104개 유지) → 18:30으로 변경 (#765) |
+| 2026-12-24 16:42 | 예약 변경 시험(임시로 16:42 예약): cron 실행 기록, OK 12줄, 덤프 12개 `pg_restore --list` 통과, `order_prod` 복원 표 9개, 7일 지난 덤프 삭제 확인(보존 사본 104개 유지) → 18:30으로 변경 (#765). 덤프 확인은 `pg_restore --list`(목차)와 `order_prod` 복원 1건. 정규 18:30 실행은 다음 가동일에 확인 |
+| 2026-12-24 17:00 | 보존 사본 104개 `SHA256SUMS` 생성·`sha256sum -c` 통과, 104개 `pg_restore --list` 통과. 원본과 체크섬 대조는 원본이 남은 수동 백업 6개만 가능(일치). 나머지 98개는 16:42 실행에서 원본이 지워져 개수 대조만 함 (#765) |
 
 ### 비밀번호 바꾸기
 
