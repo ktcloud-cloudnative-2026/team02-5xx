@@ -1,6 +1,6 @@
 # 분산 추적 저장소 (Tempo, dev·prod)
 
-#552, [ADR 0002](../../../docs/adr/0002-distributed-tracing.md). 이 단계는 저장소와 조회 화면만 만든다. Trace는 Alloy 수신(#563)과 앱 계측(#580)이 반영돼야 들어온다. dev는 백엔드 6개 overlay가 `deploy/components/tracing`을 참조해 전송을 켠다(#610). Local은 꺼짐이다. prod는 #761에서 저장소(Tempo)와 Alloy 수신 경로만 만들고, 서비스 전송(overlay의 component 참조)은 서비스 Sync 일정에 맞춰 따로 켠다. dev에서 끄려면 overlay의 component 참조를 지운다.
+#552, [ADR 0002](../../../docs/adr/0002-distributed-tracing.md). 이 단계는 저장소와 조회 화면만 만든다. Trace는 Alloy 수신(#563)과 앱 계측(#580)이 반영돼야 들어온다. dev는 백엔드 6개 overlay가 `deploy/components/tracing`을 참조해 전송을 켠다(#610). Local은 꺼짐이다. prod는 #761에서 저장소(Tempo)와 Alloy 수신 경로를 만들었고, 백엔드 6개 overlay의 component 참조는 #766에서 추가해 서비스 Sync(#739) 때 함께 반영한다. 끄려면 overlay의 component 참조를 지운다.
 
 ## 파일
 
@@ -58,7 +58,7 @@
 | `logging-prod`(Alloy 1.15.0) | NetworkPolicy `alloy-ingress`(새로, wave -1), Alloy ConfigMap(Trace 경로 추가, 로그·Falco 수집부는 그대로), DaemonSet 컨테이너 포트 4317·4318, Service `alloy-otlp`(새로) | Alloy 2개 교체 |
 
 - Alloy 렌더는 지금 prod 대비 지워지는 줄 0이고, 새 렌더는 dev 공통 렌더와 같다. Loki·`loki-ingress`는 바뀌지 않는다.
-- 서비스는 아직 Trace를 보내지 않는다(서비스 overlay의 tracing component는 별도 PR). 이 절차 뒤에도 업무 Pod는 바뀌지 않는다.
+- 이 절차로는 서비스가 Trace를 보내지 않는다(서비스 전송은 아래 "서비스 전송 켜기 (prod, #766)"). 이 절차 뒤에도 업무 Pod는 바뀌지 않는다.
 
 ### 접근 제한
 
@@ -295,6 +295,64 @@ kubectl -n monitoring get pvc storage-tempo-0
    - Delete가 5분 넘게 끝나지 않으면(finalizer 대기) 남은 리소스 이름을 기록하고 **멈춘 뒤 보고한다.** finalizer 강제 제거나 리소스 직접 삭제는 하지 않는다(승인 범위 밖).
 5. 기존 영향 확인: Prometheus 수집 대상 수가 Sync 전과 같고(Tempo 제외), Loki·Alloy·Grafana Pod 재시작이 없고, `MemAvailable`이 800Mi 이상인지 본다.
 6. 다시 시도는 원인 확인과 새 승인 뒤에 0)부터 한다.
+
+## 서비스 전송 켜기 (prod, #766)
+
+백엔드 6개 prod overlay가 `deploy/components/tracing`을 참조한다(web-frontend 제외, dev와 같음). 렌더 결과는 Deployment마다 env 2개(`MANAGEMENT_TRACING_EXPORT_ENABLED=true`, OTLP 주소 `alloy-otlp.monitoring:4318`)만 늘어난다. 샘플링은 6개 모두 애플리케이션 설정의 100%이고 이번에 바꾸지 않는다.
+
+- **따로 Sync하지 않는다.** 서비스 7개 Sync(#739)에 함께 들어가므로 Pod 교체도 그 Sync에서 한 번만 일어난다.
+- 앱은 Alloy로만 보낸다. peakorder의 NetworkPolicy는 Ingress만 막으므로 앱 → Alloy 4318은 열려 있고, Alloy 쪽 `alloy-ingress`가 peakorder namespace의 4317·4318을 허용한다. 앱 → Tempo 직접 접근은 `tempo-ingress`가 막는다(Alloy 쿼리 제거를 건너뛰지 않게).
+
+### Sync 후 확인 (`t2-prod-cp`)
+
+서비스 Sync와 업무 흐름 확인(#739)이 끝난 뒤 한다. 2)는 업무 Pod 안에서 연결만 시도하며 데이터를 바꾸지 않지만, prod Pod에 `kubectl exec`하므로 실행 승인 범위에 넣어 요청한다.
+
+1) env 반영
+
+```bash
+J='{.spec.template.spec.containers[0].env[?(@.name=="MANAGEMENT_TRACING_EXPORT_ENABLED")].value}'
+for s in auth menu inventory order payment cooking; do echo "$s $(kubectl -n peakorder get deploy $s-service -o jsonpath="$J")"; done
+```
+
+6줄 모두 `true`여야 한다.
+
+2) 연결 경로(order Pod 안, busybox `wget`, 3초 제한)
+
+```bash
+P=$(kubectl -n peakorder get pod -l app=order-service -o name | head -1); echo $P
+A=http://alloy-otlp.monitoring.svc.cluster.local:4318/v1/traces
+T=http://tempo.monitoring.svc.cluster.local
+kubectl -n peakorder exec $P -- wget -T 3 -q -O /dev/null $A; echo "alloy $?"
+kubectl -n peakorder exec $P -- wget -T 3 -q -O /dev/null $T:3200/ready; echo "tempo-3200 $?"
+kubectl -n peakorder exec $P -- wget -T 3 -q -O /dev/null $T:4317/; echo "tempo-4317 $?"
+```
+
+| 대상 | 기대 | 뜻 |
+| --- | --- | --- |
+| alloy 4318 | 바로 `server returned error: HTTP/1.1 405`(GET이라 거절) | 연결됨 |
+| tempo 3200 | 3초 뒤 `download timed out` | 막힘(허용이면 바로 성공한다) |
+| tempo 4317 | 3초 뒤 `download timed out` | 막힘(허용이면 바로 `error getting response` 같은 프로토콜 오류) |
+
+- `bad address`는 이름 오류라 판정하지 않고 주소를 다시 본다.
+- 메시지 형식은 정책이 없는 dev에서 같은 명령으로 먼저 본다(dev는 3200이 바로 성공해야 한다). 메시 sidecar가 있으므로 `-c order-service`를 붙인다.
+
+3) Trace 저장과 쿼리 제거(Tempo port-forward는 #761 절차 4)와 같이 띄우고 PID를 확인한다)
+
+```bash
+curl -s localhost:3200/api/search/tag/service.name/values; echo
+Q='{ span.http.url =~ ".*[?].*" || span.url.full =~ ".*[?].*" || name =~ ".*[?].*" }'
+curl -s -G localhost:3200/api/search --data-urlencode "q=$Q" --data-urlencode limit=5; echo
+```
+
+- 서비스 이름에 업무 흐름을 거친 서비스(order·menu·payment·inventory·cooking, 로그인했다면 auth)가 보여야 한다. #761 시험 span의 `prod-761-check`가 함께 보일 수 있다(72시간 뒤 삭제).
+- 두 번째 결과의 `traces`가 비어 있어야 한다(쿼리 문자열이 남은 span 0건). 결과는 저장하지 않고 건수만 기록한다.
+
+4) Alloy·Tempo 상태: #761 절차 4)의 Alloy Pod별 지표(`otelcol_receiver_refused_spans_total`·`otelcol_receiver_failed_spans_total` 0, `otelcol_exporter_queue_size` 0, `loki_write_dropped_entries_total` 0)와 알림 규칙 4개 `inactive`, `kubectl -n monitoring top pod | grep -E 'tempo|alloy'`, Control Plane `MemAvailable`.
+
+### 중단·끄기
+
+- 기준: 위 2)에서 Tempo가 연결됨, 3)에서 쿼리가 남은 span 1건 이상, Alloy 거절·실패 증가, Tempo·Alloy OOM·재시작, `MemAvailable` 800Mi 미만, 서비스 로그에 OTLP 전송 오류 반복.
+- 끄기는 overlay 6개의 component 참조를 지우는 PR → 병합 → 서비스 Sync로 한다(`kubectl edit`·`set env` 금지). 쿼리가 남은 span이 나오면 끄기와 함께 #732 기준으로 보고한다.
 
 ## 되돌리기 (dev)
 

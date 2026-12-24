@@ -6,6 +6,7 @@ resources:
 components:
   - ../../../../components/ha
   - ../../../../components/jwt-prod
+  - ../../../../components/tracing   # #766 Trace 전송(dev와 같음)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
     newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
