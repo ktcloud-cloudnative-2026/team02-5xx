@@ -53,7 +53,7 @@ kubectl -n peakorder get policyreport -o jsonpath='{range .items[*]}{.summary.fa
 - **반영 순서(병합 후)**: AppProject 적용 → Application 2개 등록 → `kyverno-<환경>` Sync → `kyverno-policies-<환경>` Sync. dev는 장애 시험 일정과 조율한다. prod는 dev 확인 후 같은 순서로 수동 Sync한다.
 - **Sync는 Argo CD UI·CLI로 한다.** Application의 `syncOptions`는 UI·CLI의 Sync 요청에 채워진다. Application 리소스에 operation을 직접 넣으면 `ServerSideApply`가 빠지고, CRD가 annotation 크기 제한(262144 bytes)에 걸려 실패한다(Local 확인).
 - **aggregated ClusterRole**(`kyverno:admission-controller` 등 4개)의 `rules`는 Kubernetes가 채운다. Argo CD v3.6.1 기본값이 이 차이를 무시해 `ignoreDifferences`를 두지 않았다. Local에서 확인했고, dev `argocd-cm`도 같은 기본값이다(`resource.compareoptions` 미설정).
-- **helm hook**: `pre-install`·`pre-upgrade` Job은 PreSync, `post-upgrade` Job은 PostSync로 실행된다. helm test Pod 5개는 Argo CD가 만들지 않는다.
+- **helm hook**: `pre-install`·`pre-upgrade` Job은 PreSync, `post-upgrade` Job은 PostSync로 실행된다. `post-upgrade`인 migration Job은 #740에서 껐다(아래 [migration Job](#migration-job-740)). helm test Pod 5개는 Argo CD가 만들지 않는다.
 - **Local 검증(2026-12-09)**: Local kind의 Argo CD v3.6.1에 `platform-dev`와 dev Application 2개를 적용했다(소스는 작업 브랜치). Helm으로 설치했던 Kyverno는 먼저 제거했다. 결과는 다음과 같다.
   - 두 Application 모두 Synced·Healthy. PreSync·PostSync Job 모두 Succeeded
   - 정책 3개 READY
@@ -107,6 +107,46 @@ Enforce 전환 공통 조건을 먼저 갖춘다. 정책은 Audit·Warn 그대�
   - 멈춘 노드의 admission을 대신할 Pod는 anti-affinity 때문에 Pending으로 남는다. 의도한 동작이고, 메모리를 차지하지 않는다.
   - background·cleanup·reports가 멈춘 노드에 있었고 남은 노드에 자리가 없으면, 보고서와 정리 작업만 늦어진다. 배포 검사(admission)에는 영향이 없다.
   - 노드 1대로 전체 Pod를 받을 용량을 맞추는 일은 이중화 용량 문제로, 이 문서에서는 다루지 않는다.
+
+### migration Job (#740)
+
+차트의 `kyverno-migrate-resources` Job은 Kyverno를 업그레이드할 때 저장된 정책 데이터를 새 버전 형식으로 바꾼다. 공통 values에서 껐다(`crds.migration.enabled: false`).
+
+**끈 이유**
+
+- Argo CD는 이 hook을 PostSync로 다루어, 차트 버전이 그대로인 Sync에서도 매번 실행한다.
+- dev에서 2026-12-21 16:02:38에 만든 Job을 Argo CD가 1초 뒤 성공으로 기록하고, Job이 쓰는 ServiceAccount·ClusterRole·ClusterRoleBinding을 지웠다. Job은 `serviceaccount "kyverno-migrate-resources" not found`로 Pod를 만들지 못하고 재시도를 반복했다.
+- 이전 Sync에서 성공한 같은 이름의 Job을 새 Job의 상태로 본 것으로 추정한다. 차트는 ServiceAccount 등에만 성공 뒤 삭제를 지정하고 Job에는 지정하지 않아, 성공한 Job이 다음 Sync까지 남는다. Local에서 같은 조건으로 1번 Sync했을 때는 재현되지 않았다.
+- 정책 동작에는 영향이 없었다. dev의 Kyverno CRD는 저장 버전(`status.storedVersions`)이 모두 1개라 바꿀 데이터가 없다.
+
+**Local 확인 (2026-12-24, Argo CD v3.6.1)**
+
+| 확인 | 결과 |
+| --- | --- |
+| 렌더 비교(차트 3.10.0, main values와 비교) | migration의 ServiceAccount·ClusterRole·ClusterRoleBinding·Job 4개만 빠짐. 추가된 것 없음 |
+| Job을 끈 설정으로 Sync | Succeeded, Synced·Healthy. migration 리소스를 만들지 않음 |
+| Sync 전후 비교 | Kyverno Pod 5개의 UID·재시작 횟수, 정책 3개, validating webhook 목록 같음 |
+| 남은 Job 삭제 | `argocd.argoproj.io/hook-finalizer`가 있으면 20초 넘게 삭제 대기에 머문다. finalizer를 비우면 바로 지워지고 다시 생기지 않는다 |
+
+**dev에 남은 Job 정리 (병합 후)**
+
+hook은 Sync 상태 비교에 들어가지 않아, 설정만 바꿔서는 남은 Job이 지워지지 않는다. Job만 지우면 되고 `kyverno-dev` Sync는 필요 없다.
+
+```sh
+kubectl -n kyverno delete job kyverno-migrate-resources --wait=false
+# 삭제 대기에 머물면 Argo CD hook finalizer를 비운다
+kubectl -n kyverno patch job kyverno-migrate-resources --type merge -p '{"metadata":{"finalizers":null}}'
+# 확인: Job 없음, Kyverno Pod 5개 Running, 정책 3개 READY
+kubectl -n kyverno get job,pods
+kubectl get vpol,ivpol
+```
+
+**Kyverno 차트 버전을 올릴 때**
+
+1. 버전을 올리는 PR에서 `crds.migration.enabled: true`로 바꾼다.
+2. Sync 전에 남아 있는 `kyverno-migrate-resources` Job이 없는지 확인한다. 있으면 위 방법으로 지운다.
+3. Sync 뒤 Job이 `Complete`인지 확인한다. Argo CD의 성공 표시만으로 판단하지 않는다.
+4. 확인한 뒤 Job을 지우고, 다시 `false`로 되돌리는 PR을 올린다.
 
 ## Enforce(Deny) 전환
 
