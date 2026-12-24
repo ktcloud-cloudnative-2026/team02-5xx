@@ -4,6 +4,7 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/payment
-    newTag: sha-aebac79b88052341a85d11fca0b51997c9512aef
+    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
+    digest: sha256:29c979af4c577b0b5ead67109bd416f33ddf2307af4d330a02568be7fc018c3d
 patches:
   - path: hikari-patch.yaml

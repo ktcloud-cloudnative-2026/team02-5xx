@@ -4,5 +4,5 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth
-    # 현재 dev에서 검증한 이미지(#369로 dev 반영·확인)를 prod 후보로 올린다.
-    newTag: sha-6219d6bf419ca733376c317fcbc4bbbd4d38ba5b
+    newTag: sha-864424de78ab16f56d7cced8662124d8b15cb2e3
+    digest: sha256:0e72e6c99b6a969d6662aa32fdeb2fe934379f5bc1822efec4d13c6620cc46c1

@@ -6,5 +6,5 @@ components:
   - ../../../../components/jwt-prod
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/inventory
-    # 팀장 결정(11/30): 현재 dev 검증 이미지(#470, #460 로그 포함)를 prod로 승격한다.
-    newTag: sha-b4ea1375459fd7dd534d8acb5f51d507dfbbe410
+    newTag: sha-6d03991ae748c3db6f81643154d91c393b0cc4a3
+    digest: sha256:96426694a433daabc696d2e091043c3311191c822a8c0a819bdf82634be27b2d
