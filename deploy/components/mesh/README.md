@@ -25,6 +25,8 @@
 
 overlay에서 2줄을 지운다(Local은 다시 `apply -k`, dev는 PR). 새 Pod는 sidecar 없이 뜨고, HTTPRoute filters·HPA는 원래대로 돌아간다.
 
+**STRICT가 켜진 환경에서는 먼저 PERMISSIVE로 되돌린 뒤** 편입을 해제한다. STRICT 상태에서 해제하면 그 서비스가 보내는 요청이 실패한다. 순서는 [mesh-policies README "롤백·복원 순서"](../../platform/base/mesh-policies/README.md#롤백복원-순서-747)를 따른다.
+
 ## 편입 현황
 
 | 서비스 | HTTPRoute URLRewrite | dev HPA ContainerResource | PR |

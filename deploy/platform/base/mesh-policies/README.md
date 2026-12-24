@@ -196,6 +196,53 @@ patches:
         path: /metadata/annotations/istio.io~1dry-run
 ```
 
+## 롤백·복원 순서 (#747)
+
+차단을 켠 환경(dev: STRICT·인가 적용)에서 메시를 되돌릴 때는 **정책부터 풀고, 그다음에 편입을 해제한다.** 순서를 바꾸면 그 사이 요청이 실패한다.
+
+| 순서 | 롤백 | Git에서 바꾸는 것 | Pod 재시작 |
+|---|---|---|---|
+| 1 | 인가 dry-run | 진입점에서 dry-run 해제 patch(단계 2)를 뺀다 → base의 `istio.io/dry-run: "true"`로 돌아간다 | 없음 |
+| 2 | PERMISSIVE | 진입점에서 STRICT patch(단계 1)를 뺀다 | 없음 |
+| 3 | (필요할 때만) 편입 해제 | 서비스 overlay에서 편입 component 2줄을 지운다([components/mesh](../../../components/mesh/README.md) "되돌리기"). Envoy Gateway는 `gateway.yaml`의 주입 라벨 | 있음(롤링) |
+| 4 | (필요할 때만) Istio 제거 | [deploy/local/README.md](../../../local/README.md) Istio 제거 절, dev는 Argo CD Application 역순 | 있음 |
+
+- 1·2는 정책 리소스만 바뀌므로 sidecar에 몇 초 안에 반영된다(Local 리허설 2~3초). **메시가 원인인 장애(403·mTLS 연결 실패)의 첫 조치는 1·2까지**다.
+- 1과 2를 한 PR에 넣어도 된다. 둘 다 차단을 푸는 방향이라 순서가 섞여도 요청이 실패하지 않는다. 원인을 나눠 보고 싶으면 따로 한다.
+- 3은 2가 반영된 뒤에만 한다. 2 뒤라면 서비스 사이 해제 순서는 상관없다(메시 안 호출자는 sidecar 없는 서비스로 평문 전환, sidecar 없는 호출자는 PERMISSIVE라 허용).
+
+복원은 반대 순서다.
+
+1. 편입: 모든 호출자(백엔드 6개·web-frontend·Envoy Gateway)가 `2/2`(Envoy `3/3`)인지 확인한다.
+2. STRICT patch 추가([차단 켜기](#차단-켜기-strictdry-run-해제) 단계 1).
+3. dry-run 해제 patch 추가(단계 2). 조건은 위 표와 같다.
+
+**하지 않는다**
+
+- **STRICT를 둔 채 편입을 해제하지 않는다.** sidecar가 없어진 호출자는 평문으로 요청하고, STRICT인 상대가 연결을 끊는다(Local 리허설 98/98 실패). 12/22 #724에서 Envoy가 sidecar 없이 다시 떠 외부 요청이 모두 503이 된 것과 같은 원리다.
+- STRICT 전에 호출자 편입을 빠뜨리지 않는다(같은 이유).
+
+**반영과 확인**
+
+- dev·prod는 Git PR → Argo CD 수동 Sync로 반영한다(`mesh-policies-dev`). PR·리뷰·Sync 시간이 더해진다.
+- 확인: `kubectl -n peakorder get peerauthentication,authorizationpolicy -l app=mesh-policies -o custom-columns=NAME:.metadata.name,MODE:.spec.mtls.mode,DRYRUN:.metadata.annotations.istio\.io/dry-run`
+- 30초 뒤 Gateway 경유 주요 API(메뉴 조회, 로그인, 주문)가 200인지, Prometheus `istio_requests_total{reporter="source", response_code=~"403|503"}` 증가가 멈췄는지 본다.
+
+**Local 리허설 (2026-12-24, #734)**
+
+Local kind에 Istio 1.31.5를 설치하고, 서비스 대신 같은 정책 구조(STRICT, `allow-nothing` + 호출자 principal 허용)의 시험용 namespace에서 0.2초 간격 요청으로 확인했다. 서비스 7개는 Local CPU 부족으로 쓰지 못했다.
+
+| 단계 | 메시 안 호출자 | 메시 밖 호출자 |
+|---|---|---|
+| 인가 dry-run | 200 43/43 | 차단(아직 STRICT) |
+| PERMISSIVE | 200 49/49 | 약 3초 뒤 200 |
+| 호출받는 쪽 편입 해제 | 200 79/79 | 200(Pod 교체 순간 몇 건 실패) |
+| 복원: 편입 → STRICT → 인가 | 정책 단계 실패 0 | STRICT 후 차단(정상) |
+| 잘못된 순서: STRICT 상태에서 호출자 편입 해제 | **98/98 연결 실패** | - |
+| 그 상태에서 인가 dry-run + PERMISSIVE | 약 4초 뒤 회복 | - |
+
+한계: 실제 서비스(HTTPRoute URLRewrite, PodMonitor 15020, HPA)는 포함하지 않았다. 편입·해제 롤링 중 Pod 교체 순간의 실패는 시험용 서비스가 1개이고 종료 대기가 없어서 생긴 것으로 보며, 서비스(Pod 2개·PDB)에서 실패 0인지는 확인하지 않았다.
+
 ## 관련 이슈
 
 - #510 Service Mesh
@@ -204,3 +251,4 @@ patches:
 - #588 서비스 ServiceAccount
 - #589 메시 Pod 지표 수집(15020)
 - #653 메시 트래픽 정책(timeout·재시도)
+- #747 롤백·복원 순서
