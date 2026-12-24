@@ -12,7 +12,8 @@
   0 일치: 누락·추가·중복 0, 원본·Loki 1건 이상, 조회 완전, 회전 없음
   1 불일치: 누락·추가·중복 중 하나라도 있음(조회가 완전할 때만 판정)
   2 판정 불가: 입력 오류, end + 2분 전 실행, Loki 오류·형식 이상, Loki 결과가 LIMIT에 닿음,
-    원본·Loki 모두 0건, 구간 안 로그 회전(또는 회전 여부 확인 실패). 원인을 고친 뒤 다시 실행한다.
+    원본·Loki 모두 0건, 구간 안 로그 회전(또는 회전 여부 확인 실패), 구간 시작 이후 컨테이너 (재)시작.
+    원인을 고친 뒤 다시 실행한다.
 """
 import argparse
 import collections
@@ -66,6 +67,16 @@ def raw_lines(ns, pod, container, start, start_ns, end_ns):
         if start_ns <= t < end_ns:
             rows.append((t, body))
     return rows
+
+
+def started_after(ns, pod, container, start_ns):
+    # kubectl logs는 현재 컨테이너 로그만 읽는다. 구간 안에서 재시작하면 이전 컨테이너 로그(0.log 등)는 Loki에만 있다.
+    jp = f'jsonpath={{.status.containerStatuses[?(@.name=="{container}")].state.running.startedAt}}'
+    started = kubectl("-n", ns, "get", "pod", pod, "-o", jp).strip()
+    if not started:
+        raise Undecidable(f"컨테이너 {container}가 실행 중이 아니거나 이름이 다르다")
+    if to_ns(started) >= start_ns:
+        raise Undecidable(f"컨테이너가 구간 시작 이후({started})에 (재)시작했다. 이전 컨테이너 로그는 kubectl logs로 읽지 못한다")
 
 
 def rotated_since(ns, pod, container, start_ns):
@@ -122,6 +133,7 @@ def run(a):
         raise Undecidable("start가 end보다 앞서야 한다.")
     if now_ns() < e + WAIT_NS:
         raise Undecidable("end + 2분이 지나지 않았다(Alloy 전송·Loki 반영 대기). 그 뒤에 다시 실행한다.")
+    started_after(a.namespace, a.pod, a.container, s)
     rot = rotated_since(a.namespace, a.pod, a.container, s) if not a.skip_rotation_check else []
     if rot:
         raise Undecidable(f"구간 시작 이후 로그 회전이 있었다({', '.join(rot)}). kubectl logs 원본이 모자랄 수 있다.")

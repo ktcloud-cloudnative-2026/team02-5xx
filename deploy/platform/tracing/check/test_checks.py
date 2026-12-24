@@ -44,8 +44,10 @@ class FakeResp(io.StringIO):
         return False
 
 
-def kubectl_factory(raw_rows, listing=""):
+def kubectl_factory(raw_rows, listing="", started="2026-12-26T13:00:00+09:00"):
     def fake(*args):
+        if any("state.running.startedAt" in x for x in args):
+            return started
         if args[2] == "logs":
             return "".join(f"{ts} {b}\n" for ts, b in raw_rows)
         if args[0] == "get" and args[1] == "--raw":
@@ -58,13 +60,14 @@ def kubectl_factory(raw_rows, listing=""):
     return fake
 
 
-def run_lc(raw_rows, loki_rows=None, now=LATE, listing="0.log\n", loki_text=None, start=START, end=END, loki_exc=None):
+def run_lc(raw_rows, loki_rows=None, now=LATE, listing="0.log\n", loki_text=None, start=START, end=END, loki_exc=None,
+           started="2026-12-26T13:00:00+09:00"):
     def urlopen(*a, **k):
         if loki_exc:
             raise loki_exc
         return FakeResp(loki_text if loki_text is not None else loki_body(loki_rows))
     buf = io.StringIO()
-    with mock.patch.object(lc, "kubectl", kubectl_factory(raw_rows, listing)), \
+    with mock.patch.object(lc, "kubectl", kubectl_factory(raw_rows, listing, started)), \
          mock.patch.object(lc, "now_ns", lambda: now), \
          mock.patch.object(lc.urllib.request, "urlopen", urlopen), redirect_stdout(buf):
         code = lc.main(["--pod", "p", "--container", "c", "--start", start, "--end", end])
@@ -118,6 +121,16 @@ class LogCompare(unittest.TestCase):
 
     def test_old_rotation_ok(self):
         self.assertEqual(run_lc(RAW, LOKI, listing="0.log\n0.log.20261225-090000.gz\n")[0], 0)
+
+    def test_restart_number_files_ok(self):
+        # 0.log·1.log는 재시작 번호다(회전 아님). 현재 컨테이너가 구간 전에 시작했으면 판정한다
+        self.assertEqual(run_lc(RAW, LOKI, listing="0.log\n1.log\n")[0], 0)
+
+    def test_container_restarted_in_window_undecidable(self):
+        self.assertEqual(run_lc(RAW, LOKI, started="2026-12-26T05:05:00Z")[0], 2)
+
+    def test_container_not_running_undecidable(self):
+        self.assertEqual(run_lc(RAW, LOKI, started="")[0], 2)
 
     def test_rotation_unknown_undecidable(self):
         self.assertEqual(run_lc(RAW, LOKI, listing=None)[0], 2)

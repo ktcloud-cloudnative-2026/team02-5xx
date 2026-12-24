@@ -186,7 +186,8 @@ python3 log-compare.py --pod '<w1 Pod>' --container '<컨테이너>' --start '<W
      | Loki 조회 실패·`status`가 success 아님·`resultType`이 streams 아님 | port-forward 확인 후 같은 명령 |
      | Loki 결과 5,000건 도달(일부만 받음) | 구간을 둘로 나눠 각각 |
      | 원본·Loki 모두 0건 | 로그가 나오는 다른 컨테이너 |
-     | 구간 시작 이후 로그 회전(`0.log.YYYYMMDD-HHMMSS`) 또는 회전 확인 실패 | 회전 뒤 구간이나 다른 컨테이너. 회전 확인은 kubelet 로그 목록(`kubectl get --raw /api/v1/nodes/<노드>/proxy/logs/pods/...`)을 읽는다 |
+     | 구간 시작 이후 로그 회전(`0.log.YYYYMMDD-HHMMSS`) 또는 회전 확인 실패 | 회전 뒤 구간이나 다른 컨테이너. 회전 확인은 kubelet 로그 목록(`kubectl get --raw /api/v1/nodes/<노드>/proxy/logs/pods/...`)을 읽는다(dev 12/24 동작 확인) |
+     | 구간 시작 이후 컨테이너 (재)시작 | 재시작 뒤 구간이나 다른 컨테이너. `0.log`·`1.log`는 재시작 번호이고 `kubectl logs`는 현재 컨테이너만 읽는다 |
 
    - 판정: 두 Worker 모두 `T0` 구간 **종료 코드 0**이어야 한다. 기준 구간 `W`는 두 Worker 모두 다시 실행해 Loki 건수를 0)과 비교한다. 늘었으면 중복 건수를 기록하고 운영 영향 기준으로 은제 님과 판정한다. 끝까지 판정 불가면 "미검증"으로 적는다.
    - Sync 뒤 `kubectl -n monitoring get pods -o custom-columns="$C"`를 0)의 `~/761-pods-before.txt`와 비교한다. Alloy 2개만 UID가 바뀌고 나머지는 UID·재시작 수가 같아야 한다.
