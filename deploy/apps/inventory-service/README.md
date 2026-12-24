@@ -28,7 +28,7 @@ dev Secret은 2026-11-23 DB 담당이 만들었다(#112). prod Secret 생성 방
 |---|---|---|
 | `MENU_SERVICE_URL` | `http://menu-service:8080` | IN-05에서 MI-02(메뉴 존재 확인) 호출 |
 | `INVENTORY_ADMIN_ENABLED` | base·prod `"false"`, dev `"true"` | 관리자 API(IN-02~06) 켜기. dev는 Gateway JWT(#303 방식)와 서비스 STORE_ADMIN 검사(#247)가 모두 있어 overlay 패치(`admin-enabled-patch.yaml`)로 켠다. prod는 관리자 경로를 공개하지 않으므로 끈 채로 둔다 |
-| `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` | `"4"` | t2-db 한 대에 DB 12개(`max_connections` 100)라 연결 풀을 줄인다(#186) |
+| `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` | `"4"` | t2-db 한 대에 DB 12개(`max_connections` 150, 서비스용 147)라 연결 풀을 줄인다(#186) |
 | `SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE` | `"1"` | 위와 같음 |
 | `JAVA_TOOL_OPTIONS` | `-XX:MaxRAMPercentage=60.0` | Order와 같음 |
 
