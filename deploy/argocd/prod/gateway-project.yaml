@@ -1,0 +1,27 @@
+# prod Gateway 전용 AppProject(#746).
+# - platform-prod에 넣지 않은 이유: Istio·Falco 등 다른 플랫폼 Application까지 envoy-gateway-system의 Secret·Deployment를 바꿀 수 있게 된다.
+# - deploy/platform/gateway.yaml에 있는 종류 3개만 허용한다. Envoy의 Deployment·Service·PDB는 Envoy Gateway가 직접 만들어 허용하지 않는다.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: gateway-prod
+  namespace: argocd
+  labels:
+    app: gateway
+    team: team02
+spec:
+  description: Peak Order prod Gateway
+  sourceRepos:
+    - https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: envoy-gateway-system
+  clusterResourceWhitelist:
+    - group: gateway.networking.k8s.io
+      kind: GatewayClass
+      name: envoy
+  namespaceResourceWhitelist:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+    - group: gateway.envoyproxy.io
+      kind: EnvoyProxy
