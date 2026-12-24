@@ -202,7 +202,7 @@ patches:
 
 대상 Application: dev `mesh-policies-dev`(수동 Sync). **prod에는 아직 메시(Istio·정책)가 등록되지 않았다**(2026-12-24). prod 반영 때 이 절을 prod 이름으로 다시 확인한다.
 
-시작 전에 디스케줄러를 멈춘다([descheduler README "멈추는 방법"](../../descheduler/README.md#멈추는-방법)). Pod가 바뀌는 중에 디스케줄러가 Pod를 옮기면 원인을 구분하기 어렵다. 끝나면 다시 켠다.
+시작 전에 디스케줄러를 멈춘다([descheduler README "멈추는 방법"](../../descheduler/README.md#멈추는-방법)). Pod가 바뀌는 중에 디스케줄러가 Pod를 옮기면 원인을 구분하기 어렵다. 멈추기 전에 `kubectl -n kube-system get cronjob descheduler-dev -o jsonpath='{.spec.suspend}'`로 원래 값을 적어 두고, 끝나면 **그 값으로 되돌린다**(원래 멈춰 있었으면 켜지 않는다). 멈추고 되돌린 사람이 팀에 알린다.
 
 ### 롤백
 
@@ -216,14 +216,15 @@ patches:
 - 1·2는 정책 리소스만 바뀌어 Pod 재시작이 없다. Local 리허설에서는 2~3초 안에 반영됐지만, 운영에서는 아래 "단계별 확인"으로 **반영을 확인한 뒤** 다음으로 간다.
 - 1·2를 한 PR로 묶어도 되지만, 3으로 가기 전에는 **둘 다** 반영됐는지 확인한다.
 - **3의 진입 조건: 1·2가 모두 반영되고(AuthorizationPolicy 6개 모두 dry-run, PeerAuthentication PERMISSIVE) 정상 호출이 성공한 뒤.**
+  - 확인 명령으로 반영을 확인할 수 없거나(istiod 장애 등 정책 전파를 확인할 수 없을 때) 정상 호출이 실패하면 **3으로 가지 않고 멈춘다.**
   - 인가가 켜진 채 편입을 해제하면 sidecar가 없는 호출자는 신원(mTLS identity)이 없어 403이 된다. STRICT가 켜진 채면 연결 자체가 끊긴다.
   - 1·2가 반영된 뒤라면 서비스 사이 해제 순서는 상관없다(메시 안 호출자는 sidecar 없는 서비스로 평문 전환, sidecar 없는 호출자는 PERMISSIVE라 허용).
 - 3에서 함께 바뀌는 것(서비스마다 확인):
-  - **지표 수집**: 주입 라벨이 빠지면 PodMonitor `peakorder-mesh`(15020) 대상에서 빠지고 ServiceMonitor(8080)가 다시 수집한다(monitoring values의 라벨 조건, #589). `count(up{namespace="peakorder", job="<서비스>"})` = Ready Pod 수인지 본다.
+  - **지표 수집**: 주입 라벨이 빠지면 PodMonitor `peakorder-mesh`(15020) 대상에서 빠지고 ServiceMonitor(8080)가 다시 수집한다(monitoring values의 라벨 조건, #589). 서비스마다 `up{namespace="peakorder", job="<서비스>"}`가 Ready Pod 수만큼 있고 모두 1인지, 앱 지표(예: `http_server_requests_seconds_count{namespace="peakorder", job="<서비스>"}`)가 계속 늘어나는지 본다(대상 수만 맞고 값이 0이거나 앱 지표가 끊긴 경우를 거른다).
   - **HTTPRoute URLRewrite·dev HPA ContainerResource**: 서비스 전용 mesh component를 같이 지우면 원래대로 돌아간다([components/mesh](../../../components/mesh/README.md) "편입 현황").
-  - **NetworkPolicy**: 메시 전용 규칙은 없다(2026-12-24 main 기준). 편입 해제로 바꿀 것은 없다.
+  - **NetworkPolicy**: 메시 전용 규칙 `allow-monitoring-mesh-metrics`(monitoring → 15020, `base/network-policies/network-policies.yaml`)가 있다. 주입 라벨(`sidecar.istio.io/inject: "true"`)로 대상을 고르므로 편입을 해제한 Pod는 자동으로 빠지고, 8080 수집 규칙은 그대로라 **정책은 바꾸지 않는다.**
   - Pod `1/1`(sidecar 없음) Ready, 아래 업무 회귀.
-- **Envoy Gateway**: 주입 라벨이 있는 `gateway.yaml`은 Local·dev·prod가 같이 쓰고, dev에서는 Argo CD가 아니라 손으로 적용한다(`deploy/platform/README.md`). dev 때문에 라벨을 빼는 변경은 prod에도 들어가므로 prod 영향(#746에서 prod Argo CD 관리 전환 중)을 확인한 뒤 한다. 적용은 일반 `kubectl apply -f`만 쓴다(server-side apply 금지, [gateway-tracing README](../../dev/gateway-tracing/README.md) 사고 기록).
+- **Envoy Gateway**: 주입 라벨이 있는 `gateway.yaml`은 Local·dev·prod가 같이 쓰고, dev에서는 Argo CD가 아니라 손으로 적용한다(`deploy/platform/README.md`). dev 때문에 라벨을 빼는 변경은 prod에도 들어가므로 기존 `gateway.yaml` 적용 승인 절차와 #746 전환 상태(prod Argo CD 관리 전환)를 따른다. 일반 긴급 예외로 직접 적용하지 않는다. 적용은 일반 `kubectl apply -f`만 쓴다(server-side apply 금지, [gateway-tracing README](../../dev/gateway-tracing/README.md) 사고 기록).
 
 ### 원인 구분
 
@@ -233,7 +234,7 @@ patches:
 |---|---|---|
 | 일정 시간 뒤 504, 재시도로 늘어난 호출 | 트래픽 정책(timeout·재시도, `traffic-policies.yaml`) | 위 "트래픽 정책" 절의 되돌리기 |
 | 특정 Pod로 요청이 안 감, 503 `UH` | Outlier Detection(`traffic-outlier.yaml`, dev) | 위 "Outlier Detection" 절의 되돌리기 |
-| 새 Pod가 뜨지 않음(`FailedCreate`, 주입 webhook 오류) | istiod 장애(주입 webhook `failurePolicy: Fail`) | istiod 상태 확인·복구. 급하면 3(편입 해제)으로 주입을 우회 |
+| 새 Pod가 뜨지 않음(`FailedCreate`, 주입 webhook 오류) | istiod 장애(주입 webhook `failurePolicy: Fail`) | **istiod 상태 확인·복구가 먼저다.** istiod가 멈추면 1·2를 Sync해도 기존 sidecar는 마지막 설정(STRICT·인가)을 그대로 쓰고 새 Pod 주소도 전달되지 않는다. 정책 전파를 확인할 수 없으면 3의 진입 조건을 채울 수 없으므로 **편입 해제와 Pod 재시작을 하지 않는다**(하면 "STRICT를 켠 채 편입 해제"가 되어 #724처럼 실패). |
 | sidecar 재시작·Ready 안 됨 | sidecar 자원·설정 | 해당 서비스만 3 |
 
 ### 복원
@@ -281,7 +282,7 @@ kubectl -n peakorder get peerauthentication,authorizationpolicy -l app=mesh-poli
 
 - **503은 Gateway 경유 요청의 응답(k6·curl 결과)으로 판단한다.** sidecar가 없는 호출자(편입 해제된 Envoy 등)는 `istio_requests_total{reporter="source"}`를 남기지 않는다. 12/22 #724 장애 시간에도 이 지표의 503은 0이었다.
 - 403은 `reporter` 조건 없이 본다(Gateway에서 온 요청은 `destination`에만 기록된다): `sum by (destination_workload, reporter) (increase(istio_requests_total{response_code="403"}[5m]))`
-- 지표 수집: 서비스마다 `count(up{namespace="peakorder", job="<서비스>"})` = Ready Pod 수.
+- 지표 수집: 서비스마다 `up{namespace="peakorder", job="<서비스>"}`가 Ready Pod 수만큼 있고 모두 1, 앱 지표(`http_server_requests_seconds_count`)가 계속 늘어남.
 
 ### Local 리허설 (2026-12-24, #734)
 
