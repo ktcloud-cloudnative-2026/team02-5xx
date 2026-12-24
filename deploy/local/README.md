@@ -1736,7 +1736,7 @@ kubectl --context kind-peakorder-local -n istio-system logs -l k8s-app=istio-cni
 
 릴리스 3개가 `deployed`, istio-cni Pod 3개(노드마다)와 istiod 1개가 Running이고, `Wrote CNI config to /host/etc/cni/net.d/10-calico.conflist`가 3줄 나와야 한다. 서비스 편입 전이므로 `peakorder` Pod는 재시작되지 않는다.
 
-제거할 때는 설치의 반대 순서로 지운다. 서비스에 sidecar가 붙어 있으면 편입을 먼저 해제하는 것이 원칙이다. 먼저 지운 경우는 아래 "Istio를 먼저 지운 경우"를 따른다.
+제거할 때는 설치의 반대 순서로 지운다. 서비스에 sidecar가 붙어 있으면 편입을 먼저 해제하는 것이 원칙이다. STRICT·인가를 켰다면 그보다 먼저 정책을 푼다([mesh-policies README "롤백·복원 순서"](../platform/base/mesh-policies/README.md#롤백복원-순서-747)). 먼저 지운 경우는 아래 "Istio를 먼저 지운 경우"를 따른다.
 
 ```sh
 helm uninstall istiod --kube-context kind-peakorder-local -n istio-system
