@@ -234,7 +234,7 @@ kill %1; rm -f t1.json
 | 계정      | `서비스_환경_user` 12개 (예: `inventory_dev_user`). 계정마다 자기 DB만 접속 가능                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 접속 허용 | dev DB는 dev 노드(.11~.13)에서만, prod DB는 prod 노드(.21~.23)에서만 (`pg_hba.conf`)                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 비밀번호  | 문서·Git·채팅에 기록하지 않음. 서비스는 Secret `<서비스>-service-db`의 `DB_URL`·`DB_USER`·`DB_PASSWORD` 키로 받음(Order·Payment·Cooking과 같은 형식. Menu는 `menu-service-db`에 `MENU_DB_*` 키를 쓰는 예외). dev Secret은 비밀번호를 관리하는 DB 담당이 `peakorder` 네임스페이스에 직접 만들고, 이슈에는 이름·키 존재만 남김(#112, 2026-11-23 합의). Prod Secret은 #419·#415에 승인된 생성/동기화 담당·검증 기록이 있고 [GitOps Secret 계약](../deploy/argocd/README.md#prod-secret-계약-이름키만-값은-git-밖)을 따른다 |
-| 백업      | 매일 03:00 `pg_dump`, `/var/backups/postgresql/peakorder`, 7일 보관                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 백업      | 매일 18:30 `pg_dump`(VM 가동 중, 12/24 #765에서 03:00→18:30), `/var/backups/postgresql/peakorder`, 7일 보관                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 최대 연결 | max_connections 150(서비스용 147, 관리자 예약 3). 2026-11-26 100→150 (#186), 설정은 postgresql.auto.conf                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 서비스: auth, menu, inventory, order, payment, cooking
@@ -335,7 +335,7 @@ kubectl -n peakorder describe secret menu-service-db
 ### 백업 확인과 복원
 
 ```bash
-# 어젯밤 백업 결과 (OK 12줄이면 정상)
+# 가장 최근 백업 결과 (그날 날짜의 OK 12줄이면 정상)
 sudo tail -n 12 /var/backups/postgresql/peakorder/backup.log
 
 # 시험용 DB에 되살려 보기 (진짜 DB는 건드리지 않음)
@@ -347,7 +347,17 @@ sudo -u postgres dropdb restore_test
 ```
 
 - 스크립트: `/usr/local/bin/pg-backup-peakorder.sh`
-- 예약: `/etc/cron.d/pg-backup-peakorder` (매일 03:00 KST, postgres 계정)
+- 예약: `/etc/cron.d/pg-backup-peakorder` (매일 18:30 KST, postgres 계정). 1회에 DB 12개 약 1초(12/24 실측)
+- **VM이 꺼져 있으면 실행되지 않습니다.** t2-db는 매일 19:00~09:02에 꺼지므로 03:00 예약은 12/03 이후 한 번도 돌지 않았습니다(#739에서 발견, #765에서 변경). 예약 시간을 바꿀 때는 VM 가동 시간 안인지 `last -x reboot shutdown`으로 확인합니다.
+- 보존: 스크립트 마지막 줄 `find ... -mtime +7 -delete`가 수정한 지 7일 지난 덤프를 지웁니다. 개수가 아니라 날짜 기준이라, 오래 쉬고 처음 실행되면 그날 덤프만 남습니다. 지우면 안 되는 덤프는 실행 전에 다른 폴더로 복사합니다(12/24 이전 덤프 104개는 `/var/backups/postgresql/peakorder-keep-20261224`에 보존).
+- 수동 백업은 스크립트를 실행하지 말고 `pg_dump`를 직접 씁니다(스크립트를 돌리면 위 삭제도 함께 실행됨). 이름은 자동 백업과 겹치지 않게 `<DB>_manual-<날짜-시각>.dump`로 합니다.
+
+```bash
+D=/var/backups/postgresql/peakorder; TS=$(date +%Y%m%d-%H%M)
+sudo -u postgres pg_dump -Fc -d order_prod -f $D/order_prod_manual-$TS.dump
+sudo -u postgres pg_restore --list $D/order_prod_manual-$TS.dump > /dev/null && echo OK   # 무결성(목차 읽기)
+```
+
 - 백업 파일은 t2-db에만 있으므로 VM 자체가 고장 나면 함께 사라집니다.
 
 **시험 기록**
@@ -356,6 +366,8 @@ sudo -u postgres dropdb restore_test
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-11-17       | 백업 파일 12개 생성만 확인                                                                                                              |
 | 2026-11-23 09:28 | `order_dev_2026-11-23.dump`(03:00 백업)를 `restore_test`에 `pg_restore --no-owner` → 오류 없이 표 9개 복원 확인 → `dropdb restore_test` |
+| 2026-12-24 15:46 | prod 6개 수동 백업, `order_prod`·`cooking_prod`를 `restore_test`에 복원 → 종료 코드 0, 표 9·6(원본과 같음), Flyway V6·V3 → 삭제 (#739) |
+| 2026-12-24 16:42 | 예약 변경 시험(임시로 16:42 예약): cron 실행 기록, OK 12줄, 덤프 12개 `pg_restore --list` 통과, `order_prod` 복원 표 9개, 7일 지난 덤프 삭제 확인(보존 사본 104개 유지) → 18:30으로 변경 (#765) |
 
 ### 비밀번호 바꾸기
 
