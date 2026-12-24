@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/falco-sidekick
+  - ../../base/falco-sidekick-metrics
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: falco-falcosidekick
+        namespace: falco
+      spec:
+        template:
+          spec:
+            containers:
+              - name: discord-relay
+                env:
+                  - name: ALERT_ENVIRONMENT
+                    value: Prod
+  - target:
+      group: networking.k8s.io
+      kind: NetworkPolicy
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          argocd.argoproj.io/sync-wave: "-1"

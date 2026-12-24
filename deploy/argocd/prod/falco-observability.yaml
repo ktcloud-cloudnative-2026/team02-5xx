@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: falco-observability-prod
+  namespace: argocd
+  labels:
+    app: falco-observability
+    team: team02
+spec:
+  project: monitoring-prod
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/prod/falco-observability
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
