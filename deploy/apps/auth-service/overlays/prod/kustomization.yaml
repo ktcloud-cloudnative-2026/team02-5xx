@@ -5,6 +5,7 @@ resources:
   - hpa.yaml
 components:
   - ../../../../components/ha
+  - ../../../../components/tracing   # #766 Trace 전송(dev와 같음)
 images:
   - name: ghcr.io/ktcloud-cloudnative-2026/team02-5xx/auth
     newTag: sha-864424de78ab16f56d7cced8662124d8b15cb2e3

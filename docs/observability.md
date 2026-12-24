@@ -312,8 +312,8 @@ Grafana 데이터 소스 설정(`deploy/platform/monitoring/values.yaml`)으로 
 ### 7-1. 구성
 
 - 백엔드 6개 → Alloy(OTLP) → Tempo → Grafana. 전파 형식은 W3C `traceparent`다.
-- 전송은 기본 꺼짐이고 overlay가 `deploy/components/tracing`을 참조하면 켜진다. **dev만 켜져 있고** prod와 Local은 꺼짐이다.
-- 샘플링은 검증용 100%다. prod 값은 정하지 않았다.
+- 전송은 기본 꺼짐이고 overlay가 `deploy/components/tracing`을 참조하면 켜진다. dev는 켜져 있고, prod는 백엔드 6개 overlay에 참조를 추가했다(#766, 서비스 Sync 때 반영). Local은 꺼짐이다.
+- 샘플링은 검증용 100%다(6개 서비스 애플리케이션 설정). prod도 같은 값으로 시작하고, 실측 후 정한다.
 
 ### 7-2. 어디까지 보이나
 

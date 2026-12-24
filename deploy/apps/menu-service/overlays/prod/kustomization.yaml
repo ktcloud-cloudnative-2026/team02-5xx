@@ -6,6 +6,7 @@ resources:
 components:
   - ../../../../components/ha
   - ../../../../components/jwt-prod
+  - ../../../../components/tracing   # #766 Trace 전송(dev와 같음)
 patches:
   - path: hikari-patch.yaml
 images:
