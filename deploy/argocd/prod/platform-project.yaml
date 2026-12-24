@@ -73,6 +73,9 @@ spec:
       kind: ValidatingWebhookConfiguration
       name: "istio*"
   namespaceResourceWhitelist:
+    # Falco 센서와 Sidekick의 수신 정책. 프로젝트의 모든 대상 namespace에 적용된다.
+    - group: networking.k8s.io
+      kind: NetworkPolicy
     - group: ""
       kind: ServiceAccount
     - group: ""
