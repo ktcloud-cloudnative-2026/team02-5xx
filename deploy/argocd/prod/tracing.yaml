@@ -1,0 +1,30 @@
+# prod Trace 저장소 Tempo(#761). dev(tracing-dev)와 같은 차트·값이다. 수동 Sync.
+# - Sync 순서: 이 Application(Tempo Ready) → logging-prod(Alloy가 Trace 경로를 받음). 절차는 deploy/platform/tracing/README.md "prod 설치".
+# - AppProject는 monitoring-prod를 공유한다(차트 저장소 grafana-community 이미 허용).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tracing-prod
+  namespace: argocd
+  labels:
+    app: tracing
+    team: team02
+spec:
+  project: monitoring-prod
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: tempo
+      targetRevision: 3.2.1
+      helm:
+        releaseName: tempo
+        valueFiles:
+          - $values/deploy/platform/tracing/tempo-values.yaml
+    - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true
