@@ -360,6 +360,7 @@ kubectl diff -f https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team0
 
 - Argo CD 관리만 떼기: Application `gateway-prod`를 지운다. finalizer가 없어 Gateway와 Envoy는 남는다.
 - Envoy 설정까지 되돌리기: 이전 커밋 `858184d3dd43f3c71937d005b37e3cbb944859b4`로 Sync한다. 이때도 잠깐 끊긴다. Local에서는 같은 파일을 직접 적용해 1개로 돌아가는 것까지 확인했고, Argo CD로 되돌리는 것은 시험하지 않았다.
+- 이전 커밋으로 되돌려도 Prune을 켜지 않으므로 EnvoyProxy `peakorder-proxy`는 남고, 앱은 OutOfSync로 보일 수 있다. Gateway가 참조하지 않아 동작에는 영향이 없으니 지우지 않고 둔다. 다시 최신 커밋으로 Sync하면 그대로 쓰인다.
 
 Local 검증(2026-12-24, Local kind + Argo CD v3.6.1). prod와 같은 상태(11/20 설정, EnvoyProxy 없음, Envoy 1개)로 만든 뒤 시험했다.
 
@@ -370,6 +371,17 @@ Local 검증(2026-12-24, Local kind + Argo CD v3.6.1). prod와 같은 상태(11/
 | 넘겨받기 | GatewayClass·Gateway·Service의 UID와 IP가 Sync 전과 같음 |
 | Sync 중 접속 | 약 1초 간격 90회 중 85회 200, 5회 연결 실패(요청 제한 시간 2초) |
 | Application 삭제 | Gateway·EnvoyProxy·PDB와 Envoy Pod 2개가 그대로 남음 |
+
+prod 적용 결과(2026-12-24 15:51 Sync, revision `8996a59`)
+
+| 확인 | 결과 |
+| --- | --- |
+| Envoy | 1개(w1) → 2개(w1·w2에 1개씩) |
+| 넘겨받기 | GatewayClass·Gateway·Service의 UID와 IP(`10.10.22.200`)가 Sync 전과 같음 |
+| Sync 중 접속 | 52회 중 6회 실패(15:51:31~15:51:41), 이후 90회 모두 200 |
+| 수집 | 메트릭 대상 31/31 UP, 로그 Drop 0, Trace 수신 거절 0 |
+
+worker 1대를 멈췄을 때 접속이 유지되는지는 아직 시험하지 않았다. 측정 기록은 #746 댓글에 있다.
 
 ### 초기 Prod 준비 기록 (2026-11-27)
 
