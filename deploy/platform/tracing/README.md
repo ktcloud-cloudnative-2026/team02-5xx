@@ -13,7 +13,7 @@
 | `deploy/platform/prod/tracing/tempo-ingress.yaml` | prod Tempo 접근 제한 NetworkPolicy(#761, `tracing-prod`의 Git source) |
 | `deploy/platform/prod/logging/alloy-ingress.yaml` | prod Alloy OTLP·지표 수신 제한 NetworkPolicy(#761, `logging-prod`) |
 | `deploy/platform/prod/monitoring/values.yaml` | prod 모니터링. #761부터 Tempo 수집·Alloy Trace 지표·Tempo 데이터 소스는 공통 값을 쓰고, Trace 알림 3개를 prod 알림 목록에 둔다 |
-| `check/log-compare.py`, `check/scrub-check.py` | prod 적용 확인 스크립트(#761): 원본·Loki 로그 대조, Trace 쿼리 제거 구조 확인. 표준 라이브러리만 사용 |
+| `check/log-compare.py`, `check/scrub-check.py`, `check/test_checks.py` | prod 적용 확인 스크립트(#761): 원본·Loki 로그 대조, Trace 쿼리 제거 구조 확인과 그 시험(클러스터 없이 `python3 test_checks.py -v`). 표준 라이브러리만 사용. 종료 코드 0 정상, 1 불일치·FAIL, 2 판정 불가 |
 | `deploy/platform/monitoring/values.yaml` | Grafana 데이터 소스 `Tempo` |
 
 ## 구성
@@ -89,6 +89,13 @@ kubectl -n monitoring get cm alloy -o jsonpath='{.data.config\.alloy}' > ~/alloy
 wc -l ~/alloy-config-before-761.txt
 ```
 
+**Pod 기준 기록.** Sync 뒤 무엇이 교체됐는지 UID·재시작 수로 비교한다(Alloy만 바뀌고 Loki·Grafana·Prometheus·Alertmanager는 그대로여야 한다).
+
+```bash
+C='NAME:.metadata.name,UID:.metadata.uid,NODE:.spec.nodeName,RESTARTS:.status.containerStatuses[*].restartCount'
+kubectl -n monitoring get pods -o custom-columns="$C" | tee ~/761-pods-before.txt
+```
+
 **되돌리기용 이전 revision 기록.** 앱마다 마지막으로 Sync한 revision(소스 순서대로 차트 버전, Git SHA)을 남긴다. 되돌릴 때 이 값의 Git SHA를 쓴다.
 
 ```bash
@@ -102,8 +109,8 @@ for A in monitoring-prod logging-prod; do kubectl -n argocd get application $A -
 SHA='<승인·병합된 전체 커밋 SHA>'
 CK="https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${SHA}/deploy/platform/tracing/check"
 mkdir -p ~/761 && cd ~/761
-curl -fsSLO "$CK/log-compare.py" && curl -fsSLO "$CK/scrub-check.py"
-python3 --version
+curl -fsSLO "$CK/log-compare.py" && curl -fsSLO "$CK/scrub-check.py" && curl -fsSLO "$CK/test_checks.py"
+python3 test_checks.py 2>&1 | tail -3
 ```
 
 - **Control Plane `MemAvailable`이 800Mi(819200 kB) 이상**이어야 한다(#735 중단 기준, 최근 927Mi). `kubectl top`은 참고만 한다. 이 값은 **각 Sync 직전과 Sync 중간(진행 화면을 보는 동안 한 번)에 다시 잰다.**
@@ -112,7 +119,7 @@ python3 --version
 - Falco가 설치돼 있는지(Pod 유무)를 기록한다. 3)의 Falco 로그 판정에 쓴다.
 - 받은 Alloy 설정은 되돌릴 때 비교용이다(비밀값 없음).
 
-**중복 확인용 기준 구간 `W`.** 지금보다 30분 전부터 20분 전까지 10분을 `W`로 정한다(UTC, 예: `2026-12-26T04:30:00Z`~`04:40:00Z`). Worker마다 `peakorder` 컨테이너 하나씩(w1·w2) 골라 3)과 같은 방법으로 Loki 건수를 기록한다. 3) 뒤에 같은 구간을 다시 세어 늘었으면 다시 읽은 로그가 중복 저장된 것이다.
+**중복 확인용 기준 구간 `W`.** 지금보다 30분 전부터 20분 전까지 10분을 `W`로 정한다(예: `2026-12-26T04:30:00Z`~`04:40:00Z`). Worker마다 로그가 꾸준한 `peakorder` 컨테이너 하나씩(w1·w2) 골라 3)의 `log-compare.py`로 **두 Worker 모두** 실행하고 결과(원본·Loki 건수, 종료 코드)를 기록한다. 3) 뒤에 같은 구간·같은 컨테이너로 다시 실행해 Loki 건수가 늘었으면 다시 읽은 로그가 중복 저장된 것이다. 0)에서 종료 코드 2가 나오면 다른 컨테이너로 바꾼다.
 
 ### 1) tracing-prod 등록과 Sync
 
@@ -170,10 +177,19 @@ python3 log-compare.py --pod '<w1 Pod>' --container '<컨테이너>' --start '<W
 ```
 
    - 스크립트는 `(timestamp ns, 원문)` 쌍으로 비교해 원본·Loki 건수, **누락**(원본에만), **추가**(Loki에만, 중복 포함), **Loki 안 중복**을 출력한다. 원문은 출력하지 않고 timestamp만 예로 보여 준다.
-   - 기준 구간 `W`는 0)에서 기록한 Loki 건수와 비교한다. 늘었으면 재수집 중복이다.
-   - 한계: `kubectl logs`는 현재 로그 파일만 읽는다. 구간 안에서 회전(kubelet 기본 10Mi)되면 원본이 모자라 "추가"로 보인다. 결과에 회전 여부를 판단할 수 없으면 "회전 영향 미확인"으로 적는다. Loki 결과가 5,000건에 닿으면 구간을 줄인다.
-   - 판정: 누락 0이어야 한다. 중복은 건수를 기록하고 운영 영향 기준으로 은제 님과 판정한다. 종료 코드 2(원본·Loki 모두 0건)는 "판정 불가"이므로 로그가 나오는 다른 컨테이너로 다시 실행한다(dev에서 auth·order는 구간에 따라 0건이었다).
    - `kubectl logs --timestamps`는 노드 시간대(dev는 KST, `+09:00`)로 찍힌다. 스크립트가 UTC로 바꿔 비교하므로 `--start`·`--end`는 `Z`나 `+09:00` 중 편한 쪽으로 쓴다.
+   - **종료 코드 0(일치)만 정상이다.** 1은 불일치(누락·추가·중복), 2는 판정 불가다. 판정 불가는 정상으로 세지 않고 원인을 고쳐 **다시 실행**한다.
+
+     | 종료 코드 2 원인 | 다시 실행 |
+     | --- | --- |
+     | `end` + 2분 전 실행 | 2분 뒤 같은 명령 |
+     | Loki 조회 실패·`status`가 success 아님·`resultType`이 streams 아님 | port-forward 확인 후 같은 명령 |
+     | Loki 결과 5,000건 도달(일부만 받음) | 구간을 둘로 나눠 각각 |
+     | 원본·Loki 모두 0건 | 로그가 나오는 다른 컨테이너 |
+     | 구간 시작 이후 로그 회전(`0.log.YYYYMMDD-HHMMSS`) 또는 회전 확인 실패 | 회전 뒤 구간이나 다른 컨테이너. 회전 확인은 kubelet 로그 목록(`kubectl get --raw /api/v1/nodes/<노드>/proxy/logs/pods/...`)을 읽는다 |
+
+   - 판정: 두 Worker 모두 `T0` 구간 **종료 코드 0**이어야 한다. 기준 구간 `W`는 두 Worker 모두 다시 실행해 Loki 건수를 0)과 비교한다. 늘었으면 중복 건수를 기록하고 운영 영향 기준으로 은제 님과 판정한다. 끝까지 판정 불가면 "미검증"으로 적는다.
+   - Sync 뒤 `kubectl -n monitoring get pods -o custom-columns="$C"`를 0)의 `~/761-pods-before.txt`와 비교한다. Alloy 2개만 UID가 바뀌고 나머지는 UID·재시작 수가 같아야 한다.
 
 3. **Alloy Pod별 수집·전송.** 두 Pod 각각에서 지표를 직접 읽는다(Sync 전 0)에도 같은 명령으로 한 번 읽어 둔다).
 
@@ -181,14 +197,15 @@ python3 log-compare.py --pod '<w1 Pod>' --container '<컨테이너>' --start '<W
 for A1 in $(kubectl -n monitoring get pods -l app.kubernetes.io/name=alloy -o name); do
   kubectl -n monitoring get $A1 -o jsonpath='{.metadata.name} {.spec.nodeName}{"\n"}'
   kubectl -n monitoring port-forward $A1 12345:12345 >/dev/null 2>&1 & PF=$!; sleep 3
-  curl -s localhost:12345/metrics | grep -E '^loki_write_(sent_entries|dropped_entries)_total|^loki_source_file_read_lines_total' | awk '{s[$1]+=$2} END {for (k in s) print k, s[k]}' | sort
+  curl -sf localhost:12345/metrics > m.txt || echo "지표 조회 실패: $A1"
+  grep -E '^(loki_write_(sent_entries|dropped_entries)_total|otelcol_receiver_(accepted|refused)_spans_total|otelcol_exporter_(sent|send_failed|enqueue_failed)_spans_total|otelcol_exporter_queue_size)' m.txt | awk '{split($1,n,"{"); s[n[1]]+=$2} END {for (k in s) print k, s[k]}' | sort
   kill $PF; sleep 1
 done
 ```
 
-   - Pod마다 `loki_write_sent_entries_total`이 0보다 크고 늘어야 하며, `loki_write_dropped_entries_total`은 0이어야 한다.
+   - Pod마다 `loki_write_sent_entries_total`이 0보다 크고 늘어야 하며, `loki_write_dropped_entries_total`은 0이어야 한다. "지표 조회 실패"가 나오면 그 Pod는 판정 불가로 두고 다시 읽는다.
    - Prometheus Targets에서 `monitoring/alloy` 대상 2개가 모두 UP(허용 경로 Prometheus → 12345 확인).
-4. Falco: 0)에서 Falco가 설치돼 있었으면 `sum(count_over_time({namespace="falco"}[10m]))`가 Sync 전처럼 나오는지 본다. 설치 전이면 이 항목은 "해당 없음"으로 적는다.
+4. Falco: 0)에서 Falco가 설치돼 있지 않았으면 "해당 없음"으로 적는다. 설치돼 있으면 Falco Pod마다 `log-compare.py --namespace falco --pod <Falco Pod> --container falco`를 같은 `T0` 구간으로 실행한다. 이벤트가 없는 구간은 원본·Loki 모두 0건이라 **종료 코드 2(판정 불가)이며 정상이 아니다.** 이때는 "무이벤트, 미검증"으로 적는다(Falco 시험 이벤트 발생은 이번 승인 범위 밖).
 5. Alloy 메모리와 재시작: `kubectl -n monitoring top pods -l app.kubernetes.io/name=alloy`와 재시작 수를 Sync 전 값과 비교해 적는다.
 
 ### 4) Trace 경로와 쿼리 제거 확인 (Alloy Pod별)
@@ -197,10 +214,12 @@ done
 
 ```bash
 cd ~/761
-kubectl -n monitoring port-forward svc/tempo 3200:3200 >/dev/null 2>&1 &
 A1='<alloy Pod 이름>'
-kubectl -n monitoring port-forward pod/"$A1" 4318:4318 >/dev/null 2>&1 &
+kubectl -n monitoring port-forward svc/tempo 3200:3200 >/dev/null 2>&1 & PT=$!
+kubectl -n monitoring port-forward pod/"$A1" 4318:4318 >/dev/null 2>&1 & PA=$!
 sleep 3
+curl -sf -o /dev/null localhost:3200/ready && echo "Tempo 연결 확인" || echo "Tempo 연결 실패: 중단"
+rm -f span.json resp.json t.json
 T=$(openssl rand -hex 16); N=$(date +%s)000000000; M='scrub761@example.invalid'
 kv() { printf '{"key":"%s","value":{"stringValue":"%s"}}' "$1" "$2"; }
 A1a=$(kv http.url "http://x/check?email=$M"); A2=$(kv url.full "http://x/check?email=$M")
@@ -209,16 +228,32 @@ SP1='{"traceId":"'$T'","spanId":"0000000000000001","name":"GET /check?email='$M'
 SP2='{"traceId":"'$T'","spanId":"0000000000000002","name":"GET /ok","kind":2,"startTimeUnixNano":"'$N'","endTimeUnixNano":"'$N'","attributes":['$A5']}'
 R=$(kv service.name prod-761-check)
 printf '%s' '{"resourceSpans":[{"resource":{"attributes":['"$R"']},"scopeSpans":[{"spans":['"$SP1"','"$SP2"']}]}]}' > span.json
-curl -s -o resp.json -w '%{http_code}\n' -H 'Content-Type: application/json' --data @span.json localhost:4318/v1/traces
+OC=$(curl -s -o resp.json -w '%{http_code}' -H 'Content-Type: application/json' --data @span.json localhost:4318/v1/traces); echo "OTLP $OC"
 sleep 15
-curl -s -H 'Accept: application/json' localhost:3200/api/traces/$T > t.json
-python3 scrub-check.py resp.json t.json
-kill %1 %2
+TC=$(curl -s -o t.json -w '%{http_code}' -H 'Accept: application/json' localhost:3200/api/traces/$T); echo "Tempo $TC"
+python3 scrub-check.py --trace-id "$T" --otlp-code "$OC" --tempo-code "$TC" resp.json t.json; echo "종료 코드 $?"
+kill $PT $PA; sleep 1; ps -o pid= -p $PT $PA || echo "port-forward 정리됨"
 ```
 
-- 전송 200이고 `scrub-check.py` 판정이 PASS여야 한다. 스크립트는 OTLP 응답의 `partialSuccess.rejectedSpans`가 0인지, 민감·정상 span이 **모두 있는지**, 민감 span의 이름·`http.url`·`url.full`이 쿼리 없이 남고 `url.query`가 없으며 `note`가 `email=REDACTED`인지, 정상 span이 바뀌지 않았는지, 전체 응답에 시험 표식이 0건인지 항목별로 출력한다(값은 출력하지 않는다).
+- "Tempo 연결 실패"면 span을 보내지 않고 port-forward부터 다시 연다. 매 시험 전에 `resp.json`·`t.json`을 지워 이전 결과를 재사용하지 않는다.
+- `scrub-check.py` **종료 코드 0(PASS)만 정상이다.** 2(판정 불가)는 OTLP·Tempo HTTP가 200이 아님, OTLP 거절(`partialSuccess`), 응답이 JSON 아님, trace ID 불일치, span이 정확히 두 개(`...01`·`...02` 각 1개)가 아님일 때다. Tempo가 404면 15초 더 기다려 조회만 다시 하고, 나머지는 새 trace로 처음부터 다시 한다. 1(FAIL)은 쿼리 제거 실패이므로 **중단 조건**이다.
+- 스크립트는 민감 span의 이름·`http.url`·`url.full`이 쿼리 없이 남고 `url.query`가 없으며 `note`가 `email=REDACTED`인지, 정상 span이 바뀌지 않았는지, 전체 응답에 시험 표식이 0건인지 항목별로 출력한다(값은 출력하지 않는다).
 - 두 번째 Alloy Pod로 `A1`만 바꿔 반복한다(Alloy → Tempo 4317 허용 경로가 두 Pod 모두에서 동작하는지 확인).
-- 30초 뒤 Grafana Explore(Prometheus)에서 `ALERTS{alertname=~"TraceSpansDropped|TraceExportStuck"}` 결과가 없어야 하고, `sum by (pod) (otelcol_receiver_accepted_spans_total)`이 두 Pod 모두 2 이상이어야 한다.
+
+**Trace 알림·지표 판정** (두 Pod 시험이 끝나고 **3분 이상** 지난 뒤. `TraceExportStuck`은 `for: 2m`이라 그 전에는 "없음"이 정상 판정이 아니다)
+
+1. 규칙 로드·평가: Prometheus에서 확인한다.
+
+```bash
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 >/dev/null 2>&1 & PP=$!; sleep 3
+curl -sf 'localhost:9090/api/v1/rules?type=alert' | python3 -c "import json,sys;d=json.load(sys.stdin);[print(g['name'],r['name'],r['health'],r['state'],r.get('lastEvaluation','')[:19]) for g in d['data']['groups'] if g['name'] in('tracing-pipeline','prod-log-collection') for r in g['rules']]"
+kill $PP
+```
+
+   `TempoDown`·`AlloyDown`·`TraceExportStuck`·`TraceSpansDropped` 4개가 모두 나오고 `health`가 `ok`, `state`가 `inactive`, `lastEvaluation`이 최근 1분 안이어야 한다. 규칙이 없거나 `health`가 `ok`가 아니면 판정 불가로 두고 2)부터 확인한다.
+2. Pod별 지표: 3)의 Alloy Pod별 명령을 다시 실행한다. 두 Pod 모두 `otelcol_receiver_accepted_spans_total`과 `otelcol_exporter_sent_spans_total`이 시험 전보다 2 이상 늘고, `otelcol_receiver_refused_spans_total`·`otelcol_exporter_send_failed_spans_total`·`otelcol_exporter_enqueue_failed_spans_total`은 늘지 않고, `otelcol_exporter_queue_size`는 0이어야 한다.
+3. 2분 뒤 1)을 한 번 더 실행해 4개 모두 `inactive`인지 다시 본다.
+
 - 가짜 span은 72시간 뒤 지워진다.
 - **차단 경로**: 이 절차는 정책이 적용됐는지(`kubectl -n monitoring get networkpolicy tempo-ingress alloy-ingress`)까지만 본다. 앱 Pod에서 Tempo로 직접 보내는 경로가 막히는지는 **서비스 tracing을 켜기 전 검증 조건**으로 남긴다(서비스 tracing PR에서 확인).
 - 실제 앱·Gateway Trace의 쿼리 제거 회귀(#732 표식 방식)는 각 Trace를 켜는 단계에서 다시 확인한다.
@@ -227,7 +262,8 @@ kill %1 %2
 
 - 어느 확인에서든 Control Plane `MemAvailable` 800Mi 미만
 - Diff가 위 표와 다름, Tempo가 5분 안에 Ready가 아님, Prometheus 수집 대상 감소, `TempoDown`·`AlloyDown` firing
-- Alloy Pod가 Ready가 아님, 오류 로그 증가, `log-compare.py` 누락 1건 이상, `loki_write_dropped_entries_total` 증가, `scrub-check.py` FAIL, `TraceSpansDropped`·`TraceExportStuck` firing
+- Alloy Pod가 Ready가 아님, 오류 로그 증가, `log-compare.py` 종료 코드 1(누락 1건 이상), `loki_write_dropped_entries_total` 증가, `scrub-check.py` 종료 코드 1(FAIL), Trace 알림 pending·firing, Loki·Grafana·Prometheus Pod UID·재시작 변화
+- 판정 불가(종료 코드 2)가 원인을 고친 뒤에도 계속되면 다음 단계로 가지 않고 보고한다
 - 1)·2)에서 멈추면 다음 단계로 가지 않는다. 3)에서 문제가 나면 아래 되돌리기의 Alloy부터 한다.
 
 ### 되돌리기 (prod, 역순)
