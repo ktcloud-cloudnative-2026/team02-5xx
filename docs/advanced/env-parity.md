@@ -59,7 +59,9 @@
 - Pod당 연결 최대를 4에서 3으로 줄인다(dev·prod 공통): 두 환경 최대 108, 함께 배포 중 144. 자동 확장은 dev와 같이 유지된다. 사용 중 연결이 최대 1(5분 간격 표본)이라 영향은 작을 것으로 보지만, prod 부하에서는 재지 않았다.
 - DB `max_connections`를 올린다: DB 서버는 강사님 서버에서 팀별로 할당받은 자원이라, 올릴 수 있는지 강사님께 문의해야 한다.
 
-확인하지 못한 것: DB 서버의 실제 `max_connections`와 지금 전체 연결 수(DB 접속 정보가 필요해 조회하지 않음, 150은 menu README(#416)·kiwoom2002 리뷰 기록). Flyway·관리 접속처럼 Hikari 밖의 연결. prod 서비스의 실제 연결 수(prod에는 Prometheus가 없다).
+DB 서버의 실제 `max_connections`는 150(관리자 예약 3, 서비스용 147)이다(2026-12-23 DB 담당 조회). 같은 날 #734 통합 검증에서 10초 간격으로 잰 dev·prod 서비스 연결 합계 최대는 27이었다(dev 서비스 Pod 2개씩, prod 1개씩, 평소 부하). DB별로는 dev 3~5, prod 1~2였다(`pg_stat_activity` 기준).
+
+확인하지 못한 것: Flyway·관리 접속처럼 Hikari 밖의 연결이 몰리는 경우. 부하가 높을 때 prod 서비스의 연결 수(prod에는 Prometheus가 없다).
 
 ## 3. 노드 용량과 dev 실측 (잠정)
 

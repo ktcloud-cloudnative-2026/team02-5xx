@@ -68,7 +68,7 @@ spec:
             # 관리자 API(IN-02~06)는 STORE_ADMIN 인가(#112) 확정 전까지 켜지 않는다.
             - name: INVENTORY_ADMIN_ENABLED
               value: "false"
-            # t2-db 한 대에 DB 12개(max_connections 100)라 서비스별 연결 풀을 줄인다(#186).
+            # t2-db 한 대에 DB 12개(max_connections 150, 서비스용 147)라 서비스별 연결 풀을 줄인다(#186).
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
               value: "4"
             - name: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
