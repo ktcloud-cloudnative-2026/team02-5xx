@@ -196,6 +196,7 @@ kubectl -n monitoring logs tempo-0 --since=15m | grep -iE 'level=(warn|error)' |
 - 원인을 해결하면 `TempoDown`·`AlloyDown`·`TraceExportStuck`은 저절로 해제된다. `TraceSpansDropped`는 마지막 실패 후 약 10분 뒤 해제된다.
 - 버려진 Trace는 되살릴 수 없다. 같은 시간의 흐름은 Loki 로그로 확인한다.
 - Alloy·Tempo를 설치하지 않은 환경에서는 `AlloyDown`·`TempoDown`이 울린 상태로 남는다.
+- Alloy는 Tempo로 보내기 전에 span의 URL 속성(`http.url`·`url.full` 등)에서 쿼리 문자열을 지우고, 다른 속성의 `email=` 값은 `REDACTED`로 가린다(#732). Trace에서 쿼리 값이 보이지 않는 것은 정상이다.
 
 ## PostgreSQL (t2-db)
 
