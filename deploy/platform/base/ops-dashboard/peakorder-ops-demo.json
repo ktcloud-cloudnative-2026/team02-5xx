@@ -35,7 +35,7 @@
         "spec": {
           "id": 1,
           "title": "가용성 Pod 0인 서비스",
-          "description": "",
+          "description": "원하는 Pod가 1개 이상인데 사용 가능한 Pod가 0인 Deployment 수. kube-state-metrics 수집이 없으면 0이 아니라 \"수집 없음\"으로 표시한다.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -53,7 +53,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "count(\r\n  kube_deployment_status_replicas_available{namespace=\"peakorder\"} == 0\r\n  and on(namespace, deployment)\r\n  kube_deployment_spec_replicas{namespace=\"peakorder\"} > 0\r\n) or vector(0)",
+                        "expr": "(count(\r\n  kube_deployment_status_replicas_available{namespace=\"peakorder\"} == 0\r\n  and on(namespace, deployment)\r\n  kube_deployment_spec_replicas{namespace=\"peakorder\"} > 0\r\n) or vector(0)) and on() (count(kube_deployment_spec_replicas{namespace=\"peakorder\"}) > 0)",
                         "legendFormat": "__auto",
                         "range": true
                       }
@@ -107,7 +107,8 @@
                   "color": {
                     "mode": "thresholds",
                     "fixedColor": "#ad46ff"
-                  }
+                  },
+                  "noValue": "수집 없음"
                 },
                 "overrides": []
               }
@@ -1107,7 +1108,7 @@
         "spec": {
           "id": 18,
           "title": "HPA가 본 CPU vs 목표",
-          "description": "",
+          "description": "HPA별 현재 CPU 사용률과 그 HPA의 목표(HPA마다 목표가 다를 수 있어 따로 그린다).",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1146,9 +1147,9 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "max(kube_horizontalpodautoscaler_spec_target_metric{namespace=\"peakorder\", metric_target_type=\"utilization\"})",
+                        "expr": "kube_horizontalpodautoscaler_spec_target_metric{namespace=\"peakorder\", metric_target_type=\"utilization\"}",
                         "instant": false,
-                        "legendFormat": "목표",
+                        "legendFormat": "{{horizontalpodautoscaler}} 목표",
                         "range": true
                       }
                     },
@@ -1357,8 +1358,8 @@
         "kind": "Panel",
         "spec": {
           "id": 2,
-          "title": "최근 5분 사용자 요청 5xx",
-          "description": "",
+          "title": "최근 5분 앱 응답 5xx",
+          "description": "서비스(Spring 앱)가 직접 응답한 5xx만 센다(/actuator 제외). Envoy Gateway·메시 sidecar가 만든 503·504(대상 없음, timeout, 연결 실패)는 앱까지 가지 않아 포함되지 않는다. 앱 지표 수집이 없으면 \"수집 없음\".",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1376,7 +1377,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "ceil(sum(increase(http_server_requests_seconds_count{namespace=\"peakorder\", status=~\"5..\", uri!~\"/actuator.*\"}[5m]))) or vector(0)",
+                        "expr": "(ceil(sum(increase(http_server_requests_seconds_count{namespace=\"peakorder\", status=~\"5..\", uri!~\"/actuator.*\"}[5m]))) or vector(0)) and on() (count(http_server_requests_seconds_count{namespace=\"peakorder\"}) > 0)",
                         "legendFormat": "__auto",
                         "range": true
                       }
@@ -1430,7 +1431,8 @@
                   "color": {
                     "mode": "thresholds",
                     "fixedColor": "#ad46ff"
-                  }
+                  },
+                  "noValue": "수집 없음"
                 },
                 "overrides": []
               }
@@ -1601,7 +1603,7 @@
         "spec": {
           "id": 3,
           "title": "내려간 수집 대상",
-          "description": "",
+          "description": "up=0인 peakorder 수집 대상 수. 수집 대상 자체가 없으면(ServiceMonitor·PodMonitor 대상 0개) 0이 아니라 \"수집 없음\".",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1619,7 +1621,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "count(up{namespace=\"peakorder\"} == 0) or vector(0)",
+                        "expr": "(count(up{namespace=\"peakorder\"} == 0) or vector(0)) and on() (count(up{namespace=\"peakorder\"}) > 0)",
                         "legendFormat": "__auto",
                         "range": true
                       }
@@ -1673,7 +1675,8 @@
                   "color": {
                     "mode": "thresholds",
                     "fixedColor": "#ad46ff"
-                  }
+                  },
+                  "noValue": "수집 없음"
                 },
                 "overrides": []
               }
@@ -1686,7 +1689,7 @@
         "spec": {
           "id": 4,
           "title": "울리는 알림",
-          "description": "",
+          "description": "team02 알림 중 firing 수(Watchdog 제외). 알림 규칙 평가 지표가 없으면(Prometheus 자체 수집 중단) \"수집 없음\".",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1704,7 +1707,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "count(ALERTS{team=\"team02\", alertstate=\"firing\", alertname!=\"Watchdog\"}) or vector(0)",
+                        "expr": "(count(ALERTS{team=\"team02\", alertstate=\"firing\", alertname!=\"Watchdog\"}) or vector(0)) and on() (count(prometheus_rule_evaluations_total) > 0)",
                         "legendFormat": "__auto",
                         "range": true
                       }
@@ -1758,7 +1761,8 @@
                   "color": {
                     "mode": "thresholds",
                     "fixedColor": "#ad46ff"
-                  }
+                  },
+                  "noValue": "수집 없음"
                 },
                 "overrides": []
               }
@@ -1771,7 +1775,7 @@
         "spec": {
           "id": 5,
           "title": "조리 대기",
-          "description": "",
+          "description": "Cooking 조리 대기 티켓 수. cooking_tickets 수집이 없으면(Cooking 지표 중단) 0이 아니라 \"수집 없음\".",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1789,7 +1793,7 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "max(cooking_tickets{status=\"waiting\"}) or vector(0)",
+                        "expr": "(max(cooking_tickets{status=\"waiting\"}) or vector(0)) and on() (count(cooking_tickets) > 0)",
                         "legendFormat": "__auto",
                         "range": true
                       }
@@ -1840,7 +1844,8 @@
                   "color": {
                     "mode": "thresholds",
                     "fixedColor": "#ad46ff"
-                  }
+                  },
+                  "noValue": "수집 없음"
                 },
                 "overrides": []
               }
@@ -1993,8 +1998,8 @@
         "kind": "Panel",
         "spec": {
           "id": 7,
-          "title": "사용자 요청 5xx",
-          "description": "",
+          "title": "앱 응답 5xx",
+          "description": "서비스가 직접 응답한 5xx(/actuator 제외). Envoy Gateway·메시 sidecar에서 생긴 503·504는 포함되지 않는다.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2128,7 +2133,7 @@
                       "spec": {
                         "editorMode": "code",
                         "expr": "sum by (application) (rate(http_server_requests_seconds_count{namespace=\"peakorder\", status=~\"5..\", uri=~\"/actuator/health.*\"}[1m]))",
-                        "legendFormat": "{{applicaton}}",
+                        "legendFormat": "{{application}}",
                         "range": true
                       }
                     },
