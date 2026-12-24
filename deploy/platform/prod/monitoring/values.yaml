@@ -1,5 +1,8 @@
 # #735 리소스·복제 수·Prometheus 보관(7d/8GB, PVC 10Gi)은 #734 검증 전 잠정 공통값이다.
-# 추적 도입 전 공통 tracing-pipeline의 그룹 목록을 로그 수집기 감시로 교체한다.
+# #761 추적 연동: Tempo 수집 대상, Alloy Trace 지표, Grafana Tempo 데이터 소스는 공통 values를 그대로 쓴다
+#   (#735 때 이 파일에서 덮어써 지웠던 prometheus.additionalServiceMonitors·additionalPodMonitors·grafana.additionalDataSources를 삭제).
+#   삭제 전 prod 목록은 공통 목록에서 Tempo 수집과 Alloy Trace 지표만 뺀 것과 같았다(#761 렌더 비교).
+# tracing-pipeline 그룹 목록은 Helm이 통째로 교체하므로 prod의 AlloyDown(누락 대상 계산)을 유지하고 공통 Trace 알림 3개를 함께 둔다.
 additionalPrometheusRulesMap:
   tracing-pipeline:
     groups:
@@ -20,102 +23,47 @@ additionalPrometheusRulesMap:
               severity: warning
               team: team02
             annotations:
-              summary: Alloy 로그 수집기가 응답하지 않거나 일부 노드에서 준비되지 않았습니다
+              summary: Alloy(로그·Trace 수집기)가 응답하지 않거나 일부 노드에서 준비되지 않았습니다
               runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md
-
-prometheus:
-  # 목록 전체를 교체한다. Tempo를 제외하고 RabbitMQ와 백엔드 6개의 수집 조건을 유지한다.
-  additionalServiceMonitors:
-    - name: rabbitmq
-      selector:
-        matchLabels:
-          app: rabbitmq
-      namespaceSelector: &peakorder
-        matchNames: [peakorder]
-      endpoints:
-        - port: prometheus
-          path: /metrics/detailed
-          params:
-            family: [queue_coarse_metrics]
-          interval: 30s
-    - name: cooking-service
-      selector:
-        matchLabels:
-          app: cooking-service
-      namespaceSelector: *peakorder
-      endpoints: &backend
-        - port: http
-          path: /actuator/prometheus
-          interval: 30s
-          # 메시 주입 후에는 아래 peakorder-mesh만 병합 지표를 수집한다.
-          relabelings:
-            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
-              regex: "true"
-              action: drop
-    - name: order-service
-      selector:
-        matchLabels:
-          app: order-service
-      namespaceSelector: *peakorder
-      endpoints: *backend
-    - name: auth-service
-      selector:
-        matchLabels:
-          app: auth-service
-      namespaceSelector: *peakorder
-      endpoints: *backend
-    - name: inventory-service
-      selector:
-        matchLabels:
-          app: inventory-service
-      namespaceSelector: *peakorder
-      endpoints: *backend
-    - name: payment-service
-      selector:
-        matchLabels:
-          app: payment-service
-      namespaceSelector: *peakorder
-      endpoints: *backend
-    - name: menu-service
-      selector:
-        matchLabels:
-          app: menu-service
-      namespaceSelector: *peakorder
-      endpoints: *backend
-  additionalPodMonitors:
-    - name: alloy
-      namespaceSelector:
-        matchNames: [monitoring]
-      selector:
-        matchLabels:
-          app.kubernetes.io/name: alloy
-      podMetricsEndpoints:
-        - port: http-metrics
-          path: /metrics
-          interval: 30s
-          metricRelabelings:
-            - sourceLabels: [__name__]
-              regex: alloy_build_info
-              action: keep
-    - name: peakorder-mesh
-      selector:
-        matchLabels:
-          sidecar.istio.io/inject: "true"
-      namespaceSelector:
-        matchNames:
-          - peakorder
-      podMetricsEndpoints:
-        - port: http-envoy-prom
-          path: /stats/prometheus
-          interval: 30s
-          relabelings:
-            # 대상 주소를 15090 → 15020(병합 포트)으로 바꾼다.
-            - sourceLabels: [__meta_kubernetes_pod_ip]
-              targetLabel: __address__
-              replacement: ${1}:15020
-            # job을 서비스 이름으로 맞춘다(ServiceMonitor 때 job = Service 이름 = app 라벨). 알림 요약·기존 쿼리 유지
-            - sourceLabels: [__meta_kubernetes_pod_label_app]
-              targetLabel: job
+      # 공통 values의 Trace 알림(#666)을 그대로 옮긴다. 공통에서 바꾸면 여기도 같이 바꾼다.
+      - name: tracing-pipeline
+        rules:
+          - alert: TempoDown
+            expr: 'absent(up{job="tempo"} == 1)'
+            for: 5m
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Tempo가 응답하지 않아 Trace를 저장·조회할 수 없습니다
+              description: 업무 요청은 처리되지만 이 동안의 Trace는 유실될 수 있습니다. 런북 분산 추적 절차로 tempo-0 상태를 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
+          # 전송이 막힘: 보낼 Trace가 대기열에 남는데 최근 1분간 보낸 것이 없다(부하 중 대기열이 늘 조금 차 있는 것은 제외). 대기 시간은 Alloy 재시도(기본 최대 5분)보다 짧아야 울린다(Local에서 5m은 안 울림).
+          - alert: TraceExportStuck
+            expr: |-
+              max by (pod) (otelcol_exporter_queue_size{data_type="traces"}) > 0
+              unless on (pod) sum by (pod) (rate(otelcol_exporter_sent_spans_total[1m])) > 0
+            for: 2m
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Alloy가 Trace를 Tempo로 보내지 못하고 있습니다
+              description: 대기열이 2분 넘게 비지 않았습니다. 런북 분산 추적 절차로 Tempo와 Alloy 로그를 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
+          # 버려졌거나 받지 않은 Trace. 실패 지표는 처음 실패할 때 생겨 increase()로는 첫 증가를 놓치므로 10분 전 값과 뺀다.
+          - alert: TraceSpansDropped
+            expr: |-
+              (sum(otelcol_exporter_send_failed_spans_total) - (sum(otelcol_exporter_send_failed_spans_total offset 10m) or vector(0))) > 0
+              or (sum(otelcol_exporter_enqueue_failed_spans_total) - (sum(otelcol_exporter_enqueue_failed_spans_total offset 10m) or vector(0))) > 0
+              or sum(increase(otelcol_receiver_refused_spans_total[10m])) > 0
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Trace 일부가 저장되지 않고 버려졌습니다
+              description: 최근 10분 안에 Alloy가 Trace를 보내지 못했거나 받지 않았습니다. 런북 분산 추적 절차로 확인하세요.
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md#tracing
 
 # Grafana와 Alertmanager의 Secret 이름과 키는 공통 values에서 상속한다.
 # GitOps 담당자가 Prod monitoring에 Dev와 다른 인증정보와 운영 채널용 webhook을 준비한다.
@@ -141,12 +89,3 @@ alertmanager:
               {{ with .Annotations.runbook_url }}런북: {{ . }}
               {{ end }}
               {{ end -}}
-
-grafana:
-  # 추적 연동 전에는 Loki UID만 유지하고 Trace 링크를 생성하지 않는다.
-  additionalDataSources:
-    - name: Loki
-      type: loki
-      uid: P8E80F9AEF21F6940
-      access: proxy
-      url: http://loki.monitoring.svc.cluster.local:3100

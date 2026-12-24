@@ -3,3 +3,4 @@ kind: Kustomization
 namespace: monitoring
 resources:
   - loki-ingress.yaml
+  - alloy-ingress.yaml   # #761 OTLP·지표 수신 제한

@@ -1,0 +1,39 @@
+# #761 Alloy 접근 제한. 이 정책이 생기면 Alloy Pod로 들어오는 연결은 아래에 적은 것만 허용된다.
+# - OTLP 수신(4317·4318): peakorder namespace의 Pod만. Alloy가 #732 쿼리 제거를 거쳐 Tempo로 보낸다.
+#   Gateway(Envoy) Trace를 켤 때 Gateway namespace를 여기에 추가한다(prod Gateway tracing은 #761 범위 밖).
+# - 지표(12345, http-metrics): Prometheus만. PodMonitor alloy가 수집한다.
+# - Alloy는 로그를 파일에서 읽고 Loki로 보내기만 해서 다른 수신 연결이 없다. kubelet probe는 NetworkPolicy 대상이 아니다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alloy-ingress
+  labels:
+    app: alloy
+    team: team02
+  annotations:
+    # logging-prod Sync 시 Alloy DaemonSet 변경보다 먼저 적용한다.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alloy
+      app.kubernetes.io/instance: alloy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: peakorder
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 12345
