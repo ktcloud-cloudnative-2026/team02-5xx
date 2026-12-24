@@ -1,0 +1,44 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-ingress
+  labels:
+    app: loki
+    team: team02
+  annotations:
+    # logging-prod 전체 Sync 시 기본 wave 0의 Loki보다 먼저 적용한다.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/instance: loki
+      app.kubernetes.io/component: single-binary
+  policyTypes:
+    - Ingress
+  ingress:
+    # 같은 monitoring Namespace의 로그 전송·조회 클라이언트만 허용한다.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alloy
+              app.kubernetes.io/instance: alloy
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+              app.kubernetes.io/instance: monitoring
+      ports:
+        - protocol: TCP
+          port: 3100
+    # Loki 내부의 compactor gRPC와 memberlist만 허용한다.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+              app.kubernetes.io/component: single-binary
+      ports:
+        - protocol: TCP
+          port: 9095
+        - protocol: TCP
+          port: 7946

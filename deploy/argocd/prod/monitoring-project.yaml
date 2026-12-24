@@ -42,6 +42,8 @@ spec:
     # Loki(Monolithic)는 StatefulSet. PVC는 StatefulSet 컨트롤러가 만들어 따로 허용하지 않는다(#293 이태훈 님)
     - group: apps
       kind: StatefulSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
     - group: rbac.authorization.k8s.io
       kind: Role
     - group: rbac.authorization.k8s.io

@@ -31,6 +31,8 @@ spec:
     - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
       targetRevision: main
       ref: values
+      # Kustomize는 Loki 접근 정책만 생성하고 values 파일은 Helm에서 읽는다.
+      path: deploy/platform/prod/logging
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring
