@@ -236,8 +236,28 @@ kill %1 %2
 
 1. `logging-prod`: Git source revision을 이전 SHA로 Sync한다. 0)에서 받은 Alloy 설정과 같은지 비교한다. 새로 생긴 Service `alloy-otlp`와 NetworkPolicy `alloy-ingress`는 Prune 없이는 남는다. `kubectl -n monitoring get svc alloy-otlp; kubectl -n monitoring get networkpolicy alloy-ingress`로 확인하고, 두 리소스만 Prune하는 것은 따로 승인받는다. Loki·`loki-ingress`·Loki PVC는 건드리지 않는다.
 2. `monitoring-prod`: Git source revision을 이전 SHA로 Sync한다. ServiceMonitor `tempo`는 Prune 대상이다(따로 승인). 데이터 소스에서 Tempo가 빠지고 알림 규칙이 이전으로 돌아왔는지 본다.
-3. `tracing-prod`: Argo CD에서 Delete(Foreground)한다. Tempo와 `tempo-ingress`가 지워진다. PVC `storage-tempo-0`는 StatefulSet 보존 정책상 남는다. Trace 데이터를 지우려면 PVC 삭제를 따로 승인받는다.
+3. `tracing-prod`: 이전 revision이 없으므로 아래 "tracing-prod 복구"를 따른다.
 4. Git은 #761 되돌림 PR로 main을 맞춘다.
+
+### tracing-prod 복구 (최초 등록이라 이전 revision 없음)
+
+1)에서 실패하거나(Diff 불일치, Sync 실패, Tempo 5분 안에 Ready 아님, Pending) 나중 단계에서 Tempo를 빼야 할 때 쓴다. **`monitoring-prod`·`logging-prod`를 이미 Sync했다면 먼저 위 1·2번으로 되돌린 뒤** 한다(Alloy가 없어진 Tempo로 보내거나 TempoDown이 울리지 않게).
+
+1. 상태 기록: `kubectl -n argocd get application tracing-prod -o jsonpath='{.status.sync.status} {.status.health.status} {.status.operationState.phase}{"\n"}'`, `kubectl -n monitoring get pods,pvc,svc,networkpolicy | grep -E 'tempo'`, `kubectl -n monitoring describe pod tempo-0 | tail -20`
+2. 진행 중인 Sync가 있으면 Argo CD 화면에서 **Terminate**한다.
+3. Argo CD에서 `tracing-prod`를 **Delete**(Propagation Policy **Foreground**)한다. finalizer가 Tempo StatefulSet·Service 2·ConfigMap·ServiceAccount·`tempo-ingress`를 지운 뒤 Application이 사라진다.
+4. 남은 것 확인:
+
+```bash
+kubectl -n argocd get application tracing-prod
+kubectl -n monitoring get statefulset,svc,cm,sa,networkpolicy | grep -E 'tempo'
+kubectl -n monitoring get pvc storage-tempo-0
+```
+
+   - Application·StatefulSet·Service·ConfigMap·ServiceAccount·`tempo-ingress`가 없어야 한다. PVC `storage-tempo-0`만 남는 것이 정상이다(보존). PVC 삭제는 따로 승인받는다.
+   - Delete가 5분 넘게 끝나지 않으면(finalizer 대기) 남은 리소스 이름을 기록하고 **멈춘 뒤 보고한다.** finalizer 강제 제거나 리소스 직접 삭제는 하지 않는다(승인 범위 밖).
+5. 기존 영향 확인: Prometheus 수집 대상 수가 Sync 전과 같고(Tempo 제외), Loki·Alloy·Grafana Pod 재시작이 없고, `MemAvailable`이 800Mi 이상인지 본다.
+6. 다시 시도는 원인 확인과 새 승인 뒤에 0)부터 한다.
 
 ## 되돌리기 (dev)
 
