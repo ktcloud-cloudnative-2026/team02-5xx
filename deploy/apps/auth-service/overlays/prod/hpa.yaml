@@ -1,0 +1,25 @@
+# Auth Service prod HPA (#739: min 2, max 2, CPU 70%).
+# - 최대 2: dev와 같은 DB 서버를 쓴다. 최대 3이면 dev가 최대일 때 prod 배포 중 연결 한도(147)를 넘는다.
+# - Pod 수는 HPA가 정한다. Application의 ignoreDifferences(/spec/replicas)가 Sync 때 Pod 수를 바꾸지 않게 한다.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: auth-service
+  namespace: peakorder
+  labels:
+    app: auth-service
+    team: team02
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: auth-service
+  minReplicas: 2
+  maxReplicas: 2
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
