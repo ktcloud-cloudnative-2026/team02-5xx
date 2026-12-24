@@ -332,6 +332,45 @@ prod는 Argo CD **수동 동기화**만 쓴다. prod에 직접 `kubectl apply`�
 - `prod/rabbitmq.yaml`, `prod/network-policies.yaml`: 공통 인프라 Application. 매니페스트는 `deploy/platform/prod/rabbitmq`·`deploy/platform/prod/network-policies`(Gateway·플랫폼 담당).
 - 반영 순서: dev 검증 → prod overlay PR → 리뷰·승인·병합 → GitOps 담당이 Application을 하나씩 수동 Sync → 각 서비스 담당이 기능 확인. 병합만으로는 prod가 바뀌지 않는다.
 
+### prod Gateway Application (#746)
+
+직접 적용하던 `deploy/platform/gateway.yaml`을 prod에서 Argo CD가 관리한다. 직접 적용에 의존해 prod에 Envoy Proxy 2개 설정(#650)이 빠져 있었다(12/24 조회, Envoy 1개).
+
+| 파일 | 내용 |
+| --- | --- |
+| `prod/gateway-project.yaml` | 전용 AppProject `gateway-prod`. `envoy-gateway-system`의 Gateway·EnvoyProxy와 GatewayClass `envoy`만 허용 |
+| `prod/gateway.yaml` | Application `gateway-prod`. `deploy/platform`에서 `gateway.yaml` 하나만 읽는다. 수동 Sync, 자동 prune 없음 |
+
+- `platform-prod`에 넣지 않은 이유: Istio·Falco 등 다른 Application도 `envoy-gateway-system`의 Secret·Deployment를 바꿀 수 있게 되기 때문이다.
+- dev는 아직 직접 적용한다. dev의 EnvoyProxy에는 추적 설정(`telemetry`)이 따로 붙어 있어([gateway-tracing](../platform/dev/gateway-tracing/README.md)), 넘겨받을 때 남는지 먼저 시험해야 한다.
+- `gateway.yaml`은 Local·dev·prod가 같이 쓴다. 병합하면 prod는 OutOfSync가 되고, Sync하기 전에는 바뀌지 않는다.
+
+prod 등록과 Sync
+
+1. 등록 전 상태를 기록하고 바뀔 내용을 확인한다(보기만 한다). `<SHA>`는 병합 커밋이다.
+```sh
+kubectl get gatewayclass,gateway,svc -n envoy-gateway-system -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,IP:.status.addresses[*].value,LB:.status.loadBalancer.ingress[*].ip
+kubectl diff -f https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/<SHA>/deploy/platform/gateway.yaml
+```
+2. AppProject를 먼저, Application을 나중에 등록한다. 등록만으로는 Gateway가 바뀌지 않는다.
+3. **Sync하는 동안 접속이 잠깐 끊긴다.** 팀에 알리고 사용이 없는 시간에 한다. Prune은 켜지 않는다.
+4. 확인: Synced·Healthy, Envoy 2개가 w1·w2에 1개씩, Gateway UID와 IP(`10.10.22.200`)가 1번과 같음, 외부 주소 200.
+
+되돌리기
+
+- Argo CD 관리만 떼기: Application `gateway-prod`를 지운다. finalizer가 없어 Gateway와 Envoy는 남는다.
+- Envoy 설정까지 되돌리기: 이전 커밋 `858184d3dd43f3c71937d005b37e3cbb944859b4`로 Sync한다. 이때도 잠깐 끊긴다. Local에서는 같은 파일을 직접 적용해 1개로 돌아가는 것까지 확인했고, Argo CD로 되돌리는 것은 시험하지 않았다.
+
+Local 검증(2026-12-24, Local kind + Argo CD v3.6.1). prod와 같은 상태(11/20 설정, EnvoyProxy 없음, Envoy 1개)로 만든 뒤 시험했다.
+
+| 시험 | 결과 |
+| --- | --- |
+| 등록 후 관리 대상 | EnvoyProxy·Gateway·GatewayClass 3개만 표시 |
+| Sync | Synced·Healthy. Envoy 1개 → 2개, worker마다 1개 |
+| 넘겨받기 | GatewayClass·Gateway·Service의 UID와 IP가 Sync 전과 같음 |
+| Sync 중 접속 | 약 1초 간격 90회 중 85회 200, 5회 연결 실패(요청 제한 시간 2초) |
+| Application 삭제 | Gateway·EnvoyProxy·PDB와 Envoy Pod 2개가 그대로 남음 |
+
 ### 초기 Prod 준비 기록 (2026-11-27)
 
 | 항목           | 상태                                                                                                                                                                                                                                                  | 담당                   |
