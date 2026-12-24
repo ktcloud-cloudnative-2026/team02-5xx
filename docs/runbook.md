@@ -197,7 +197,7 @@ kubectl -n monitoring logs tempo-0 --since=15m | grep -iE 'level=(warn|error)' |
 - 버려진 Trace는 되살릴 수 없다. 같은 시간의 흐름은 Loki 로그로 확인한다.
 - Alloy·Tempo를 설치하지 않은 환경에서는 `AlloyDown`·`TempoDown`이 울린 상태로 남는다.
 - Alloy는 Tempo로 보내기 전에 span의 URL 속성(`http.url`·`url.full` 등)에서 쿼리 문자열을 지우고, 다른 속성의 `email=` 값은 `REDACTED`로 가린다(#732). Trace에서 쿼리 값이 보이지 않는 것은 정상이다.
-- 처리 오류가 나면 그 span은 Tempo로 가지 않고 버려진다(`error_mode = "propagate"`, 개인정보를 남기기보다 Trace 유실을 택함). 이때 `otelcol_receiver_refused_spans_total`이 늘어 `TraceSpansDropped`가 울린다. 위 Alloy 로그 명령에서 `transform`·`ottl`이 들어간 오류를 확인한다.
+- 처리 오류가 나면 그 span은 Tempo로 가지 않고 버려진다(`error_mode = "propagate"`, 개인정보를 남기기보다 Trace 유실을 택함). 오류가 난 span과 같은 요청으로 함께 받은 span 묶음 전체가 거부될 수 있다. 이때 `otelcol_receiver_refused_spans_total`이 늘어 `TraceSpansDropped`가 울린다. 위 Alloy 로그 명령에서 `transform`·`ottl`이 들어간 오류를 확인한다.
 - 적용 전에 저장된 Trace는 소급해서 지워지지 않고 Tempo 보관 기간(72시간)이 지나면 만료된다. 만료 전까지 Trace 속성 화면을 캡처·공유하지 않는다. 실제 사용자 개인정보가 들어간 것이 확인되면 담당자와 Tempo 데이터 삭제 여부를 판단한다.
 
 #### 쿼리 문자열 제거 확인(#732)
