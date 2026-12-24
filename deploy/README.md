@@ -174,6 +174,42 @@ deploy/
 
 각 `apps/<서비스>/` 디렉터리에 `base/`, `overlays/dev/`, `overlays/prod/`를 둡니다.
 
+### 시연 대시보드 "피크오더 운영 시연" (#351, #751)
+
+#351 시연 대시보드(20패널)를 Falco 대시보드와 같은 방식으로 Git에서 관리한다. Grafana는 persistence가 꺼져 있어 화면에서 올린 대시보드는 Pod 재시작 때 사라진다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `platform/base/ops-dashboard/peakorder-ops-demo.json` | Grafana 13 v2 형식, uid `adkn8px`, 제목 "피크오더 운영 시연" |
+| `platform/base/ops-dashboard/kustomization.yaml` | ConfigMap `monitoring/ops-demo-dashboard`, 라벨 `app: ops-dashboard`·`team: team02`·`grafana_dashboard: "1"` |
+| `platform/dev/ops-dashboard` | dev 진입점 |
+| `argocd/dev/ops-dashboard.yaml` | Application `ops-dashboard-dev`(`monitoring-dev`, 수동 Sync) |
+
+- 데이터 소스는 uid로 참조한다: Prometheus `prometheus`(kube-prometheus-stack 기본값), Loki `P8E80F9AEF21F6940`, Grafana 내장. 새 데이터 소스를 만들지 않는다.
+- 같은 uid로 화면에서 올린 대시보드가 이미 있어도 provisioning이 그 대시보드를 이어받는다(중복 없음, 관리 주체가 file provisioning으로 바뀜). Local Grafana 13.3.1에서 확인(2026-12-24). 미리 지울 필요 없다.
+- 화면에서 고쳐도 저장되지 않는다(`allowUiUpdates: false`). 바꿀 때는 Grafana에서 JSON을 내보내 이 파일을 고치는 PR로 한다.
+- prod는 범위 밖이다(prod 모니터링은 #735 후속).
+
+등록(`t2-dev-cp`, 승인·병합된 커밋 기준):
+
+```bash
+hostname
+GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
+RAW="https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${GITOPS_REVISION}/deploy/argocd/dev"
+kubectl apply --dry-run=server -f "${RAW}/ops-dashboard.yaml"
+kubectl apply -f "${RAW}/ops-dashboard.yaml"
+```
+
+Argo CD에서 `ops-dashboard-dev`의 Diff가 ConfigMap 1개뿐인지 확인하고 Sync한다. 확인:
+
+```bash
+kubectl -n monitoring get cm ops-demo-dashboard --show-labels
+kubectl -n monitoring logs deploy/monitoring-grafana -c grafana-sc-dashboard --since=5m | grep -i ops-demo
+```
+
+- 30초 안에 Grafana Dashboards 목록에 "피크오더 운영 시연"이 보이고 패널이 값을 그린다.
+- Grafana Pod를 다시 시작해도 대시보드가 남는다.
+
 ### 공통 구성과 환경별 값 (#503)
 
 | 위치 | 두는 것 |
