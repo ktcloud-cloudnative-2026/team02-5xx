@@ -8,6 +8,10 @@ customLabels:
 crds:
   customLabels:
     team: team02
+  # 저장된 정책 데이터를 새 버전 형식으로 바꾸는 업그레이드용 Job을 끈다(#740). Argo CD가 버전이 그대로인 Sync에서도 실행해 재시도가 반복됐다.
+  # 차트 버전을 올릴 때는 다시 켠다. 절차는 docs/advanced/kyverno.md "migration Job".
+  migration:
+    enabled: false
 
 features:
   forceFailurePolicyIgnore:
