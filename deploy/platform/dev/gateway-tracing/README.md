@@ -101,6 +101,7 @@ kubectl -n envoy-gateway-system patch envoyproxy peakorder-proxy \
 - 결제 요청 1건이 하나의 Trace로 이어졌다. Gateway → order → (menu 검증, payment, inventory 확정) → order Outbox 발행 → RabbitMQ 전송 → cooking 수신. order Pod에 Istio sidecar가 붙은 상태(2/2)였다.
 - 이 Trace에서 order 처리 약 265ms 중 menu·payment·inventory 호출 합은 약 60ms이고, 나머지는 order 내부 시간이다. 어디서 쓰였는지는 이 Trace로 알 수 없다.
 - Gateway span 속성: `http.method`·`http.url`·`http.status_code`, 클라이언트 주소(`peer.address`), `user_agent`, 요청 ID, 응답 크기 등. Authorization 헤더·본문·이메일·토큰은 없었다. `http.url`에 요청 경로가 들어가므로 쿼리 문자열에 민감값을 넣는 API가 없는지, prod에서는 클라이언트 주소·User-Agent를 남길지 별도 확인한다.
+  - 2026-12-23 이메일 중복 확인(`GET /api/v1/auth/email-availability?email=`)의 이메일이 `http.url`에 남는 것을 확인했다(#732). Alloy의 `otelcol.processor.transform "scrub_query"`([alloy-values.yaml](../../logging/alloy-values.yaml))에서 Tempo 저장 전에 URL 속성의 쿼리 문자열을 지운다. 쿼리로 값을 받는 다른 API는 inventory `lowStockOnly`·`menuIds`, menu `categoryId`·`query`·`sort`, order 조회 조건·페이지다. 이 중 menu `query`(검색어)는 자유 입력이라 개인정보가 들어올 수 있다. 12/24 dev 시험(가짜 값)에서 검색어는 `http.url`에만 남았고 URL 외 속성에서는 확인되지 않았으며, 같은 처리로 함께 지워진다.
 - 메모리(적용 직전 → 5분 뒤): Envoy 19·20Mi → 19·23Mi, Alloy 80·87Mi → 90·90Mi, Tempo 153Mi → 272Mi. Tempo는 감시 `curl`과 조회가 만든 Trace가 섞여 있어 추적 비용으로 보지 않는다.
 - 이후 확인(#691, #700 댓글): #695(12-16)·#680(12-17) 병합 뒤 `gateway.yaml`을 다시 apply해도 `telemetry`가 남고 Gateway Trace가 이어졌다. Alloy·Tempo 중단 시험(12-16) 결과는 #691에 있다.
 

@@ -196,6 +196,30 @@ kubectl -n monitoring logs tempo-0 --since=15m | grep -iE 'level=(warn|error)' |
 - 원인을 해결하면 `TempoDown`·`AlloyDown`·`TraceExportStuck`은 저절로 해제된다. `TraceSpansDropped`는 마지막 실패 후 약 10분 뒤 해제된다.
 - 버려진 Trace는 되살릴 수 없다. 같은 시간의 흐름은 Loki 로그로 확인한다.
 - Alloy·Tempo를 설치하지 않은 환경에서는 `AlloyDown`·`TempoDown`이 울린 상태로 남는다.
+- Alloy는 Tempo로 보내기 전에 span의 URL 속성(`http.url`·`url.full` 등)에서 쿼리 문자열을 지우고, 다른 속성의 `email=` 값은 `REDACTED`로 가린다(#732). Trace에서 쿼리 값이 보이지 않는 것은 정상이다.
+- 처리 오류가 나면 그 span은 Tempo로 가지 않고 버려진다(`error_mode = "propagate"`, 개인정보를 남기기보다 Trace 유실을 택함). 오류가 난 span과 같은 요청으로 함께 받은 span 묶음 전체가 거부될 수 있다. 이때 `otelcol_receiver_refused_spans_total`이 늘어 `TraceSpansDropped`가 울린다. 위 Alloy 로그 명령에서 `transform`·`ottl`이 들어간 오류를 확인한다.
+- 적용 전에 저장된 Trace는 소급해서 지워지지 않고 Tempo 보관 기간(72시간)이 지나면 만료된다. 만료 전까지 Trace 속성 화면을 캡처·공유하지 않는다. 실제 사용자 개인정보가 들어간 것이 확인되면 담당자와 Tempo 데이터 삭제 여부를 판단한다.
+
+#### 쿼리 문자열 제거 확인(#732)
+
+가짜 값과 직접 정한 Trace ID로 요청한 뒤 Tempo에서 그 Trace 전체를 받아, Trace가 저장됐는지 먼저 보고 가짜 값이 남은 위치를 센다. 결과에는 가짜 값만 나온다.
+
+```bash
+read -r -p 'dev 주소(https://...): ' BASE        # 주소는 기록·공유하지 않는다
+T1=$(openssl rand -hex 16)
+H1="traceparent: 00-$T1-$(openssl rand -hex 8)-01"
+curl -s -o /dev/null -w '%{http_code}\n' -H "$H1" "$BASE/api/v1/auth/email-availability?email=scrub1224a%40example.com"
+# 30초 뒤
+kubectl -n monitoring port-forward svc/tempo 3200:3200 >/dev/null 2>&1 &
+sleep 3
+curl -s -H 'Accept: application/json' localhost:3200/api/traces/$T1 > t1.json; wc -c t1.json
+grep -o '"service.name","value":{"stringValue":"[^"]*"' t1.json | sort | uniq -c   # peakorder-gateway·auth-service가 있어야 함
+grep -o scrub1224 t1.json | wc -l                                                    # 0이어야 함
+kill %1; rm -f t1.json
+```
+
+- Trace가 비어 있으면(`wc -c`가 0) 판정하지 않는다. 조금 기다렸다가 다시 받는다.
+- 0이 아니면 제거 실패다. 같은 파일에서 `grep -o '"key":"[^"]*","value":{"stringValue":"[^"]*scrub1224[^"]*"'`로 위치를 확인하고, 원인을 고치기 전까지 이 변경을 prod로 넘기지 않는다. 제거가 동작하지 않는 상태로 운영할 수 없으면 Git revert PR로 되돌리는 것이 아니라(되돌리면 쿼리가 다시 저장됨) Gateway·백엔드의 Trace 전송을 끄는 쪽을 담당자와 정한다.
 
 ## PostgreSQL (t2-db)
 
