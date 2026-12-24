@@ -1,0 +1,23 @@
+# prod Gateway Application(#746). 직접 적용하던 gateway.yaml을 Argo CD가 관리한다.
+# - 다른 prod Application처럼 자동 동기화를 두지 않는다. 병합 후 Argo CD에서 수동 Sync한다.
+# - Gateway가 지워지면 외부 접속 IP가 바뀔 수 있다. Sync할 때 Prune을 켜지 않는다.
+# - deploy/platform에는 다른 파일도 있어 gateway.yaml 하나만 읽게 한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway-prod
+  namespace: argocd
+  labels:
+    app: gateway
+    team: team02
+spec:
+  project: gateway-prod
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform
+    directory:
+      include: gateway.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: envoy-gateway-system

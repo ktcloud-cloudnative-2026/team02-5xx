@@ -42,6 +42,8 @@ kubectl apply -f gateway.yaml
 kubectl apply -k dev/rabbitmq      # 내용은 base/rabbitmq (#503)
 ```
 
+> prod의 `gateway.yaml`은 #746부터 Argo CD Application `gateway-prod`(수동 Sync)로 반영합니다. prod에 직접 적용하지 않습니다([절차](../argocd/README.md#prod-gateway-application-746)). 위 `kubectl apply -f gateway.yaml`은 dev·Local용입니다.
+
 > dev는 #711부터 RabbitMQ·NetworkPolicy·metrics-server를 Argo CD Application(`rabbitmq-dev`·`network-policies-dev`·`metrics-server-dev`, 수동 Sync)으로 관리합니다. 아래 `kubectl apply -k dev/...`는 Argo CD 등록 전 새 클러스터를 처음 만들 때만 씁니다. 등록 뒤 변경은 PR 병합 후 Argo CD Sync로 합니다([deploy/argocd/README.md](../argocd/README.md#dev-플랫폼-application-711)).
 
 ### NetworkPolicy (`base/network-policies/`)
@@ -103,7 +105,7 @@ kubectl get pod -n argocd      # 전부 Running
 | 범위 | `namespaces.yaml`, `gateway.yaml` **두 파일만** (아래 고정 커밋 기준) |
 | 사전 확인 | prod에 Envoy Gateway(`envoy-gateway` 1/1), MetalLB `prod-pool`(10.10.22.200-10.10.22.223) 설치됨, GatewayClass·Gateway·`peakorder` namespace 없음 |
 | 영향 확인 | 적용 전 `kubectl diff`와 `--dry-run=server`로 기존 prod 리소스 변경 여부 확인 |
-| 후속 | prod Argo CD Application 구성 시 이 리소스도 GitOps 관리 대상으로 전환 |
+| 후속 | prod Argo CD Application 구성 시 이 리소스도 GitOps 관리 대상으로 전환 → `gateway.yaml`은 #746에서 `gateway-prod`로 전환 |
 
 적용 명령(prod control plane, main 커밋 고정 — 두 파일은 dev와 같은 내용):
 ```bash
