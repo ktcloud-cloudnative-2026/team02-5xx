@@ -200,6 +200,12 @@ patches:
 
 차단을 켠 환경(dev: STRICT·인가 적용)에서 메시를 되돌릴 때는 **정책부터 풀고, 그다음에 편입을 해제한다.** 순서를 바꾸면 그 사이 요청이 실패한다.
 
+대상 Application: dev `mesh-policies-dev`(수동 Sync). **prod에는 아직 메시(Istio·정책)가 등록되지 않았다**(2026-12-24). prod 반영 때 이 절을 prod 이름으로 다시 확인한다.
+
+시작 전에 디스케줄러를 멈춘다([descheduler README "멈추는 방법"](../../descheduler/README.md#멈추는-방법)). Pod가 바뀌는 중에 디스케줄러가 Pod를 옮기면 원인을 구분하기 어렵다. 끝나면 다시 켠다.
+
+### 롤백
+
 | 순서 | 롤백 | Git에서 바꾸는 것 | Pod 재시작 |
 |---|---|---|---|
 | 1 | 인가 dry-run | 진입점에서 dry-run 해제 patch(단계 2)를 뺀다 → base의 `istio.io/dry-run: "true"`로 돌아간다 | 없음 |
@@ -207,28 +213,77 @@ patches:
 | 3 | (필요할 때만) 편입 해제 | 서비스 overlay에서 편입 component 2줄을 지운다([components/mesh](../../../components/mesh/README.md) "되돌리기"). Envoy Gateway는 `gateway.yaml`의 주입 라벨 | 있음(롤링) |
 | 4 | (필요할 때만) Istio 제거 | [deploy/local/README.md](../../../local/README.md) Istio 제거 절, dev는 Argo CD Application 역순 | 있음 |
 
-- 1·2는 정책 리소스만 바뀌므로 sidecar에 몇 초 안에 반영된다(Local 리허설 2~3초). **메시가 원인인 장애(403·mTLS 연결 실패)의 첫 조치는 1·2까지**다.
-- 1과 2를 한 PR에 넣어도 된다. 둘 다 차단을 푸는 방향이라 순서가 섞여도 요청이 실패하지 않는다. 원인을 나눠 보고 싶으면 따로 한다.
-- 3은 2가 반영된 뒤에만 한다. 2 뒤라면 서비스 사이 해제 순서는 상관없다(메시 안 호출자는 sidecar 없는 서비스로 평문 전환, sidecar 없는 호출자는 PERMISSIVE라 허용).
+- 1·2는 정책 리소스만 바뀌어 Pod 재시작이 없다. Local 리허설에서는 2~3초 안에 반영됐지만, 운영에서는 아래 "단계별 확인"으로 **반영을 확인한 뒤** 다음으로 간다.
+- 1·2를 한 PR로 묶어도 되지만, 3으로 가기 전에는 **둘 다** 반영됐는지 확인한다.
+- **3의 진입 조건: 1·2가 모두 반영되고(AuthorizationPolicy 6개 모두 dry-run, PeerAuthentication PERMISSIVE) 정상 호출이 성공한 뒤.**
+  - 인가가 켜진 채 편입을 해제하면 sidecar가 없는 호출자는 신원(mTLS identity)이 없어 403이 된다. STRICT가 켜진 채면 연결 자체가 끊긴다.
+  - 1·2가 반영된 뒤라면 서비스 사이 해제 순서는 상관없다(메시 안 호출자는 sidecar 없는 서비스로 평문 전환, sidecar 없는 호출자는 PERMISSIVE라 허용).
+- 3에서 함께 바뀌는 것(서비스마다 확인):
+  - **지표 수집**: 주입 라벨이 빠지면 PodMonitor `peakorder-mesh`(15020) 대상에서 빠지고 ServiceMonitor(8080)가 다시 수집한다(monitoring values의 라벨 조건, #589). `count(up{namespace="peakorder", job="<서비스>"})` = Ready Pod 수인지 본다.
+  - **HTTPRoute URLRewrite·dev HPA ContainerResource**: 서비스 전용 mesh component를 같이 지우면 원래대로 돌아간다([components/mesh](../../../components/mesh/README.md) "편입 현황").
+  - **NetworkPolicy**: 메시 전용 규칙은 없다(2026-12-24 main 기준). 편입 해제로 바꿀 것은 없다.
+  - Pod `1/1`(sidecar 없음) Ready, 아래 업무 회귀.
+- **Envoy Gateway**: 주입 라벨이 있는 `gateway.yaml`은 Local·dev·prod가 같이 쓰고, dev에서는 Argo CD가 아니라 손으로 적용한다(`deploy/platform/README.md`). dev 때문에 라벨을 빼는 변경은 prod에도 들어가므로 prod 영향(#746에서 prod Argo CD 관리 전환 중)을 확인한 뒤 한다. 적용은 일반 `kubectl apply -f`만 쓴다(server-side apply 금지, [gateway-tracing README](../../dev/gateway-tracing/README.md) 사고 기록).
 
-복원은 반대 순서다.
+### 원인 구분
 
-1. 편입: 모든 호출자(백엔드 6개·web-frontend·Envoy Gateway)가 `2/2`(Envoy `3/3`)인지 확인한다.
+정책 완화(1·2)로 풀리는 것은 **보안 정책** 원인(403, mTLS 거부로 인한 연결 실패·503)뿐이다. 다음은 1·2로 풀리지 않는다.
+
+| 증상 | 원인 후보 | 조치 |
+|---|---|---|
+| 일정 시간 뒤 504, 재시도로 늘어난 호출 | 트래픽 정책(timeout·재시도, `traffic-policies.yaml`) | 위 "트래픽 정책" 절의 되돌리기 |
+| 특정 Pod로 요청이 안 감, 503 `UH` | Outlier Detection(`traffic-outlier.yaml`, dev) | 위 "Outlier Detection" 절의 되돌리기 |
+| 새 Pod가 뜨지 않음(`FailedCreate`, 주입 webhook 오류) | istiod 장애(주입 webhook `failurePolicy: Fail`) | istiod 상태 확인·복구. 급하면 3(편입 해제)으로 주입을 우회 |
+| sidecar 재시작·Ready 안 됨 | sidecar 자원·설정 | 해당 서비스만 3 |
+
+### 복원
+
+반대 순서다.
+
+1. 편입: 모든 호출자(백엔드 6개·web-frontend·Envoy Gateway)가 `2/2`(Envoy `3/3`)이고 지표가 15020으로 수집되는지 확인한다.
 2. STRICT patch 추가([차단 켜기](#차단-켜기-strictdry-run-해제) 단계 1).
-3. dry-run 해제 patch 추가(단계 2). 조건은 위 표와 같다.
+3. dry-run 해제 patch 추가(단계 2). 조건은 "차단 켜기" 표와 같다.
 
 **하지 않는다**
 
-- **STRICT를 둔 채 편입을 해제하지 않는다.** sidecar가 없어진 호출자는 평문으로 요청하고, STRICT인 상대가 연결을 끊는다(Local 리허설 98/98 실패). 12/22 #724에서 Envoy가 sidecar 없이 다시 떠 외부 요청이 모두 503이 된 것과 같은 원리다.
+- **STRICT나 인가를 켠 채 편입을 해제하지 않는다.** sidecar가 없어진 호출자는 평문·신원 없이 요청하고, 상대가 끊거나 403으로 막는다(Local 리허설 98/98 실패). 12/22 #724에서 Envoy가 sidecar 없이 다시 떠 외부 요청이 모두 503이 된 것과 같은 원리다.
 - STRICT 전에 호출자 편입을 빠뜨리지 않는다(같은 이유).
 
-**반영과 확인**
+### 반영 경로
 
-- dev·prod는 Git PR → Argo CD 수동 Sync로 반영한다(`mesh-policies-dev`). PR·리뷰·Sync 시간이 더해진다.
-- 확인: `kubectl -n peakorder get peerauthentication,authorizationpolicy -l app=mesh-policies -o custom-columns=NAME:.metadata.name,MODE:.spec.mtls.mode,DRYRUN:.metadata.annotations.istio\.io/dry-run`
-- 30초 뒤 Gateway 경유 주요 API(메뉴 조회, 로그인, 주문)가 200인지, Prometheus `istio_requests_total{reporter="source", response_code=~"403|503"}` 증가가 멈췄는지 본다.
+- dev·prod 모두 기존대로 **Git PR → Argo CD 수동 Sync**로만 반영한다. 이번(#747)에는 긴급 직접 변경을 일반 예외로 두지 않는다. 긴급 예외가 필요하면 권한·조건·사후 Git 정합성 복구를 따로 팀 합의로 정한다.
+- 따라서 롤백에는 PR·리뷰·Sync 시간이 걸린다. 장애가 길어질 수 있음을 감안해 1·2를 한 PR로 묶어 빠르게 올리는 것을 기본으로 한다.
 
-**Local 리허설 (2026-12-24, #734)**
+### 단계별 확인
+
+정책 상태(따옴표 필수: 없으면 bash가 `\`를 지워 DRYRUN이 늘 `<none>`으로 보인다):
+
+```sh
+kubectl -n peakorder get peerauthentication,authorizationpolicy -l app=mesh-policies \
+  -o 'custom-columns=NAME:.metadata.name,MODE:.spec.mtls.mode,DRYRUN:.metadata.annotations.istio\.io/dry-run'
+```
+
+- 1 뒤: AuthorizationPolicy 6개 모두 `DRYRUN`이 `true`. 2 뒤: PeerAuthentication `MODE`가 `PERMISSIVE`.
+- 반영 후 30초 이상 기다린 뒤 아래를 본다.
+
+업무 회귀(Gateway 경유, 각 API의 기대 코드로 판정. 200 고정이 아니다):
+
+| 확인 | 기대 |
+|---|---|
+| 메뉴 목록 조회 | 200 |
+| 로그인 | 200, 토큰 발급 |
+| 토큰 없이 보호 API | 401(Gateway JWT 정상) |
+| 주문 생성 | 201 |
+| 결제 | 200, 이후 cooking 수신(로그·Trace) |
+| 관리자 API(관리자 토큰) | 200, 고객 토큰은 403 |
+
+지표:
+
+- **503은 Gateway 경유 요청의 응답(k6·curl 결과)으로 판단한다.** sidecar가 없는 호출자(편입 해제된 Envoy 등)는 `istio_requests_total{reporter="source"}`를 남기지 않는다. 12/22 #724 장애 시간에도 이 지표의 503은 0이었다.
+- 403은 `reporter` 조건 없이 본다(Gateway에서 온 요청은 `destination`에만 기록된다): `sum by (destination_workload, reporter) (increase(istio_requests_total{response_code="403"}[5m]))`
+- 지표 수집: 서비스마다 `count(up{namespace="peakorder", job="<서비스>"})` = Ready Pod 수.
+
+### Local 리허설 (2026-12-24, #734)
 
 Local kind에 Istio 1.31.5를 설치하고, 서비스 대신 같은 정책 구조(STRICT, `allow-nothing` + 호출자 principal 허용)의 시험용 namespace에서 0.2초 간격 요청으로 확인했다. 서비스 7개는 Local CPU 부족으로 쓰지 못했다.
 
@@ -238,10 +293,10 @@ Local kind에 Istio 1.31.5를 설치하고, 서비스 대신 같은 정책 구�
 | PERMISSIVE | 200 49/49 | 약 3초 뒤 200 |
 | 호출받는 쪽 편입 해제 | 200 79/79 | 200(Pod 교체 순간 몇 건 실패) |
 | 복원: 편입 → STRICT → 인가 | 정책 단계 실패 0 | STRICT 후 차단(정상) |
-| 잘못된 순서: STRICT 상태에서 호출자 편입 해제 | **98/98 연결 실패** | - |
+| 잘못된 순서: STRICT·인가 상태에서 호출자 편입 해제 | **98/98 연결 실패** | - |
 | 그 상태에서 인가 dry-run + PERMISSIVE | 약 4초 뒤 회복 | - |
 
-한계: 실제 서비스(HTTPRoute URLRewrite, PodMonitor 15020, HPA)는 포함하지 않았다. 편입·해제 롤링 중 Pod 교체 순간의 실패는 시험용 서비스가 1개이고 종료 대기가 없어서 생긴 것으로 보며, 서비스(Pod 2개·PDB)에서 실패 0인지는 확인하지 않았다.
+한계: 실제 서비스(HTTPRoute URLRewrite, PodMonitor 15020, HPA)는 포함하지 않았다. 편입·해제 롤링 중 Pod 교체 순간의 실패는 시험용 서비스가 1개이고 종료 대기가 없어서 생긴 것으로 보며, 서비스(Pod 2개·PDB)에서 실패 0인지는 확인하지 않았다. 정책 반영 시간 2~3초는 Local(작은 구성) 값이라 운영에서는 확인 명령으로 판단한다.
 
 ## 관련 이슈
 
