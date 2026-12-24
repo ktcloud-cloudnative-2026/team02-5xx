@@ -117,16 +117,16 @@ prometheus:
             - sourceLabels: [__meta_kubernetes_pod_label_app]
               targetLabel: job
 
-# GitOps 담당자가 Prod 전용 Secret을 먼저 준비한다. 공통 route와 키 이름은 유지한다.
+# Grafana와 Alertmanager의 Secret 이름과 키는 공통 values에서 상속한다.
+# GitOps 담당자가 Prod monitoring에 Dev와 다른 인증정보와 운영 채널용 webhook을 준비한다.
+# receivers 목록은 통째로 교체되므로 공통 마운트 경로를 유지하고 제목에 [PROD]를 붙인다.
 alertmanager:
-  alertmanagerSpec:
-    secrets: [alertmanager-discord-prod]
   config:
     receivers:
       - name: "null"
       - name: discord
         discord_configs:
-          - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord-prod/webhook-url
+          - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord/webhook-url
             send_resolved: true
             # Discord 제한: 제목 256자, 본문 2,000자. 알림마다 요약·대상·시작 시각·런북만 보낸다.
             title: >-
@@ -143,8 +143,6 @@ alertmanager:
               {{ end -}}
 
 grafana:
-  admin:
-    existingSecret: grafana-admin-prod
   # 추적 연동 전에는 Loki UID만 유지하고 Trace 링크를 생성하지 않는다.
   additionalDataSources:
     - name: Loki
