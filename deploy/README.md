@@ -174,6 +174,65 @@ deploy/
 
 각 `apps/<서비스>/` 디렉터리에 `base/`, `overlays/dev/`, `overlays/prod/`를 둡니다.
 
+### 시연 대시보드 "피크오더 운영 시연" (#351, #751)
+
+#351 시연 대시보드(20패널)를 Falco 대시보드와 같은 방식으로 Git에서 관리한다. Grafana는 persistence가 꺼져 있어 화면에서 올린 대시보드는 Pod 재시작 때 사라진다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `platform/base/ops-dashboard/peakorder-ops-demo.json` | Grafana 13 v2 형식, uid `adkn8px`, 제목 "피크오더 운영 시연" |
+| `platform/base/ops-dashboard/kustomization.yaml` | ConfigMap `monitoring/ops-demo-dashboard`, 라벨 `app: ops-dashboard`·`team: team02`·`grafana_dashboard: "1"` |
+| `platform/dev/ops-dashboard` | dev 진입점 |
+| `argocd/dev/ops-dashboard.yaml` | Application `ops-dashboard-dev`(`monitoring-dev`, 수동 Sync) |
+
+- 데이터 소스는 uid로 참조한다: Prometheus `prometheus`(kube-prometheus-stack 기본값), Loki `P8E80F9AEF21F6940`, Grafana 내장. 새 데이터 소스를 만들지 않는다.
+- 화면에서 고쳐도 저장되지 않는다(`allowUiUpdates: false`). 바꿀 때는 Grafana에서 JSON을 내보내 이 파일을 고치는 PR로 한다.
+- prod는 범위 밖이다. prod 적용은 #735와 따로 협의한다.
+
+패널 해석(#751 리뷰 반영):
+
+- 요약 stat 5개(가용 Pod 0, 앱 응답 5xx, 내려간 수집 대상, 울리는 알림, 조리 대기)는 **원본 지표가 수집될 때만 0**을 보이고, 수집 자체가 없으면 **"수집 없음"**으로 보인다(`(... or vector(0)) and on() (count(<원본>) > 0)`). promtool로 두 경우를 확인했다(2026-12-24).
+- "앱 응답 5xx"는 서비스(Spring 앱)가 직접 응답한 5xx만 센다. Envoy Gateway·메시 sidecar가 만든 503·504(대상 없음, timeout, 연결 실패)는 포함되지 않으므로, 이 패널이 0이어도 외부 요청이 실패할 수 있다(#724). 외부 응답은 Gateway 경유 요청 결과로 따로 본다.
+- "HPA가 본 CPU vs 목표"는 HPA별 목표를 따로 그린다.
+
+**같은 uid 수동본 이어받기와 되돌리기** (Local Grafana 13.3.1에서 확인, 2026-12-24)
+
+- 같은 uid(`adkn8px`)로 화면에서 올린 대시보드가 있으면 provisioning이 그 대시보드를 이어받는다(중복 없음, 관리 주체가 file provisioning으로 바뀜).
+- **ConfigMap을 지우면 대시보드도 지워진다**(이어받은 수동본 포함). 그래서 Sync 전에 수동본을 백업한다.
+
+등록·Sync(`t2-dev-cp`, 승인·병합된 커밋 기준, #734 잔여 시험과 겹치지 않는 시간):
+
+0) 백업: dev Grafana에서 "피크오더 운영 시연" → Export → Export as JSON → 파일로 저장(개인 PC, Git에 올리지 않는다). 기존 대시보드 목록(Falco 대시보드 포함)과 Connections → Data sources 목록을 캡처해 둔다(주소창 제외).
+
+1) 등록:
+
+```bash
+hostname
+GITOPS_REVISION='<승인·병합된 전체 커밋 SHA>'
+RAW="https://raw.githubusercontent.com/ktcloud-cloudnative-2026/team02-5xx/${GITOPS_REVISION}/deploy/argocd/dev"
+kubectl apply --dry-run=server -f "${RAW}/ops-dashboard.yaml"
+kubectl apply -f "${RAW}/ops-dashboard.yaml"
+```
+
+2) Sync: Argo CD에서 `ops-dashboard-dev`의 Diff가 ConfigMap `ops-demo-dashboard` 1개(새 리소스)뿐인지 확인하고, Sync 창의 Revision에 승인한 SHA를 넣어 Sync한다. 다른 리소스가 보이면 멈춘다.
+
+3) 확인:
+
+```bash
+kubectl -n monitoring get cm ops-demo-dashboard --show-labels
+kubectl -n monitoring logs deploy/monitoring-grafana -c grafana-sc-dashboard --since=5m | grep -i ops-demo
+```
+
+- 30초 안에 "피크오더 운영 시연"이 보이고 패널 20개가 값을 그린다. 비어 있는 패널은 원인(사건이 없어서 빈 쿼리인지, 수집이 없는지)을 적는다. 예: 의존성 health 실패·"조리 상태를 알 수 없음" 로그는 사건이 없으면 빈다.
+- Falco 대시보드와 데이터 소스 목록이 0)의 캡처와 같다.
+- Grafana 재시작 후 유지 확인은 **따로 승인·공지한 뒤** 한다(Grafana를 쓰는 다른 시험과 겹치지 않게).
+
+**되돌리기**
+
+1. Argo CD 화면에서 `ops-dashboard-dev`를 Delete한다. 삭제 방식은 Foreground(관리 리소스 함께 삭제)를 고른다(이 앱의 리소스는 ConfigMap `ops-demo-dashboard` 1개뿐이다. 다른 앱·대시보드·데이터 소스는 건드리지 않는다). 30초 안에 대시보드가 Grafana에서 사라진다.
+2. 0)에서 받은 JSON을 Dashboards → New → Import로 올린다(uid `adkn8px` 그대로). Local에서 삭제 후 복원으로 패널 20개가 돌아오는 것을 확인했다.
+3. 원인을 고치는 PR을 올린 뒤 다시 등록한다.
+
 ### 공통 구성과 환경별 값 (#503)
 
 | 위치 | 두는 것 |

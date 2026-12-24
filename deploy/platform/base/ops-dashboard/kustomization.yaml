@@ -1,0 +1,17 @@
+# 시연 Grafana 대시보드 "피크오더 운영 시연"(#351, #751). Falco 대시보드(../falco-dashboard)와 같은 방식이다.
+# - Grafana sidecar가 monitoring namespace에서 grafana_dashboard: "1" 라벨 ConfigMap을 읽어 30초마다 불러온다.
+# - JSON은 Grafana 13 v2 형식(dashboard.grafana.app/v2), uid adkn8px. 데이터 소스는 uid로 참조한다(Prometheus prometheus, Loki P8E80F9AEF21F6940).
+# - 화면에서 고친 내용은 저장되지 않는다(allowUiUpdates false). 바꿀 때는 JSON을 내보내 이 파일을 고치는 PR로 한다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+configMapGenerator:
+  - name: ops-demo-dashboard
+    files:
+      - peakorder-ops-demo.json
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app: ops-dashboard
+    team: team02
+    grafana_dashboard: "1"

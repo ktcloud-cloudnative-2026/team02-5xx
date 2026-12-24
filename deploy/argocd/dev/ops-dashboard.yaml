@@ -1,0 +1,18 @@
+# 시연 Grafana 대시보드(#751). 수동 Sync. 등록·Sync 절차는 deploy/README.md "시연 대시보드".
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ops-dashboard-dev
+  namespace: argocd
+  labels:
+    app: ops-dashboard
+    team: team02
+spec:
+  project: monitoring-dev
+  source:
+    repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+    targetRevision: main
+    path: deploy/platform/dev/ops-dashboard
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
