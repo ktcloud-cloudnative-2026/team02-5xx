@@ -1,0 +1,152 @@
+# #735 리소스·복제 수·Prometheus 보관(7d/8GB, PVC 10Gi)은 #734 검증 전 잠정 공통값이다.
+# 추적 도입 전 공통 tracing-pipeline의 그룹 목록을 로그 수집기 감시로 교체한다.
+additionalPrometheusRulesMap:
+  tracing-pipeline:
+    groups:
+      - name: prod-log-collection
+        rules:
+          - alert: AlloyDown
+            # 설치 전에는 desired 시계열이 없다. 설치 후에는 누락된 대상도 수집 실패로 센다.
+            # DaemonSet 자체 삭제는 logging-prod 등록 후 Argo CD의 Missing/OutOfSync로 감시한다.
+            expr: >-
+              max by (namespace, daemonset) (
+                kube_daemonset_status_desired_number_scheduled{namespace="monitoring",daemonset="alloy"}
+              ) > scalar(sum(up{job="monitoring/alloy"}) or vector(0))
+              or max by (namespace, daemonset) (
+                kube_daemonset_status_number_unavailable{namespace="monitoring",daemonset="alloy"}
+              ) > 0
+            for: 5m
+            labels:
+              severity: warning
+              team: team02
+            annotations:
+              summary: Alloy 로그 수집기가 응답하지 않거나 일부 노드에서 준비되지 않았습니다
+              runbook_url: https://github.com/ktcloud-cloudnative-2026/team02-5xx/blob/main/docs/runbook.md
+
+prometheus:
+  # 목록 전체를 교체한다. Tempo를 제외하고 RabbitMQ와 백엔드 6개의 수집 조건을 유지한다.
+  additionalServiceMonitors:
+    - name: rabbitmq
+      selector:
+        matchLabels:
+          app: rabbitmq
+      namespaceSelector: &peakorder
+        matchNames: [peakorder]
+      endpoints:
+        - port: prometheus
+          path: /metrics/detailed
+          params:
+            family: [queue_coarse_metrics]
+          interval: 30s
+    - name: cooking-service
+      selector:
+        matchLabels:
+          app: cooking-service
+      namespaceSelector: *peakorder
+      endpoints: &backend
+        - port: http
+          path: /actuator/prometheus
+          interval: 30s
+          # 메시 주입 후에는 아래 peakorder-mesh만 병합 지표를 수집한다.
+          relabelings:
+            - sourceLabels: [__meta_kubernetes_pod_label_sidecar_istio_io_inject]
+              regex: "true"
+              action: drop
+    - name: order-service
+      selector:
+        matchLabels:
+          app: order-service
+      namespaceSelector: *peakorder
+      endpoints: *backend
+    - name: auth-service
+      selector:
+        matchLabels:
+          app: auth-service
+      namespaceSelector: *peakorder
+      endpoints: *backend
+    - name: inventory-service
+      selector:
+        matchLabels:
+          app: inventory-service
+      namespaceSelector: *peakorder
+      endpoints: *backend
+    - name: payment-service
+      selector:
+        matchLabels:
+          app: payment-service
+      namespaceSelector: *peakorder
+      endpoints: *backend
+    - name: menu-service
+      selector:
+        matchLabels:
+          app: menu-service
+      namespaceSelector: *peakorder
+      endpoints: *backend
+  additionalPodMonitors:
+    - name: alloy
+      namespaceSelector:
+        matchNames: [monitoring]
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: alloy
+      podMetricsEndpoints:
+        - port: http-metrics
+          path: /metrics
+          interval: 30s
+          metricRelabelings:
+            - sourceLabels: [__name__]
+              regex: alloy_build_info
+              action: keep
+    - name: peakorder-mesh
+      selector:
+        matchLabels:
+          sidecar.istio.io/inject: "true"
+      namespaceSelector:
+        matchNames:
+          - peakorder
+      podMetricsEndpoints:
+        - port: http-envoy-prom
+          path: /stats/prometheus
+          interval: 30s
+          relabelings:
+            # 대상 주소를 15090 → 15020(병합 포트)으로 바꾼다.
+            - sourceLabels: [__meta_kubernetes_pod_ip]
+              targetLabel: __address__
+              replacement: ${1}:15020
+            # job을 서비스 이름으로 맞춘다(ServiceMonitor 때 job = Service 이름 = app 라벨). 알림 요약·기존 쿼리 유지
+            - sourceLabels: [__meta_kubernetes_pod_label_app]
+              targetLabel: job
+
+# Grafana와 Alertmanager의 Secret 이름과 키는 공통 values에서 상속한다.
+# GitOps 담당자가 Prod monitoring에 Dev와 다른 인증정보와 운영 채널용 webhook을 준비한다.
+# receivers 목록은 통째로 교체되므로 공통 마운트 경로를 유지하고 제목에 [PROD]를 붙인다.
+alertmanager:
+  config:
+    receivers:
+      - name: "null"
+      - name: discord
+        discord_configs:
+          - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord/webhook-url
+            send_resolved: true
+            # Discord 제한: 제목 256자, 본문 2,000자. 알림마다 요약·대상·시작 시각·런북만 보낸다.
+            title: >-
+              [PROD] [{{ .Status | toUpper }}{{ if eq .Status "firing" }} {{ .Alerts.Firing | len }}건{{ end }}]
+              {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})
+            # 본문은 줄바꿈을 유지해야 해서 |- 로 쓴다(>-는 한 줄로 합쳐짐). 시각은 KST(tz 함수, v0.35.0 확인).
+            message: |-
+              {{ range .Alerts -}}
+              **{{ .Annotations.summary }}**
+              대상: {{ .Labels.namespace }}{{ with .Labels.job }} / {{ . }}{{ end }}{{ with .Labels.deployment }} / {{ . }}{{ end }}
+              시작: {{ (.StartsAt | tz "Asia/Seoul").Format "01-02 15:04" }} KST
+              {{ with .Annotations.runbook_url }}런북: {{ . }}
+              {{ end }}
+              {{ end -}}
+
+grafana:
+  # 추적 연동 전에는 Loki UID만 유지하고 Trace 링크를 생성하지 않는다.
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: P8E80F9AEF21F6940
+      access: proxy
+      url: http://loki.monitoring.svc.cluster.local:3100
