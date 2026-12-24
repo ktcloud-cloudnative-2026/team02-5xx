@@ -153,9 +153,21 @@ $d.configs.route_config | Where-Object name -eq '8080' | ForEach-Object { $_.vir
 
 - 대상: menu·inventory·payment·cooking(위 VirtualService와 같은 받는 쪽 4개).
 - **dev에만 둔다.** Local은 replica 1이라 뺄 Pod가 없다.
-- **호출자에 sidecar가 있어야** 동작한다(호출하는 쪽 sidecar가 판정). Envoy Gateway가 편입된 뒤(#680)에는 Gateway sidecar가 호출자가 되어 외부 요청에도 적용된다(설정상 판단, dev 실측 전).
+- **호출자에 sidecar가 있어야** 동작한다(호출하는 쪽 sidecar가 판정). Envoy Gateway가 편입된 뒤(#680)에는 Gateway sidecar가 호출자가 되어 외부 요청에도 적용된다. dev에서 order sidecar와 Gateway sidecar 모두 4개 서비스에 같은 값(`consecutive_5xx` 5, 10s, 30s, 50%, `healthy_panic_threshold` 50)이 들어간 것을 config_dump로 확인했다(2026-12-24, #758).
 - `tls`를 적지 않는다. auto mTLS가 그대로 동작하며 PERMISSIVE/STRICT 전환과 무관하다.
 - 주의: 메시 timeout(504)·연결 실패(503)도 5xx로 센다. 받는 쪽이 느려 timeout이 연속으로 나면 그 Pod가 제외될 수 있다.
+
+dev 동작 확인(2026-12-24, [#734 댓글](https://github.com/ktcloud-cloudnative-2026/team02-5xx/issues/734#issuecomment-8019305508)): 실제 서비스에는 장애를 넣지 않고, 임시 namespace `mesh-test`에서 같은 형식·값의 VirtualService·DestinationRule로 시험한 뒤 지웠다.
+
+| 시험 | 결과 |
+|---|---|
+| Timeout 3s(재시도 0) | 6초 걸리는 요청이 504, 3.007s(`upstream request timeout`), 재시도 0 |
+| Outlier 제외 | 500을 연속 5번 낸 Pod가 즉시 제외, 다시 돌아와 실패할 때마다 30s → 60s → 90s |
+| 요청 영향 | 0.2초 간격 800건 중 500은 15건(제외 직전 5건씩 3번), 연결 실패 0 |
+| 복귀 | 고친 Pod가 제외 시간이 끝난 뒤 다시 200 응답 |
+
+- 한계: 실제 서비스 sidecar는 Istio 기본 통계 설정상 서비스별 cluster 통계(제외·timeout 횟수)를 내보내지 않는다(`xds-grpc`만). 보려면 `proxy.istio.io/config`의 `proxyStatsMatcher`가 필요하고 Pod 재시작이 따른다. 지금은 서비스 사이 호출만 `istio_requests_total`의 `response_code`·`response_flags`(`UO`·`UH`·`UT` 등)로 판단한다. Gateway sidecar가 만든 503·504는 이 지표에 나오지 않으므로(dev Prometheus에 Gateway의 `source` 지표 없음) Gateway 구간은 아래 "롤백·복원 순서 > 단계별 확인"의 기준대로 Gateway 경유 응답(k6·curl 결과)으로 판단한다.
+- 메시 timeout(4s)이 앱 read timeout(3s)보다 길어, 실제 경로의 메시 504는 앱 timeout이 동작하지 않을 때만 나온다(설계대로).
 
 되돌리기: dev `kustomization.yaml`에서 `traffic-outlier.yaml` 한 줄을 빼고 Sync한다. DestinationRule이 지워지면 제외 없이 모든 Pod로 보낸다.
 
