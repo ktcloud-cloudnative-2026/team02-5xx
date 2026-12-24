@@ -1,0 +1,29 @@
+# #735 기존 monitoring Namespace를 사용한다. 승인 후 이 Application만 수동 Sync한다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-prod
+  namespace: argocd
+  labels:
+    app: monitoring
+    team: team02
+spec:
+  project: monitoring-prod
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 93.2.2
+      helm:
+        releaseName: monitoring
+        valueFiles:
+          - $values/deploy/platform/monitoring/values.yaml
+          - $values/deploy/platform/prod/monitoring/values.yaml
+    - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    syncOptions:
+      - ServerSideApply=true

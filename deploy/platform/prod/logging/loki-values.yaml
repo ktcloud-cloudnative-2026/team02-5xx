@@ -1,0 +1,12 @@
+# #735 공통 Monolithic 구성과 리소스를 사용한다. 보관 기간·용량은 #734 이후 확정한다.
+loki:
+  limits_config:
+    retention_period: 72h
+singleBinary:
+  persistence:
+    # local-path는 확장할 수 없고 PVC 삭제 시 데이터도 삭제된다.
+    storageClass: local-path
+    size: 5Gi
+    enableStatefulSetAutoDeletePVC: false
+    whenDeleted: Retain
+    whenScaled: Retain
