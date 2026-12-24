@@ -4,5 +4,8 @@
 #   #735 때는 Tempo가 없어 공통 설정에서 Trace 부분만 뺀 복사본(configMap.content)을 덮어썼다. 이제 덮어쓰지 않는다.
 # - Helm은 configMap.content 문자열을 병합하지 않고 통째로 바꾼다. prod에서만 다르게 할 것이 생기면
 #   공통 파일 전체를 복사하지 말고 공통 파일을 고쳐 dev·prod가 같은 경로를 쓰게 한다(개인정보 제거 단계 누락 방지).
-# - Sync 순서: tracing-prod(Tempo) Ready 확인 → logging-prod. 반대로 하면 Tempo가 없는 동안 Trace만 버려진다(로그 수집은 영향 없음).
+# - 로그와 Trace는 같은 Alloy 프로세스·메모리 한도(512Mi)를 쓴다. memory_limiter(400MiB)가 Trace를 먼저 거절하지만
+#   Trace 장애·급증이 로그 수집에 영향을 주지 않는다고 단정하지 않는다. Alloy 메모리·재시작을 함께 본다.
+# - OTLP·지표 수신은 alloy-ingress.yaml(NetworkPolicy)로 제한한다.
+# - Sync 순서와 확인은 deploy/platform/tracing/README.md "적용 (prod, #761)".
 # - 리소스는 공통값(요청 50m/256Mi, 한도 512Mi)을 사용한다.

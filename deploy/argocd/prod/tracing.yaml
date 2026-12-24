@@ -1,5 +1,6 @@
 # prod Trace 저장소 Tempo(#761). dev(tracing-dev)와 같은 차트·값이다. 수동 Sync.
-# - Sync 순서: 이 Application(Tempo Ready) → logging-prod(Alloy가 Trace 경로를 받음). 절차는 deploy/platform/tracing/README.md "prod 설치".
+# - Sync 순서: tracing-prod(Tempo) → monitoring-prod(Tempo 수집·Trace 알림·데이터 소스) → logging-prod(Alloy Trace 경로).
+#   절차는 deploy/platform/tracing/README.md "적용 (prod, #761)".
 # - AppProject는 monitoring-prod를 공유한다(차트 저장소 grafana-community 이미 허용).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -22,6 +23,8 @@ spec:
     - repoURL: https://github.com/ktcloud-cloudnative-2026/team02-5xx.git
       targetRevision: main
       ref: values
+      # Kustomize는 Tempo 접근 정책(tempo-ingress)만 생성하고 values 파일은 Helm에서 읽는다.
+      path: deploy/platform/prod/tracing
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring
