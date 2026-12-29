@@ -8,8 +8,8 @@
 |---|---|
 | `loki-values.yaml` | Loki 차트 values |
 | `alloy-values.yaml` | Alloy 차트 values(수집 설정 포함) |
-| `deploy/argocd/dev/logging.yaml` | Argo CD Application `logging-dev`(차트 2개 + 이 저장소의 values) |
-| `deploy/argocd/dev/monitoring-project.yaml` | AppProject `monitoring-dev`(공유). 로깅용으로 차트 저장소 2개와 `apps/StatefulSet` 허용을 추가했다 |
+| `deploy/argocd/dev/logging.yaml` | Argo CD Application `logging-dev`(차트 2개 + Git values 및 Dev Kustomize 경로) |
+| `deploy/argocd/dev/monitoring-project.yaml` | AppProject `monitoring-dev`(공유). 로깅용으로 차트 저장소 2개와 `apps/StatefulSet`·`networking.k8s.io/NetworkPolicy`를 허용한다 |
 | `deploy/platform/monitoring/values.yaml` | Grafana에 Loki 데이터 소스(`grafana.additionalDataSources`) |
 
 - Application은 `monitoring-dev`와 **분리**한다(따로 Sync·롤백, #293 이태훈 님). AppProject는 설치 namespace(`monitoring`)가 같아 공유한다.
@@ -53,7 +53,7 @@
 | `/tmp/alloy` | `emptyDir`(100Mi) | `readOnlyRootFilesystem`이라 읽은 위치(positions)를 쓸 곳이 필요. 노드에 쓰는 hostPath는 쓰지 않는다 |
 | 라벨 | `namespace`, `app`(Pod 라벨), `pod`, `container` | `docs/observability.md` 1절. 라벨을 늘리면 Loki 색인이 커진다 → 요청 ID 등은 조회 때 `| json`으로 찾는다 |
 | 파싱 | `stage.cri`로 containerd 접두어만 떼고 **원문 저장** | ECS JSON 서비스와 텍스트 로그 서비스가 섞여 있고, JVM의 `Picked up JAVA_TOOL_OPTIONS` 줄은 JSON이 아니다(#274). 수집 단계에서 버리지 않는다 |
-| 전송 | `http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push` | 같은 namespace. NetworkPolicy 변경 없음(`monitoring`에는 기본 차단이 없다, #293) |
+| 전송 | `http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push` | 같은 `monitoring` namespace의 Alloy와 Grafana만 Loki HTTP 포트에 접근한다(#757) |
 | `crds.create` | `false` | CRD를 설치하지 않는다(11/23 cp 장애 교훈) |
 | RBAC | ClusterRole: `pods`·`namespaces`의 `get`·`list`·`watch`만 | #293 **B안**(이태훈 님). 기본값은 `secrets`·`configmaps`를 포함한 넓은 권한이다. 차트 템플릿이 빈 `clusterRules`를 처리하지 못해 `namespaces` 읽기를 둔다 |
 | `service.enabled` | `false` | Alloy UI·지표용 Service. 로그는 Alloy가 Loki로 보내는 방식이라 필요 없고, Alloy 지표 수집은 합의 범위가 아니다. OTLP 수신용 Service는 아래처럼 따로 둔다 |
@@ -89,13 +89,21 @@ helm template alloy grafana/alloy --version 1.15.0 -n monitoring -f deploy/platf
 - **CRD 0개**(`--include-crds`로도 0개). Webhook·Job 없음.
 - 모든 리소스는 `monitoring` namespace(ClusterRole·Binding은 클러스터 단위).
 - **`app`·`team` 라벨이 없는 리소스 3개**: Alloy의 ConfigMap, ClusterRole, ClusterRoleBinding. Alloy 차트에 이 리소스들의 추가 라벨 키가 없다. 차트가 지원하는 DaemonSet(`controller.extraLabels`)·Pod(`controller.podLabels`)·ServiceAccount(`serviceAccount.additionalLabels`)에는 붙였다. 이 3개는 **차트 1.15.0 한정 팀장님 예외 승인** 대상이다(#323).
-- AppProject `monitoring-dev` 허용 목록과 대조: StatefulSet만 새로 필요해 추가했다. PVC는 StatefulSet 컨트롤러가 만든다.
+- AppProject `monitoring-dev` 허용 목록과 대조: 최초 차트 설치에는 StatefulSet을 추가했고 #757 정책에는 NetworkPolicy 허용이 필요하다. PVC는 StatefulSet 컨트롤러가 만든다.
 
-## dev 적용 (병합 후)
+## 기존 Dev에 Loki 접근 제한 적용 (#757)
+
+[공통 정책](../base/loki-ingress/loki-ingress.yaml)은 Dev·Prod의 Loki Pod에만 적용한다. TCP 3100은 같은 namespace의 Alloy와 Grafana에, TCP 9095·7946은 Loki 내부 통신에만 허용한다. 조회와 쓰기는 같은 HTTP 포트를 사용하므로 정책이 API별 권한을 구분하지는 않는다. Prometheus는 Alloy Pod에서 직접 지표를 수집한다. Prod 전용 `alloy-ingress`와 Local 구성은 유지한다.
+
+1. 리뷰·Dev Sync 승인 후 메시 시험과 시간을 조율한다. GitOps 담당자가 병합 커밋의 `monitoring-dev` AppProject를 먼저 반영한 뒤 기존 `logging-dev` Application에 Git source의 `path`를 반영한다. 이 프로젝트를 공유하는 앱도 `monitoring`의 NetworkPolicy를 관리할 수 있다.
+2. Argo CD Diff에 `loki-ingress` 추가만 있는지 확인하고 같은 Git revision으로 `logging-dev` 전체를 수동 Sync한다. 정책은 wave -1, 차트는 기본 wave 0이다. 기존 Loki와 Alloy를 재설치하거나 Grafana를 다시 Sync할 필요는 없다.
+3. 양쪽 Worker의 Alloy 전송 오류·Drop과 기존 로그 유입, Grafana Loki Health·조회, Prometheus Alloy 타깃, Loki Ready와 내부 통신을 확인한다. 승인된 기존 비허용 Pod에서 같은 namespace와 다른 namespace 모두 Loki Pod IP의 TCP 3100·9095·7946 연결이 차단되는지 확인한다. DNS 오류는 차단 증적으로 사용하지 않는다.
+
+## dev 최초 설치 (병합 후)
 
 `t2-dev-cp`에서, cp **available 1Gi 이상**을 확인하고 팀 채널에 공지한 뒤 진행한다. 단계마다 `free -m`으로 다시 재고, **available이 300Mi 아래로 내려가거나 `TLS handshake timeout`이 나면 멈춘다.**
 
-0. **AppProject 선적용**(병합 전, 이태훈 님): `monitoring-project.yaml`의 `sourceRepos`·`StatefulSet` 변경. Application이 참조하는 저장소가 허용되지 않으면 Sync가 거부된다.
+0. **AppProject 선적용**(이태훈 님): `monitoring-project.yaml`의 `sourceRepos`·`StatefulSet`·`NetworkPolicy` 허용을 확인한다. Application이 참조하는 저장소가 허용되지 않으면 Sync가 거부된다.
 1. 접속·여유 확인
    ```bash
    hostname
